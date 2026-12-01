@@ -84,6 +84,92 @@ final class PlaybackHandoffTests: XCTestCase {
         return audio
     }
 
+    func testListeningPlacesRewindArbitratesDirectHandoff() async throws {
+        for scenario in ["local", "olderHandoff", "newerHandoff", "pausedResume", "unknownJournal"] {
+            let context = TestStore.freshContext()
+            let audio = try playableAudioFile()
+            defer { try? FileManager.default.removeItem(at: audio) }
+            let directory = FileManager.default.temporaryDirectory
+                .appending(path: UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let episode = makeEpisode(context, position: 171)
+            episode.audioURL = audio.absoluteString
+            let feed = try XCTUnwrap(episode.podcast?.feedURL)
+            let older = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) - 120)
+            let newer = older.addingTimeInterval(60)
+            try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(for: feed, in: context)
+            if scenario != "unknownJournal" {
+                try ListeningPlacesEventJournal.stageLocalMutation(
+                    of: episode, in: context, deviceID: "phone123", now: older)
+            }
+            try context.save()
+            let service = ListeningPlacesService()
+            service.configure(context: context)
+            defer { service.releasePersistence() }
+            await service.chooseFolder(directory, enableSharing: false)
+            service.setReceivePlaybackEnabled(true)
+            let recordID = ListeningPlacesFormat.episodeID(guid: episode.guid, enclosureURL: episode.audioURL)
+            let peer = try ListeningPlacesFormat.encodedDeviceFile(
+                deviceID: "desktop99", appVersion: "quill/test", writtenAt: newer,
+                records: [ListeningPlaceRecord(id: recordID, kind: "episode",
+                    positionMilliseconds: 33_080, durationMilliseconds: nil,
+                    played: false, updatedAt: newer, label: nil, feed: nil, deleted: nil)])
+            try peer.write(to: directory.appending(path: "Listening Places/devices/desktop99.json"))
+            await service.syncPlaybackNow(loadedEpisodeID: { nil })
+            let journal = try ListeningPlacesEventJournal.read(for: episode, in: context)
+            if scenario == "unknownJournal" {
+                XCTAssertTrue(service.receivePlaybackStatus.contains("Applied 0 places"))
+                XCTAssertEqual(episode.positionSeconds, 171)
+                XCTAssertEqual(journal, .unknownLegacy)
+                continue
+            }
+            XCTAssertTrue(service.receivePlaybackStatus.contains("Applied 1 places"), service.receivePlaybackStatus)
+            XCTAssertEqual(episode.positionSeconds, 33)
+            guard case .event(let event) = journal else {
+                XCTFail("No persisted peer event"); continue
+            }
+            XCTAssertEqual(event.positionMilliseconds, 33_080)
+            XCTAssertEqual(event.updatedAt, newer)
+            XCTAssertEqual(event.sourceDeviceID, "desktop99")
+
+            let remote = scenario == "local" ? nil : PlaybackHandoffSnapshot(
+                identity: try identity(),
+                positionSeconds: scenario == "newerHandoff" ? 12 : 142,
+                playbackRate: 1.5,
+                eventDate: scenario == "newerHandoff" ? newer.addingTimeInterval(5) : older,
+                sourceDeviceID: "synthetic-handoff"
+            )
+            let client = FakePlaybackHandoffClient(fetched: remote)
+            let player = PlayerService(playbackHandoff: client)
+            player.configure(context: context)
+            defer { player.stopAndUnload(); player.releasePersistence() }
+            if scenario == "pausedResume" {
+                player.load(episode)
+                XCTAssertEqual(Int(player.currentPositionSeconds), 33)
+                player.resume()
+            } else {
+                player.playFromEpisodeList(episode)
+            }
+            for _ in 0..<100 where !player.isPlaying {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let fetches = await client.fetchedIdentities
+            XCTAssertEqual(fetches.count, 1)
+            XCTAssertEqual(player.nowPlayingEpisode?.guid, episode.guid)
+            XCTAssertTrue(player.isPlaying, scenario)
+            let expectsHandoff = scenario == "newerHandoff"
+            let expected = expectsHandoff ? 12 : 33
+            XCTAssertEqual(Int(player.currentPositionSeconds), expected, scenario)
+            XCTAssertEqual(episode.positionSeconds, expected, scenario)
+            XCTAssertEqual(player.effectiveRate, expectsHandoff ? 1.5 : 1)
+            if !expectsHandoff {
+                XCTAssertEqual(try ListeningPlacesEventJournal.read(for: episode, in: context), journal,
+                               "Stale or absent handoff must preserve the imported journal")
+            }
+        }
+    }
+
     func testHandoffRetainsEpisodeFetchedOnlyForPlayback() async throws {
         let container = try ModelContainerFactory.makeInMemory()
         let audio = FileManager.default.temporaryDirectory.appending(path: "Handoff-\(UUID().uuidString).wav")

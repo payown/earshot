@@ -1118,6 +1118,9 @@ final class PlayerService {
             Announcer.announce("Stop after this episode cancelled")
         }
 
+        // Recheck at the mutation boundary, including after any media URL
+        // resolution. An import can land while the handoff request is in flight.
+        let handoff = handoff.flatMap { eligibleFetchedHandoff($0, for: episode) }
         currentEpisodeIsTransient = transient
         setCurrentEpisode(episode)
         handoffRateOverride = handoff?.playbackRate ?? requestedHandoffRate
@@ -3041,14 +3044,29 @@ final class PlayerService {
         }
     }
 
-    private func applyFetchedHandoff(
+    private func eligibleFetchedHandoff(
         _ snapshot: PlaybackHandoffSnapshot,
+        for episode: Episode
+    ) -> PlaybackHandoffSnapshot? {
+        guard followedPlaybackHandoffIdentity(for: episode) == snapshot.identity else { return nil }
+        // A trusted, newer saved place wins over a stale direct iCloud
+        // handoff, even if the newer event deliberately moved backward.
+        // Keep the existing behavior for episodes without a trustworthy clock.
+        if let context,
+           case .event(let savedEvent) = try? ListeningPlacesEventJournal.read(
+               for: episode, in: context
+           ),
+           savedEvent.updatedAt > snapshot.eventDate {
+            return nil
+        }
+        return snapshot
+    }
+
+    private func applyFetchedHandoff(
+        _ fetched: PlaybackHandoffSnapshot,
         to episode: Episode
     ) {
-        // Recheck after the network suspension as a final defense even though
-        // both fetch callers also revalidate. A catalog transition must never
-        // apply a response that was authorized by an earlier followed state.
-        guard followedPlaybackHandoffIdentity(for: episode) == snapshot.identity else { return }
+        guard let snapshot = eligibleFetchedHandoff(fetched, for: episode) else { return }
         let position = snapshot.positionSeconds
         episode.positionSeconds = position
         handoffRateOverride = snapshot.playbackRate
