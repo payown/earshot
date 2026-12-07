@@ -4,6 +4,25 @@ import SwiftData
 
 @MainActor
 final class AppSettingsStoreTests: XCTestCase {
+    func testCountControlOffPreservesPreferredCountForGlobalPolicy() throws {
+        let context = TestStore.freshContext()
+        let settings = SettingsStore()
+        settings.configure(context: context)
+        settings.autoDownloadCount = 5
+        settings.autoDownloadCount = 0
+
+        let reloaded = AppSettingsStore(context: ModelContext(context.container))
+        XCTAssertEqual(reloaded.int(SettingsKey.autoDownloadCount, default: -1), 0)
+        XCTAssertEqual(reloaded.int(SettingsKey.preferredAutoDownloadCount, default: -1), 5)
+
+        let reopened = SettingsStore()
+        reopened.configure(context: context)
+        reopened.autoDownloadCount = max(1, reloaded.int(
+            SettingsKey.preferredAutoDownloadCount, default: 3
+        ))
+        XCTAssertEqual(reopened.autoDownloadCount, 5)
+    }
+
     func testPodcastSortChoicesAreIndependentAndPersistAcrossContexts() throws {
         let context = TestStore.freshContext()
         let store = AppSettingsStore(context: context)
