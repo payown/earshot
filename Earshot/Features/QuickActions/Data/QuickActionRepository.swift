@@ -22,14 +22,15 @@ final class QuickActionRepository {
     }
 
     func podcastConfiguration() -> QuickActionConfiguration<PodcastAction> {
-        resolve(.podcast, all: PodcastAction.allCases, fallback: defaultPodcastActions)
+        resolve(.podcast, all: PodcastAction.allCases, fallback: defaultPodcastActions,
+                newlyEnabledKeys: [PodcastAction.downloadAll.rawValue])
     }
 
     func queueConfiguration() -> QuickActionConfiguration<QueueItemAction> {
         resolve(
             .queueItem, all: QueueItemAction.allCases, fallback: defaultQueueItemActions,
             legacyKnownKeys: Set(defaultQueueItemActions.map(\.rawValue)),
-            previouslyFixedQueueKeys: [
+            newlyEnabledKeys: [
                 QueueItemAction.pickUpToDrag.rawValue,
                 QueueItemAction.openEpisodeDetails.rawValue,
             ]
@@ -101,7 +102,7 @@ final class QuickActionRepository {
         fallback: [A],
         allowsEmptyEnabled: Bool = false,
         legacyKnownKeys: Set<String>? = nil,
-        previouslyFixedQueueKeys: [String] = []
+        newlyEnabledKeys: [String] = []
     ) -> QuickActionConfiguration<A> where A.RawValue == String {
         let storedKeys = configs(for: type).map(\.actionKey)
         guard !storedKeys.isEmpty else {
@@ -118,9 +119,8 @@ final class QuickActionRepository {
 
         // Rows from builds through 227 contain bare action keys. Preserve that
         // exact order and keep every action enabled, including actions introduced
-        // since the row was written. Once state encoding exists, genuinely new
-        // actions go to Available so an upgrade never silently changes a user's
-        // rotor or default double-tap.
+        // since the row was written. With state encoding, new actions normally
+        // go to Available; a small explicit list can opt one into the rotor.
         guard hasStateEncoding else {
             var enabled = unique(storedKeys.compactMap { byRaw[$0] })
             let present = Set(enabled.map(\.rawValue))
@@ -147,12 +147,11 @@ final class QuickActionRepository {
         let enabledKeys = Set(enabled.map(\.rawValue))
         available.removeAll { enabledKeys.contains($0.rawValue) }
         let present = Set((enabled + available).map(\.rawValue))
-        // These Queue rotor items used to be injected outside the saved list.
-        // Keep them visible on upgrade, but honor an explicit Available entry
-        // after the listener turns either one off.
-        enabled += previouslyFixedQueueKeys.filter { !present.contains($0) }.compactMap { byRaw[$0] }
+        // Selected new actions are visible on upgrade, but an explicit
+        // Available entry continues to honor the listener's choice.
+        enabled += newlyEnabledKeys.filter { !present.contains($0) }.compactMap { byRaw[$0] }
         available += all.filter { !present.contains($0.rawValue) }
-        available.removeAll { previouslyFixedQueueKeys.contains($0.rawValue) && !present.contains($0.rawValue) }
+        available.removeAll { newlyEnabledKeys.contains($0.rawValue) && !present.contains($0.rawValue) }
         if enabled.isEmpty, !allowsEmptyEnabled, let first = available.first {
             enabled = [first]
             available.removeFirst()

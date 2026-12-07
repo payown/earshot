@@ -623,6 +623,30 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertEqual(try refaultedContext.fetchCount(FetchDescriptor<LocalEpisodeState>()), 0)
     }
 
+    func testExpirationKeepsProtectedDownloadWhenRecentlyExpiredRowPurges() throws {
+        let context = TestStore.freshContext()
+        let name = "expired-kept-\(UUID().uuidString).mp3"
+        let file = try plantDownloadFile(named: name)
+        let podcast = Podcast(feedURL: "https://trip.example/feed", title: "Trip")
+        let episode = Episode(guid: "kept", title: "Offline", audioURL: "https://h/a.mp3",
+                              downloadStatus: .downloaded, downloadPath: name)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        LocalStateStore.persist(episode, in: context)
+        context.insert(RecentlyExpired(episode: episode, expiredAt: Date().addingTimeInterval(-9 * 86400)))
+        try context.save()
+        AppSettingsStore(context: context).setBool(true, for:
+            SettingsKey.keepDownloadUntilRemoved(feedURL: podcast.feedURL, guid: episode.guid))
+
+        ExpirationService(context: context).runExpiration(now: Date())
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(episode.downloadPath, name)
+        XCTAssertEqual(episode.downloadStatus, .downloaded)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<RecentlyExpired>()), 0)
+    }
+
     func testExpirationSaveFailureKeepsFileAndDownloadState() throws {
         let context = TestStore.freshContext()
         let name = "expired-save-failure-\(UUID().uuidString).mp3"
@@ -1328,6 +1352,35 @@ final class DownloadManagerTests: XCTestCase {
 
         XCTAssertEqual(episode.downloadStatus, DownloadStatus.none)
         XCTAssertNil(episode.downloadPath)
+    }
+
+    func testKeepUntilRemovedSurvivesAutomaticCleanupAndClearsOnManualRemoval() throws {
+        let context = TestStore.freshContext()
+        let settings = AppSettingsStore(context: context)
+        settings.setBool(true, for: SettingsKey.deleteDownloadAfterPlayed)
+        let podcast = Podcast(feedURL: "https://h/feed.xml", title: "Trip show")
+        let name = "earshot-test-trip-\(UUID().uuidString).mp3"
+        let fileURL = try plantDownloadFile(named: name)
+        let episode = Episode(guid: "trip", title: "Offline", audioURL: "https://h/a.mp3",
+                              downloadStatus: .downloaded, downloadPath: name)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        try context.save()
+        let key = SettingsKey.keepDownloadUntilRemoved(feedURL: podcast.feedURL, guid: episode.guid)
+        settings.setBool(true, for: key)
+
+        DownloadCleanup.removeDownloadAfterPlayedIfEnabled(episode, in: context)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertEqual(episode.downloadStatus, .downloaded)
+        XCTAssertTrue(settings.bool(key, default: false))
+
+        makeManager(context).removeDownload(episode)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertEqual(episode.downloadStatus, .none)
+        XCTAssertFalse(settings.bool(key, default: false))
     }
 
     func test_inboxMarkPlayed_withDeleteAfterPlayedOn_removesDownload() throws {
