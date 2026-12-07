@@ -63,6 +63,10 @@ enum SettingsKey {
     static let chapterNavButtonsVisible = "chapter_nav_buttons_visible"
     static let inboxOptInOnly = "inbox_opt_in_only"
     static let wifiOnlyDownloads = "wifi_only_downloads"
+    /// Device-local retention exception for a deliberate offline batch.
+    static func keepDownloadUntilRemoved(feedURL: String, guid: String) -> String {
+        "keep_download_until_removed_\(FeedURLIdentity.canonical(feedURL))|\(guid)"
+    }
     /// Whether a completed background audio download produces a local
     /// notification. Device-local because iOS notification authorization and
     /// delivery are device-specific. Off by default (#453).
