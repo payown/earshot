@@ -1022,7 +1022,8 @@ final class PlayerService {
         presentsFullPlayerWhenStarted: Bool = false,
         providesStartHaptic: Bool = false,
         announcesQueueNavigation: Bool = false,
-        automaticallyAdvancing: Bool = false
+        automaticallyAdvancing: Bool = false,
+        preserveAutomaticResumeRewind: Bool = false
     ) {
         guard !SubscriptionRepository.isUnfollowing(episode.podcast?.persistentModelID) else { return }
         guard !automaticallyAdvancing || !automaticPlaybackStoppedByTimer else { return }
@@ -1121,6 +1122,10 @@ final class PlayerService {
         // Recheck at the mutation boundary, including after any media URL
         // resolution. An import can land while the handoff request is in flight.
         let handoff = handoff.flatMap { eligibleFetchedHandoff($0, for: episode) }
+        let carriedRewind = preserveAutomaticResumeRewind
+            && automaticResumeRewind?.episodeID == episode.persistentModelID
+            ? automaticResumeRewind : nil
+        automaticResumeRewind = nil
         currentEpisodeIsTransient = transient
         setCurrentEpisode(episode)
         handoffRateOverride = handoff?.playbackRate ?? requestedHandoffRate
@@ -1143,11 +1148,19 @@ final class PlayerService {
         // Always honor saved progress, including the final five percent. Ads or
         // credits near the end remain seekable until playback actually finishes.
         if let handoff {
+            let wasRewind = handoff.positionSeconds < episode.positionSeconds
             episode.positionSeconds = handoff.positionSeconds
             writeLivePosition(episode, second: handoff.positionSeconds)
-            _ = saveContext(localPlaceMutation: false)
+            _ = saveContext(publishEpisodeSnapshot: false,
+                            peerPlaceEvent: handoffPlaceEvent(handoff, for: episode, isReset: wasRewind))
         }
         let savedPosition = handoff?.positionSeconds ?? resumePosition(for: episode)
+        if handoff == nil, savedPosition > episode.positionSeconds {
+            // A crash-recovery tick may own a newer baseline than the store.
+            // Save that baseline before lead-in playback can replace the tick.
+            episode.positionSeconds = savedPosition
+            _ = saveContext(publishEpisodeSnapshot: false, localPlaceMutation: false)
+        }
         let savedStart = PlaybackLogic.playbackStartPosition(
             position: savedPosition,
             duration: episode.durationSeconds,
@@ -1159,7 +1172,12 @@ final class PlayerService {
             isExplicitStart: transient,
             hasSavedPlace: savedPosition > 0
         ))
-        if startSecondsOverride == nil, !transient, resume < Double(savedStart) {
+        if let carriedRewind, resume < carriedRewind.savedSeconds {
+            beginAutomaticResumeRewind(
+                episode: episode, item: item,
+                from: carriedRewind.savedSeconds, to: resume
+            )
+        } else if startSecondsOverride == nil, !transient, resume < Double(savedStart) {
             beginAutomaticResumeRewind(
                 episode: episode, item: item,
                 from: Double(savedStart), to: resume
@@ -1408,6 +1426,10 @@ final class PlayerService {
                 isExplicitStart: false, hasSavedPlace: true
             )
             if start < saved, let item = player.currentItem {
+                if saved > episode.positionSeconds {
+                    episode.positionSeconds = saved
+                    _ = saveContext(publishEpisodeSnapshot: false, localPlaceMutation: false)
+                }
                 beginAutomaticResumeRewind(
                     episode: episode, item: item,
                     from: Double(saved), to: Double(start)
@@ -3048,7 +3070,8 @@ final class PlayerService {
         _ snapshot: PlaybackHandoffSnapshot,
         for episode: Episode
     ) -> PlaybackHandoffSnapshot? {
-        guard followedPlaybackHandoffIdentity(for: episode) == snapshot.identity else { return nil }
+        guard followedPlaybackHandoffIdentity(for: episode) == snapshot.identity,
+              !snapshot.sourceDeviceID.isEmpty else { return nil }
         // A trusted, newer saved place wins over a stale direct iCloud
         // handoff, even if the newer event deliberately moved backward.
         // Keep the existing behavior for episodes without a trustworthy clock.
@@ -3068,6 +3091,8 @@ final class PlayerService {
     ) {
         guard let snapshot = eligibleFetchedHandoff(fetched, for: episode) else { return }
         let position = snapshot.positionSeconds
+        let wasRewind = position < episode.positionSeconds
+        automaticResumeRewind = nil
         episode.positionSeconds = position
         handoffRateOverride = snapshot.playbackRate
         player.seek(to: CMTime(seconds: Double(position), preferredTimescale: 1))
@@ -3077,8 +3102,19 @@ final class PlayerService {
         lastProjectedSecond = position
         lastNowPlayingSyncSecond = nil
         writeLivePosition(episode, second: position)
-        _ = saveContext(localPlaceMutation: false)
+        _ = saveContext(peerPlaceEvent: handoffPlaceEvent(snapshot, for: episode, isReset: wasRewind))
         applyRate()
+    }
+
+    private func handoffPlaceEvent(
+        _ snapshot: PlaybackHandoffSnapshot, for episode: Episode, isReset: Bool
+    ) -> ListeningPlacesStateEvent {
+        ListeningPlacesStateEvent(
+            id: ListeningPlacesFormat.episodeID(guid: episode.guid, enclosureURL: episode.audioURL),
+            positionMilliseconds: ListeningPlacesFormat.milliseconds(snapshot.positionSeconds),
+            played: episode.isPlayed, updatedAt: snapshot.eventDate,
+            sourceDeviceID: snapshot.sourceDeviceID, isReset: isReset
+        )
     }
 
     private func beginHandoffOperation() {
@@ -3322,16 +3358,21 @@ final class PlayerService {
     @discardableResult
     private func saveContext(
         publishEpisodeSnapshot: Bool = true,
-        localPlaceMutation: Bool = true
+        localPlaceMutation: Bool = true,
+        peerPlaceEvent: ListeningPlacesStateEvent? = nil
     ) -> Bool {
         guard let context else { return false }
-        guard context.hasChanges else { return true }
+        guard context.hasChanges || peerPlaceEvent != nil else { return true }
         do {
             // The player owns seek, pause/checkpoint and completion saves. Keep
             // the optional local event clock in the Episode's save transaction.
             // A fetched handoff has no source event time, so it invalidates old
             // provenance rather than pretending the import happened now.
-            if localPlaceMutation {
+            if let peerPlaceEvent, let currentEpisode {
+                try ListeningPlacesEventJournal.stagePeerEvent(
+                    peerPlaceEvent, for: currentEpisode, in: context
+                )
+            } else if localPlaceMutation {
                 try ListeningPlacesEventJournal.stageCurrentLocalMutationsBeforeSave(in: context)
             } else {
                 try ListeningPlacesEventJournal.stageChangedEpisodesBeforeSave(
@@ -4101,7 +4142,8 @@ final class PlayerService {
                 episode,
                 preparedItem: nil,
                 originEvent: .continuedCurrentEpisode,
-                startSecondsOverride: resumePosition
+                startSecondsOverride: resumePosition,
+                preserveAutomaticResumeRewind: true
             )
             self.mediaRecoveryInProgressEpisodeID = nil
             if !shouldResume {
@@ -4179,7 +4221,8 @@ final class PlayerService {
                     episode,
                     preparedItem: nil,
                     originEvent: .continuedCurrentEpisode,
-                    startSecondsOverride: position
+                    startSecondsOverride: position,
+                    preserveAutomaticResumeRewind: true
                 )
                 if !shouldResume { pause(providesPauseHaptic: false) }
             }

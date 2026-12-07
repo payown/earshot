@@ -2716,7 +2716,6 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
             device: "other-device", position: 30, updatedAt: 200
         ))
         try projection.mainContext.save()
-
         let coordinator = await CloudProjectionCoordinator.makeForTesting(
             applicationContainer: app, projectionContainer: projection,
             center: NotificationCenter(), deviceID: "phone"
@@ -2729,6 +2728,47 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         XCTAssertEqual(try ListeningPlacesEventJournal.read(
             for: imported, in: fresh
         ), .unknownLegacy)
+        imported.positionSeconds = 10
+        try fresh.save() // Deliberately bypass staging: the old event must not reactivate.
+        let returned = try XCTUnwrap(ModelContext(app).fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(
+            for: returned, in: ModelContext(app)
+        ), .unknownLegacy)
+    }
+
+    func testAcceptedPeerRewindSurvivesOlderCloudAndYieldsToNewerCloudAfterReload() async throws {
+        let app = try makeApplicationContainerWithEpisode(position: 300)
+        let projection = try makeProjectionContainer()
+        let old = episodeStateRow(device: "phone", position: 300, updatedAt: 100)
+        projection.mainContext.insert(old)
+        try projection.mainContext.save()
+        let episode = try XCTUnwrap(applicationEpisode(in: app))
+        episode.positionSeconds = 80
+        let peer = ListeningPlacesStateEvent(
+            id: ListeningPlacesFormat.episodeID(guid: episode.guid, enclosureURL: episode.audioURL),
+            positionMilliseconds: 80_000, played: false,
+            updatedAt: Date(timeIntervalSince1970: 200), sourceDeviceID: "cast", isReset: true
+        )
+        try ListeningPlacesEventJournal.stagePeerEvent(peer, for: episode, in: app.mainContext)
+        try app.mainContext.save()
+
+        let coordinator = await CloudProjectionCoordinator.makeForTesting(
+            applicationContainer: app, projectionContainer: projection,
+            center: NotificationCenter(), deviceID: "phone"
+        )
+        try await coordinator.reconcile()
+        let reloaded = try XCTUnwrap(ModelContext(app).fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(reloaded.positionSeconds, 80)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: reloaded, in: ModelContext(app)), .event(peer))
+
+        old.positionSeconds = 40
+        old.positionUpdatedAt = Date(timeIntervalSince1970: 300)
+        old.positionResetAt = old.positionUpdatedAt
+        try projection.mainContext.save()
+        try await coordinator.reconcile()
+        let newer = try XCTUnwrap(ModelContext(app).fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(newer.positionSeconds, 40)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: newer, in: ModelContext(app)), .unknownLegacy)
     }
 
     func testExplicitLocalPlayedSaveSurvivesReconciliationBeforeNotificationPublishes() async throws {
