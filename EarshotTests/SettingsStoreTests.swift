@@ -33,6 +33,24 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(store.downloadCompletionNotifications)
         XCTAssertEqual(store.transcriptExportMetadata, .speakersOnly)
         XCTAssertTrue(store.hapticFeedbackEnabled)
+        XCTAssertTrue(store.askWhereToFileNewPodcasts)
+    }
+
+    func testFollowFolderPromptDefaultsOnAndPersistsOff() {
+        let context = TestStore.freshContext()
+        let settings = SettingsStore()
+        settings.configure(context: context)
+        XCTAssertTrue(settings.askWhereToFileNewPodcasts)
+        XCTAssertTrue(AppSettingScope.isMirrored(SettingsKey.askWhereToFileNewPodcasts))
+
+        settings.askWhereToFileNewPodcasts = false
+
+        let reloaded = SettingsStore()
+        reloaded.configure(context: context)
+        XCTAssertFalse(reloaded.askWhereToFileNewPodcasts)
+        XCTAssertEqual(AppSettingsStore(context: context).bool(
+            SettingsKey.askWhereToFileNewPodcasts, default: true
+        ), false)
     }
 
     func testPlaybackPositionStepPersistsLocallyAndInvalidValueFallsBack() {

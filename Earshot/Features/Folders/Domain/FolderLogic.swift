@@ -29,11 +29,13 @@ enum FolderLogic {
     // MARK: Subscribe-to-folder (folders phase 3 — #764)
 
     /// Whether to offer "Add to folder…" right after a successful subscribe
-    /// (decision F8): only when the user already has at least one folder. A user
-    /// with no folders is not interrupted with a picker they'd have to populate
-    /// first — they can file the show later from the Library. New in phase 3.
-    static func shouldOfferSubscribeToFolder(existingFolderCount count: Int) -> Bool {
-        count > 0
+    /// (decision F8): only when the user asks for it and already has at least
+    /// one folder. Otherwise, the show stays unfiled for later Library filing.
+    static func shouldOfferSubscribeToFolder(
+        existingFolderCount count: Int,
+        askWhereToFile: Bool = true
+    ) -> Bool {
+        askWhereToFile && count > 0
     }
 
     // MARK: Nesting (folders phase 1 — #752)
