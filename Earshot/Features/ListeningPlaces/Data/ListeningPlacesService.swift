@@ -876,7 +876,8 @@ final class ListeningPlacesService {
                   stillUpcoming()
             else { return }
             _ = try ListeningPlacesPlaybackReceiver.applyParsed(
-                parsed, in: context, loadedEpisodeID: loadedEpisodeID,
+                parsed, in: context, ownDeviceID: capturedDeviceID,
+                loadedEpisodeID: loadedEpisodeID,
                 targetEpisode: episode
             )
         } catch {

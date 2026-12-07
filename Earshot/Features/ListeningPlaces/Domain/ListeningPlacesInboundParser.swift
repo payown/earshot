@@ -140,8 +140,13 @@ enum ListeningPlacesInboundParser {
             let effectiveTime: Date
             if updatedAt.timeIntervalSince(now) > futureClockTolerance {
                 correctedFuture += 1
-                effectiveTime = writtenAt.timeIntervalSince(now) > futureClockTolerance
-                    ? now : writtenAt
+                // A future file clock supplies no stable fallback. Using each
+                // read's `now` would make unchanged peer data newer on every
+                // sync and could overwrite progress made between reads.
+                guard writtenAt.timeIntervalSince(now) <= futureClockTolerance else {
+                    continue
+                }
+                effectiveTime = writtenAt
             } else {
                 effectiveTime = updatedAt
             }
