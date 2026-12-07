@@ -77,7 +77,17 @@ final class SettingsStore {
     var downloadCompletionNotifications: Bool = SettingsDefault.downloadCompletionNotifications { didSet { persist { $0.setBool(downloadCompletionNotifications, for: SettingsKey.downloadCompletionNotifications) } } }
     var deleteDownloadAfterPlayed: Bool = SettingsDefault.deleteDownloadAfterPlayed { didSet { persist { $0.setBool(deleteDownloadAfterPlayed, for: SettingsKey.deleteDownloadAfterPlayed) } } }
     var autoDownloadQueued: Bool = SettingsDefault.autoDownloadQueued { didSet { persist { $0.setBool(autoDownloadQueued, for: SettingsKey.autoDownloadQueued) } } }
-    var autoDownloadCount: Int = SettingsDefault.autoDownloadCount { didSet { persist { $0.setInt(autoDownloadCount, for: SettingsKey.autoDownloadCount) } } }
+    var autoDownloadCount: Int = SettingsDefault.autoDownloadCount {
+        didSet {
+            persist { store in
+                store.setInt(autoDownloadCount, for: SettingsKey.autoDownloadCount)
+                let preferred = autoDownloadCount > 0 ? autoDownloadCount : oldValue
+                if preferred > 0 {
+                    store.setInt(preferred, for: SettingsKey.preferredAutoDownloadCount)
+                }
+            }
+        }
+    }
     var historyRetentionDays: Int = SettingsDefault.historyRetentionDays { didSet { persist { $0.setInt(historyRetentionDays, for: SettingsKey.historyRetentionDays) } } }
 
     // Stats

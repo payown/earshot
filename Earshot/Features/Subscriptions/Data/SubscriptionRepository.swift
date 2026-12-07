@@ -1105,10 +1105,20 @@ extension SubscriptionRepository {
         }
 
         for episodeIDs in episodeIDsPerPodcast where !episodeIDs.isEmpty {
-            let episodes = episodeIDs.compactMap { episode(forPersistentID: $0) }
-            guard let feedURL = episodes.first?.podcast?.feedURL else { continue }
+            // A stream-only show needs only one episode to identify its feed.
+            // Defer materializing the remaining main-context rows until policy
+            // actually permits a download.
+            var firstEpisode: Episode?
+            for id in episodeIDs {
+                if let episode = episode(forPersistentID: id) {
+                    firstEpisode = episode
+                    break
+                }
+            }
+            guard let feedURL = firstEpisode?.podcast?.feedURL else { continue }
             let count = settings.effectiveAutoDownloadCount(forFeedURL: feedURL)
             guard count > 0 else { continue }
+            let episodes = episodeIDs.compactMap { episode(forPersistentID: $0) }
             let toDownload = episodes
                 .filter { episode in
                     guard let podcastID = episode.podcast?.persistentModelID else { return true }
