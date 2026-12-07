@@ -90,6 +90,45 @@ final class AdvancedPlaybackTests: XCTestCase {
         XCTAssertEqual(episode.positionSeconds, 99)
     }
 
+    func testMediaRefreshDuringResumeLeadInKeepsSavedPlaceGuard() async throws {
+        let context = TestStore.freshContext()
+        let audio = FileManager.default.temporaryDirectory.appendingPathComponent("recovery-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000 * 180))
+        buffer.frameLength = buffer.frameCapacity
+        buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
+        try AVAudioFile(forWriting: audio, settings: format.settings).write(from: buffer)
+        let podcast = Podcast(feedURL: "https://example.com/feed", title: "Show")
+        let episode = Episode(guid: "recovery", title: "Episode", audioURL: audio.absoluteString,
+                              durationSeconds: 180, positionSeconds: 120)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        try context.save()
+        AppSettingsStore(context: context).setInt(15, for: SettingsKey.resumeRewindSeconds)
+        let corrected = ParsedEpisode(
+            guid: episode.guid, title: episode.title, audioURL: audio.absoluteString,
+            description: nil, pubDate: nil, durationSeconds: 180, artworkURL: nil,
+            episodeNumber: nil, seasonNumber: nil, chapterURL: nil, transcriptURL: nil
+        )
+        let feed = ParsedFeed(
+            title: "Show", artworkURL: nil, description: nil, author: nil,
+            websiteURL: nil, language: nil, category: nil, episodes: [corrected]
+        )
+        let player = PlayerService(
+            playbackHandoff: DisabledPlaybackHandoffClient(),
+            mediaRecoveryFeed: CorrectedMediaFeedStub(feed: feed)
+        )
+        player.configure(context: context)
+        defer { player.stopAndUnload() }
+        player.playFromEpisodeList(episode)
+        XCTAssertEqual(Int(player.currentPositionSeconds), 105)
+        await player.refreshEpisodeAudio(episode)
+        player.pause()
+        XCTAssertEqual(try ModelContext(context.container).fetch(FetchDescriptor<Episode>()).first?.positionSeconds, 120)
+    }
+
     private func makeContext() -> ModelContext {
         TestStore.freshContext()
     }

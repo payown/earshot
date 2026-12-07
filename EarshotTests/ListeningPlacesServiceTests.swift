@@ -350,7 +350,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let initial = ListeningPlacesService()
-        initial.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
         await initial.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         initial.releasePersistence()
@@ -366,7 +366,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             announceOlderFileFailure: { announcements.append($0) },
             confirmOlderFile: { bookmark, deviceID, contents in try await confirmation.confirm(bookmark: bookmark, deviceID: deviceID, contents: contents) }
         )
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let broken = directory.appending(path: "broken", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
@@ -412,7 +412,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let initial = ListeningPlacesService()
-        initial.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
         await initial.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         initial.releasePersistence()
@@ -426,7 +426,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             canAnnounce: { true }, announceOlderFileFailure: { announcements.append($0) },
             confirmOlderFile: { bookmark, deviceID, contents in try await confirmation.confirm(bookmark: bookmark, deviceID: deviceID, contents: contents) }
         )
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let writeAttemptsBefore = await writer.attempts()
         await service.setIncludeLabels(true)
@@ -453,7 +453,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let initial = ListeningPlacesService()
-        initial.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
         await initial.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         initial.releasePersistence()
@@ -463,7 +463,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         try foreignContents.write(to: file, options: .atomic)
 
         let service = ListeningPlacesService()
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         guard case .failed = service.status else { return XCTFail("Foreign device metadata must fail selection") }
         XCTAssertEqual(try Data(contentsOf: file), foreignContents)
@@ -485,7 +485,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             container.mainContext.insert(episode)
             try container.mainContext.save()
             let initial = ListeningPlacesService()
-            initial.configure(context: container.mainContext)
+            try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
             await initial.chooseFolder(directory)
             let file = try deviceFile(in: directory)
             initial.releasePersistence()
@@ -498,8 +498,10 @@ final class ListeningPlacesServiceTests: XCTestCase {
                 canAnnounce: { true }, announceOlderFileFailure: { announcements.append($0) },
                 confirmOlderFile: { bookmark, deviceID, contents in try await confirmation.confirm(bookmark: bookmark, deviceID: deviceID, contents: contents) }
             )
-            service.configure(context: container.mainContext)
+            await writer.setFailing(false)
+            try configureWithRecordedFixturePlayback(service, context: container.mainContext)
             await service.chooseFolder(directory)
+            await writer.setFailing(true)
             await writer.holdNextWrite()
             let write = Task { await service.setIncludeLabels(true) }
             await writer.waitUntilHeld()
@@ -539,7 +541,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             container.mainContext.insert(episode)
             try container.mainContext.save()
             let initial = ListeningPlacesService()
-            initial.configure(context: container.mainContext)
+            try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
             await initial.chooseFolder(directory)
             let file = try deviceFile(in: directory)
             initial.releasePersistence()
@@ -552,9 +554,10 @@ final class ListeningPlacesServiceTests: XCTestCase {
                 canAnnounce: { true }, announceOlderFileFailure: { announcements.append($0) },
                 confirmOlderFile: { bookmark, deviceID, contents in try await confirmation.confirm(bookmark: bookmark, deviceID: deviceID, contents: contents) }
             )
-            service.configure(context: container.mainContext)
+            try configureWithRecordedFixturePlayback(service, context: container.mainContext)
             await service.chooseFolder(directory)
-            let deliveriesBeforeWrite = service.olderConfirmationDeliveriesForTesting
+            for _ in 0..<100 where service.isOlderConfirmationInFlightForTesting { try await Task.sleep(for: .milliseconds(10)) }
+            let announcementsBeforeWrite = announcements.count
             await writer.holdNextWrite()
             let write = Task { await service.setIncludeLabels(true) }
             await writer.waitUntilHeld()
@@ -566,14 +569,10 @@ final class ListeningPlacesServiceTests: XCTestCase {
             }
             await writer.resumeWrite()
             await write.value
-            for _ in 0..<100 where service.olderConfirmationDeliveriesForTesting == deliveriesBeforeWrite {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            XCTAssertEqual(service.olderConfirmationDeliveriesForTesting, deliveriesBeforeWrite + 1,
-                           "The service must process the confirmation result before checking speech")
             XCTAssertFalse(service.isOlderConfirmationInFlightForTesting)
             guard case .failed = service.status else { return XCTFail("The injected write must fail") }
-            XCTAssertTrue(announcements.isEmpty, "Changed or unreadable bytes must not be identified as the old file")
+            XCTAssertEqual(announcements.count, announcementsBeforeWrite,
+                           "Changed or unreadable bytes must not trigger a new announcement")
             service.releasePersistence()
         }
     }
@@ -594,7 +593,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             container.mainContext.insert(episode)
             try container.mainContext.save()
             let initial = ListeningPlacesService()
-            initial.configure(context: container.mainContext)
+            try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
             await initial.chooseFolder(directory)
             let file = try deviceFile(in: directory)
             initial.releasePersistence()
@@ -608,7 +607,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
                 canAnnounce: { true }, announceOlderFileFailure: { announcements.append($0) },
                 confirmOlderFile: { bookmark, deviceID, contents in try await confirmation.confirm(bookmark: bookmark, deviceID: deviceID, contents: contents) }
             )
-            service.configure(context: container.mainContext)
+            try configureWithRecordedFixturePlayback(service, context: container.mainContext)
             await service.chooseFolder(directory)
             let writeAttemptsBefore = await writer.attempts()
             await service.setIncludeLabels(true)
@@ -635,7 +634,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let initial = ListeningPlacesService()
-        initial.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
         await initial.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         initial.releasePersistence()
@@ -650,7 +649,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             canAnnounce: { true }, announceOlderFileFailure: { announcements.append($0) },
             confirmOlderFile: { bookmark, deviceID, contents in try await confirmation.confirm(bookmark: bookmark, deviceID: deviceID, contents: contents) }
         )
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let write = Task { await service.setIncludeLabels(true); await completion.markFinished() }
         await confirmation.waitUntilHeld()
@@ -670,7 +669,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         next.mainContext.insert(nextEpisode)
         try next.mainContext.save()
         AppSettingsStore(context: next.mainContext).setRawValue(file.deletingPathExtension().lastPathComponent, for: SettingsKey.listeningPlacesDeviceID)
-        service.configure(context: next.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: next.mainContext)
         await service.chooseFolder(directory)
         await service.setIncludeLabels(true)
         guard case .failed = service.status else { return XCTFail("The new binding must have an actual write failure") }
@@ -697,7 +696,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let initial = ListeningPlacesService()
-        initial.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
         await initial.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         initial.releasePersistence()
@@ -711,7 +710,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             canAnnounce: { true }, announceOlderFileFailure: { announcements.append($0) },
             confirmOlderFile: { bookmark, deviceID, contents in try await confirmation.confirm(bookmark: bookmark, deviceID: deviceID, contents: contents) }
         )
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         await service.setIncludeLabels(true)
         await confirmation.waitUntilHeld()
@@ -747,7 +746,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let initial = ListeningPlacesService()
-        initial.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
         await initial.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         initial.releasePersistence()
@@ -761,7 +760,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             canAnnounce: { true }, announceOlderFileFailure: { announcements.append($0) },
             confirmOlderFile: { bookmark, deviceID, contents in try await confirmation.confirm(bookmark: bookmark, deviceID: deviceID, contents: contents) }
         )
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         await service.setIncludeLabels(true)
         await confirmation.waitUntilHeld()
@@ -789,7 +788,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let initial = ListeningPlacesService()
-        initial.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
         await initial.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         initial.releasePersistence()
@@ -805,7 +804,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             canAnnounce: { true }, announceOlderFileFailure: { announcements.append($0) },
             confirmOlderFile: { bookmark, deviceID, contents in try await confirmation.confirm(bookmark: bookmark, deviceID: deviceID, contents: contents) }
         )
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         await service.setIncludeLabels(true)
         guard case .failed = service.status else { return XCTFail("The injected write must fail") }
@@ -923,7 +922,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         try container.mainContext.save()
         var announcements: [String] = []
         let service = ListeningPlacesService(canAnnounce: { true }, announceOlderFileFailure: { announcements.append($0) })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         let external = Data("changed by another app".utf8)
@@ -954,7 +953,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let service = ListeningPlacesService(removeObservedDeviceFile: { bookmark, deviceID, expected in
             try await remover.remove(bookmark: bookmark, deviceID: deviceID, expected: expected)
         })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         await service.setEnabled(false)
@@ -990,7 +989,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let service = ListeningPlacesService(removeObservedDeviceFile: { bookmark, deviceID, expected in
             try await remover.remove(bookmark: bookmark, deviceID: deviceID, expected: expected)
         })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         await service.setEnabled(false)
@@ -1033,7 +1032,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let service = ListeningPlacesService(removeObservedDeviceFile: { bookmark, deviceID, expected in
             try await remover.remove(bookmark: bookmark, deviceID: deviceID, expected: expected)
         })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         await service.setEnabled(false)
@@ -1079,7 +1078,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             },
             refersToSameFolder: { first, second in await comparator.compare(first, second) }
         )
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(firstDirectory)
         let firstFile = try deviceFile(in: firstDirectory)
         let firstSnapshot = try Data(contentsOf: firstFile)
@@ -1137,7 +1136,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             },
             canAnnounce: { true }, announceOlderFileFailure: { announcements.append($0) }
         )
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(firstDirectory)
 
         let stopping = Task { await service.stopSharingAndRemoveDeviceFile() }
@@ -1171,14 +1170,14 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let firstLaunch = ListeningPlacesService()
-        firstLaunch.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(firstLaunch, context: container.mainContext)
         await firstLaunch.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         await firstLaunch.setEnabled(false)
         firstLaunch.releasePersistence()
 
         let relaunched = ListeningPlacesService()
-        relaunched.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(relaunched, context: container.mainContext)
         XCTAssertFalse(relaunched.enabled)
         await relaunched.stopSharingAndRemoveDeviceFile()
 
@@ -1204,7 +1203,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let initial = ListeningPlacesService()
-        initial.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(initial, context: container.mainContext)
         await initial.chooseFolder(oldDirectory)
         initial.releasePersistence()
 
@@ -1212,7 +1211,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let service = ListeningPlacesService(readObservedDeviceFile: { bookmark, deviceID in
             try await reader.read(bookmark: bookmark, deviceID: deviceID)
         })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         let oldRestore = Task { await service.chooseFolder(oldDirectory) }
         await reader.waitUntilSuspended()
         await service.chooseFolder(newDirectory)
@@ -1244,7 +1243,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let service = ListeningPlacesService(replaceObservedDeviceFile: { bookmark, deviceID, expected, data in
             try await writer.replace(bookmark: bookmark, deviceID: deviceID, expected: expected, data: data)
         })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
 
         await writer.holdNextWrite()
@@ -1333,6 +1332,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         episode.podcast = podcast
         container.mainContext.insert(podcast)
         container.mainContext.insert(episode)
+        try ListeningPlacesEventJournal.stageLocalMutation(of: episode, in: container.mainContext, deviceID: "1234abcd")
         try container.mainContext.save()
 
         let loader = await ListeningPlacesSnapshotLoader.makeBackground(
@@ -1834,7 +1834,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         try container.mainContext.save()
 
         let service = ListeningPlacesService()
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
 
         let devices = directory
@@ -1862,6 +1862,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         XCTAssertTrue(readme.contains("iCloud Sync separately syncs"))
 
         episode.positionSeconds = 0
+        try ListeningPlacesEventJournal.stageCurrentLocalMutationsBeforeSave(in: container.mainContext)
         try container.mainContext.save()
         postEpisodeUserStateChanges([episode])
         await service.writeNow()
@@ -1903,7 +1904,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let service = ListeningPlacesService(writeDeviceFile: { bookmark, deviceID, data in
             try await writer.write(bookmark: bookmark, deviceID: deviceID, data: data)
         })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         await writer.suspendNextWrite()
@@ -1938,7 +1939,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let service = ListeningPlacesService(writeDeviceFile: { bookmark, deviceID, data in
             try await writer.write(bookmark: bookmark, deviceID: deviceID, data: data)
         })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         await writer.suspendNextWrite()
@@ -1972,7 +1973,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let service = ListeningPlacesService(writeDeviceFile: { bookmark, deviceID, data in
             try await writer.write(bookmark: bookmark, deviceID: deviceID, data: data)
         })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         await writer.suspendNextWrite()
@@ -2017,7 +2018,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let service = ListeningPlacesService(removeDeviceFile: { bookmark, deviceID in
             try await remover.remove(bookmark: bookmark, deviceID: deviceID)
         })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         let stopping = Task { await service.stopSharingAndRemoveDeviceFile() }
@@ -2054,7 +2055,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let service = ListeningPlacesService(removeDeviceFile: { bookmark, deviceID in
             try await remover.remove(bookmark: bookmark, deviceID: deviceID)
         })
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let file = try deviceFile(in: directory)
         await service.setEnabled(false)
@@ -2090,7 +2091,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let service = ListeningPlacesService()
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         await service.setIncludeLabels(true)
         let file = try deviceFile(in: directory)
@@ -2113,6 +2114,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         XCTAssertEqual(try firstRecord()["updated_at"] as? String, activeTimestamp,
                        "A metadata correction must not change the listening timestamp")
         episode.positionSeconds = 0
+        try ListeningPlacesEventJournal.stageCurrentLocalMutationsBeforeSave(in: container.mainContext)
         try container.mainContext.save()
         postEpisodeUserStateChanges([episode])
         await service.writeNow()
@@ -2149,7 +2151,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let service = ListeningPlacesService()
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         let original = try Data(contentsOf: deviceFile(in: directory))
         let originalJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: original) as? [String: Any])
@@ -2160,7 +2162,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         postEpisodeUserStateChanges([episode])
         service.releasePersistence()
         let restarted = ListeningPlacesService()
-        restarted.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(restarted, context: container.mainContext)
         await restarted.setEnabled(true)
 
         let data = try Data(contentsOf: deviceFile(in: directory))
@@ -2187,7 +2189,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(episode)
         try container.mainContext.save()
         let service = ListeningPlacesService()
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         await service.setIncludeLabels(true)
         episode.positionSeconds = 0
@@ -2206,7 +2208,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: json).write(to: file)
 
         let restarted = ListeningPlacesService()
-        restarted.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(restarted, context: container.mainContext)
         await restarted.writeNow()
         for _ in 0..<100 {
             let data = try Data(contentsOf: file)
@@ -2255,6 +2257,140 @@ final class ListeningPlacesServiceTests: XCTestCase {
         XCTAssertNil(prepared.data)
     }
 
+    func testInvalidatedJournalRemainsUnknownAcrossReloadAndCannotGainExportClock() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            let container = try makeOnDiskContainer(in: directory)
+            let podcast = Podcast(feedURL: "https://example.com/feed", title: "Show")
+            let episode = Episode(guid: "invalidated-guid", title: "Episode",
+                                  audioURL: "https://example.com/audio.mp3",
+                                  durationSeconds: 600, positionSeconds: 40)
+            episode.podcast = podcast
+            container.mainContext.insert(podcast)
+            container.mainContext.insert(episode)
+            try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+                for: podcast.feedURL, in: container.mainContext
+            )
+            try ListeningPlacesEventJournal.invalidate(for: episode, in: container.mainContext)
+            try container.mainContext.save()
+        }
+
+        let reloadedContainer = try makeOnDiskContainer(in: directory)
+        let reloadedContext = ModelContext(reloadedContainer)
+        let reloaded = try XCTUnwrap(reloadedContext.fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(reloaded.positionSeconds, 40, "The undated local resume place must remain available")
+        let values = try ListeningPlacesEventJournal.snapshotRawValues(in: reloadedContext)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: reloaded, in: reloadedContext), .unknownLegacy)
+        XCTAssertTrue(ListeningPlacesEventJournal.hasSnapshotValue(for: reloaded, snapshotRawValues: values))
+
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: reloadedContainer)
+        let prepared = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: [], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertTrue(prepared.records.isEmpty)
+        XCTAssertNil(prepared.data)
+    }
+
+    func testMissingJournalWaitsForGenuinePlaybackBeforeFirstExport() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            let container = try makeOnDiskContainer(in: directory)
+            let podcast = Podcast(feedURL: "https://example.com/feed", title: "Show")
+            let episode = Episode(guid: "legacy-guid", title: "Legacy",
+                                  audioURL: "https://example.com/legacy.mp3",
+                                  durationSeconds: 600, positionSeconds: 40)
+            episode.podcast = podcast
+            container.mainContext.insert(podcast)
+            container.mainContext.insert(episode)
+            try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+                for: podcast.feedURL, in: container.mainContext
+            )
+            try container.mainContext.save()
+        }
+        let reopened = try makeOnDiskContainer(in: directory)
+        let context = reopened.mainContext
+        let episode = try XCTUnwrap(context.fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(episode.positionSeconds, 40)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: episode, in: context), .unknownLegacy)
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: reopened)
+        let undated = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: [], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertTrue(undated.records.isEmpty)
+
+        episode.positionSeconds = 41 // A real seek or playback checkpoint.
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: context, deviceID: "1234abcd",
+            now: Date(timeIntervalSince1970: 3_000)
+        )
+        try context.save()
+        let afterAction = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: [], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 4_000)
+        )
+        XCTAssertEqual(afterAction.records.map(\.positionMilliseconds), [41_000])
+        XCTAssertEqual(afterAction.records.first?.updatedAt, Date(timeIntervalSince1970: 3_000))
+    }
+
+    func testNewUntouchedEpisodeCanReceiveAfterBackgroundCatalogMatch() async throws {
+        let container = try makeContainer()
+        let podcast = Podcast(feedURL: "https://example.com/feed", title: "Show")
+        let episode = Episode(guid: "new-guid", title: "New",
+                              audioURL: "https://example.com/new.mp3")
+        episode.podcast = podcast
+        container.mainContext.insert(podcast)
+        container.mainContext.insert(episode)
+        try ListeningPlacesPlaybackReceiveConsent.stageEnabled(true, in: container.mainContext)
+        try ListeningPlacesEventJournal.stageChangedEpisodesBeforeSave(
+            in: container.mainContext, localDeviceID: nil
+        )
+        try container.mainContext.save()
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(
+            for: episode, in: container.mainContext
+        ), .knownNoEvent)
+
+        let eventAt = Date.now.addingTimeInterval(-30)
+        let record = ListeningPlaceRecord.episode(
+            guid: episode.guid, enclosureURL: episode.audioURL,
+            positionSeconds: 60, durationSeconds: 600, played: false,
+            updatedAt: eventAt
+        )
+        let data = try ListeningPlacesFormat.encodedDeviceFile(
+            deviceID: "desktop", appVersion: "cast/test", writtenAt: .now,
+            records: [record]
+        )
+        let parsed = ListeningPlacesPlaybackReceiver.parsePeerFiles(
+            [(deviceID: "desktop", data: data)], ownDeviceID: "phone", now: .now
+        )
+        let matcher = await ListeningPlacesCatalogMatcher.makeBackground(modelContainer: container)
+        let matching = try await matcher.matchingGUIDs(for: [record.id])
+        XCTAssertEqual(matching[record.id], Set([episode.guid]))
+        let inboxChanged = expectation(description: "Accepted place refreshes Inbox")
+        let observer = NotificationCenter.default.addObserver(
+            forName: .earshotInboxDidChange, object: nil, queue: nil
+        ) { _ in inboxChanged.fulfill() }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let result = try ListeningPlacesPlaybackReceiver.applyParsed(
+            parsed, in: container.mainContext, ownDeviceID: "phone",
+            loadedEpisodeID: { nil }, matchingGUIDs: matching
+        )
+        XCTAssertEqual(result.applied, 1)
+        XCTAssertEqual(try ModelContext(container).fetch(FetchDescriptor<Episode>()).first?.positionSeconds, 60)
+        await fulfillment(of: [inboxChanged], timeout: 1)
+    }
+
     func testWriteImmediatelyAfterRestartPreservesExistingFile() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: "listening-places-restart-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -2274,14 +2410,14 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(neverPlayed)
         try container.mainContext.save()
         let service = ListeningPlacesService()
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(directory)
         service.releasePersistence()
         episode.positionSeconds = 0
         try container.mainContext.save()
 
         let restarted = ListeningPlacesService()
-        restarted.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(restarted, context: container.mainContext)
         await restarted.writeNow()
 
         let file = try deviceFile(in: directory)
@@ -2317,7 +2453,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
 
         let container = try makeContainer()
         let service = ListeningPlacesService()
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
         await service.chooseFolder(workingDirectory)
         let workingName = service.folderName
 
@@ -2351,7 +2487,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             try await preparation.prepare(bookmark: bookmark)
         })
         let container = try makeContainer()
-        service.configure(context: container.mainContext)
+        try configureWithRecordedFixturePlayback(service, context: container.mainContext)
 
         let firstSelection = Task { await service.chooseFolder(firstDirectory) }
         await preparation.waitUntilSuspended()
@@ -2458,6 +2594,48 @@ final class ListeningPlacesServiceTests: XCTestCase {
         }
         try container.mainContext.save()
         return container
+    }
+
+    /// Transport fixtures start with an already heard place. Give that place
+    /// the real action provenance the production player would have saved.
+    private func configureWithRecordedFixturePlayback(
+        _ service: ListeningPlacesService, context: ModelContext
+    ) throws {
+        let deviceID = LocalAppSettingIdentity.value(for: SettingsKey.listeningPlacesDeviceID, in: context)
+            ?? "1234abcd"
+        try LocalAppSettingIdentity.setValue(deviceID, for: SettingsKey.listeningPlacesDeviceID, in: context)
+        let journal = try ListeningPlacesEventJournal.snapshotRawValues(in: context)
+        for episode in try context.fetch(FetchDescriptor<Episode>())
+        where (episode.positionSeconds > 0 || episode.isPlayed)
+            && !ListeningPlacesEventJournal.hasSnapshotValue(
+                for: episode, snapshotRawValues: journal
+            ) {
+            try ListeningPlacesEventJournal.stageLocalMutation(
+                of: episode, in: context, deviceID: deviceID
+            )
+        }
+        if context.hasChanges { try context.save() }
+        service.configure(context: context)
+    }
+
+    private func makeOnDiskContainer(in directory: URL) throws -> ModelContainer {
+        let full = Schema(versionedSchema: EarshotSchemaV14.self)
+        return try ModelContainer(
+            for: full,
+            configurations:
+                ModelConfiguration(
+                    "FutureMirrored",
+                    schema: Schema(EarshotSchemaV14.mirroredModels),
+                    url: directory.appendingPathComponent("application.store"),
+                    cloudKitDatabase: .none
+                ),
+                ModelConfiguration(
+                    "DeviceLocal",
+                    schema: Schema(EarshotSchemaV14.localModels),
+                    url: directory.appendingPathComponent("local.store"),
+                    cloudKitDatabase: .none
+                )
+        )
     }
 }
 

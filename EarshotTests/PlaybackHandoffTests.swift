@@ -163,11 +163,63 @@ final class PlaybackHandoffTests: XCTestCase {
             XCTAssertEqual(Int(player.currentPositionSeconds), expected, scenario)
             XCTAssertEqual(episode.positionSeconds, expected, scenario)
             XCTAssertEqual(player.effectiveRate, expectsHandoff ? 1.5 : 1)
+            if expectsHandoff {
+                guard case .event(let accepted) = try ListeningPlacesEventJournal.read(
+                    for: episode, in: context
+                ) else { return XCTFail("Accepted handoff lost its source clock") }
+                XCTAssertEqual(accepted.updatedAt, newer.addingTimeInterval(5))
+                XCTAssertEqual(accepted.sourceDeviceID, "synthetic-handoff")
+            }
             if !expectsHandoff {
                 XCTAssertEqual(try ListeningPlacesEventJournal.read(for: episode, in: context), journal,
                                "Stale or absent handoff must preserve the imported journal")
             }
         }
+    }
+
+    func testExplicitBookmarkDuringResumeLeadInSavesItsNewPosition() throws {
+        let context = TestStore.freshContext()
+        let audio = try playableAudioFile()
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let episode = makeEpisode(context, position: 120)
+        episode.audioURL = audio.absoluteString
+        try context.save()
+        AppSettingsStore(context: context).setInt(15, for: SettingsKey.resumeRewindSeconds)
+        let player = PlayerService(playbackHandoff: DisabledPlaybackHandoffClient())
+        player.configure(context: context)
+        defer { player.stopAndUnload() }
+        player.playFromEpisodeList(episode)
+        player.play(episode, at: 30)
+        player.pause()
+        XCTAssertEqual(try ModelContext(context.container).fetch(FetchDescriptor<Episode>()).first?.positionSeconds, 30)
+    }
+
+    func testCrashRecoveryBaselineSurvivesResumeLeadInAndUnload() throws {
+        let context = TestStore.freshContext()
+        let audio = try playableAudioFile()
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let episode = makeEpisode(context, position: 20)
+        episode.audioURL = audio.absoluteString
+        try context.save()
+        let key = DownloadTaskKey.key(feedURL: episode.podcast?.feedURL, guid: episode.guid)
+        let defaults = UserDefaults.standard
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(100, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(Date.now, forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        AppSettingsStore(context: context).setInt(15, for: SettingsKey.resumeRewindSeconds)
+        let player = PlayerService(playbackHandoff: DisabledPlaybackHandoffClient())
+        player.configure(context: context)
+        player.load(episode)
+        XCTAssertEqual(Int(player.currentPositionSeconds), 100)
+        player.resume()
+        XCTAssertEqual(try ModelContext(context.container).fetch(FetchDescriptor<Episode>()).first?.positionSeconds, 100)
+        player.stopAndUnload()
     }
 
     func testHandoffRetainsEpisodeFetchedOnlyForPlayback() async throws {
