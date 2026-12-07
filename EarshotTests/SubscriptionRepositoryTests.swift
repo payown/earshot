@@ -254,6 +254,13 @@ final class SubscriptionRepositoryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = ListeningPlacesService()
         service.configure(context: context)
+        let deviceID = try XCTUnwrap(AppSettingsStore(context: context).rawValue(
+            SettingsKey.listeningPlacesDeviceID
+        ))
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: listening, in: context, deviceID: deviceID
+        )
+        try context.save()
         await service.chooseFolder(directory)
         let devices = directory.appending(path: "Listening Places/devices")
         let files = try FileManager.default.contentsOfDirectory(
