@@ -1,5 +1,11 @@
 import Foundation
 
+/// Whether filing keeps existing memberships or replaces them.
+enum FolderPickMode: Equatable {
+    case add
+    case move
+}
+
 /// Pure folder rules shared by the repository and the UI, kept free of SwiftData
 /// so they can be unit-tested in isolation. Mirrors the Flutter folder feature.
 enum FolderLogic {

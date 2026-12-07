@@ -66,6 +66,86 @@ final class FolderRepositoryTests: XCTestCase {
         XCTAssertEqual(folder.name, "Tech")
     }
 
+    func testCreateAndFileNestedAddPreservesOtherMemberships() throws {
+        let ctx = TestStore.freshContext()
+        let repo = FolderRepository(context: ctx)
+        let technology = repo.createFolder(name: "Technology")
+        let accessibility = repo.createSubfolder(named: "Accessibility", under: technology)
+        let other = repo.createFolder(name: "Other")
+        let podcast = makePodcast(ctx, "Show")
+        repo.add(podcast, to: other)
+
+        let created = try repo.createAndFile(
+            named: " Screen Readers ", under: accessibility.persistentModelID,
+            mode: .add, podcasts: [podcast]
+        )
+
+        XCTAssertEqual(FolderLogic.pathString(created),
+                       "Technology › Accessibility › Screen Readers")
+        XCTAssertEqual(Set(repo.folders(containing: podcast).map(\.name)),
+                       ["Other", "Screen Readers"])
+        XCTAssertFalse(ctx.hasChanges)
+
+        let reloaded = ModelContext(TestStore.container)
+        let savedFolders = try reloaded.fetch(FetchDescriptor<PodcastFolder>())
+        let saved = try XCTUnwrap(savedFolders.first { $0.name == "Screen Readers" })
+        XCTAssertEqual(FolderLogic.pathString(saved),
+                       "Technology › Accessibility › Screen Readers")
+    }
+
+    func testCreateAndFileMoveRemovesOtherPodcastAndEpisodeMemberships() throws {
+        let ctx = TestStore.freshContext()
+        let repo = FolderRepository(context: ctx)
+        let old = repo.createFolder(name: "Old")
+        let parent = repo.createFolder(name: "Parent")
+        let podcast = makePodcast(ctx, "Show")
+        let episode = makeEpisode(ctx, podcast, guid: "one", pubDate: now)
+        repo.add(podcast, to: old)
+        repo.addEpisodes([episode], to: old)
+
+        let created = try repo.createAndFile(
+            named: "New", under: parent.persistentModelID,
+            mode: .move, podcasts: [podcast], episodes: [episode]
+        )
+
+        XCTAssertEqual(repo.folders(containing: podcast).map(\.name), ["New"])
+        XCTAssertTrue(repo.episodes(in: old).isEmpty)
+        XCTAssertEqual(repo.episodes(in: created).map(\.guid), ["one"])
+        XCTAssertEqual(FolderLogic.pathString(created), "Parent › New")
+    }
+
+    func testCreateAndFileRejectsDeletedParentWithoutRootFallback() throws {
+        let ctx = TestStore.freshContext()
+        let repo = FolderRepository(context: ctx)
+        let parent = repo.createFolder(name: "Parent")
+        let staleID = parent.persistentModelID
+        let podcast = makePodcast(ctx, "Show")
+        repo.delete(parent)
+        let before = repo.folders().count
+
+        XCTAssertThrowsError(try repo.createAndFile(
+            named: "Child", under: staleID, mode: .add, podcasts: [podcast]
+        )) { error in
+            XCTAssertEqual(error as? FolderRepository.CreationError, .missingParent)
+        }
+        XCTAssertEqual(repo.folders().count, before)
+        XCTAssertTrue(repo.folders(containing: podcast).isEmpty)
+    }
+
+    func testCreateAndFileAllowsEmptyRootFolderAndRejectsBlankName() throws {
+        let ctx = TestStore.freshContext()
+        let repo = FolderRepository(context: ctx)
+        XCTAssertThrowsError(try repo.createAndFile(
+            named: "  ", under: nil, mode: nil
+        ))
+        XCTAssertTrue(repo.folders().isEmpty)
+
+        let created = try repo.createAndFile(named: "Root", under: nil, mode: nil)
+        XCTAssertNil(created.parent)
+        XCTAssertEqual(repo.folders().map(\.name), ["Root"])
+        XCTAssertTrue(repo.podcasts(in: created).isEmpty)
+    }
+
     func testRenameAndDelete() {
         let ctx = TestStore.freshContext()
         let repo = FolderRepository(context: ctx)

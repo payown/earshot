@@ -10,8 +10,7 @@ import SwiftData
 /// Toggling a row writes membership immediately (mirroring
 /// ``FolderPodcastPickerView``'s no-Save-button model), so the change is live the
 /// moment the sheet is dismissed. A "New folder…" row creates a top-level folder
-/// and files this podcast into it on the spot — Phase 1 keeps creation flat
-/// (`createSubfolder(under: nil)`); nested creation is a later phase.
+/// and files this podcast into it on the spot.
 struct PodcastFolderPickerView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -29,7 +28,6 @@ struct PodcastFolderPickerView: View {
     @Query private var memberships: [FolderMembership]
 
     @State private var showingCreate = false
-    @State private var newName = ""
 
     /// Bumped after each membership write. Because `Podcast` has no inverse to
     /// `FolderMembership`, inserting/removing a membership doesn't by itself
@@ -76,12 +74,21 @@ struct PodcastFolderPickerView: View {
                         .accessibilityHint("Closes the folder picker")
                 }
             }
-            .alert("New folder", isPresented: $showingCreate) {
-                TextField("Folder name", text: $newName)
-                Button("Create") { create() }
-                Button("Cancel", role: .cancel) { newName = "" }
-            } message: {
-                Text("Enter a name for the new folder.")
+            .sheet(isPresented: $showingCreate) {
+                FolderCreationSheet(
+                    actionTitle: "Create and Add",
+                    explanation: "The podcast will also stay in its current folders.",
+                    initialParentID: memberIDs.count == 1 ? memberIDs.first : nil
+                ) { name, parentID in
+                    let folder = try FolderRepository(context: context).createAndFile(
+                        named: name, under: parentID, mode: .add, podcasts: [podcast]
+                    )
+                    membershipVersion += 1
+                    let path = FolderLogic.pathString(folder, separator: ", ")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        Announcer.announce(Self.membershipAnnouncement(added: true, path: path))
+                    }
+                }
             }
         }
     }
@@ -148,28 +155,7 @@ struct PodcastFolderPickerView: View {
     // MARK: Create
 
     private func startCreate() {
-        newName = ""
         showingCreate = true
-    }
-
-    private func create() {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        newName = ""
-        guard !trimmed.isEmpty else { return }
-        let repo = FolderRepository(context: context)
-        // Phase 1: new folders are top-level. Immediately file this podcast into
-        // the folder the user just made — they opened "Manage folders" and created
-        // one precisely to put this podcast in it.
-        let folder = repo.createSubfolder(named: trimmed, under: nil)
-        repo.add(podcast, to: folder)
-        membershipVersion += 1
-        let path = FolderLogic.pathString(folder)
-        // Defer so the announcement clears the "New folder" alert's dismissal
-        // focus utterance instead of overlapping it (mirrors `announceSettled`'s
-        // 0.5 s settle and the app's other post-dismiss focus deferrals).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            Announcer.announce(Self.membershipAnnouncement(added: true, path: path))
-        }
     }
 
     // MARK: Pure helpers (testable)
