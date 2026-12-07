@@ -192,9 +192,21 @@ final class ListeningPlacesServiceTests: XCTestCase {
             await writer.holdNextWrite()
             let write = Task { await service.setIncludeLabels(true) }
             await writer.waitUntilHeld()
-            if cancel { write.cancel() } else { await service.setEnabled(false) }
+            let disabling: Task<Void, Never>?
+            if cancel {
+                write.cancel()
+                disabling = nil
+            } else {
+                disabling = Task { await service.setEnabled(false) }
+                for _ in 0..<100 where !service.isSharingStopPendingForTesting {
+                    await Task.yield()
+                }
+                XCTAssertTrue(service.isSharingStopPendingForTesting,
+                    "The stop intent must be staged before the held write completes")
+            }
             await writer.resumeWrite()
             await write.value
+            await disabling?.value
             let attempts = await confirmation.attempts()
             XCTAssertEqual(attempts, 0, "Canceled or superseded writes must not schedule confirmation")
             XCTAssertFalse(service.isOlderConfirmationInFlightForTesting)
@@ -993,7 +1005,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let container = try makeContainer()
-        let podcast = Podcast(feedURL: "https://private.example/feed", title: "Private Show")
+        let podcast = Podcast(feedURL: "https://example.com/feed", title: "Private Show")
         let episode = Episode(
             guid: "episode-guid",
             title: "Private Episode",
@@ -1030,7 +1042,8 @@ final class ListeningPlacesServiceTests: XCTestCase {
         let readme = try String(
             contentsOf: directory.appending(path: "Listening Places/README.txt"), encoding: .utf8
         )
-        XCTAssertTrue(readme.contains("Earshot does not import changes from other devices"))
+        XCTAssertTrue(readme.contains("If receiving is separately on"))
+        XCTAssertTrue(readme.contains("It does not import follows or folders"))
         XCTAssertTrue(readme.contains("iCloud Sync separately syncs"))
 
         episode.positionSeconds = 0
@@ -1253,7 +1266,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let container = try makeContainer()
-        let podcast = Podcast(feedURL: "https://private.example/feed", title: "Private Show")
+        let podcast = Podcast(feedURL: "https://example.com/feed", title: "Private Show")
         let episode = Episode(guid: "privacy-guid", title: "Private Episode",
                               audioURL: "https://private.example/audio.mp3",
                               durationSeconds: 600, positionSeconds: 60)
@@ -1350,7 +1363,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let container = try makeContainer()
-        let podcast = Podcast(feedURL: "https://private.example/feed", title: "Private Show")
+        let podcast = Podcast(feedURL: "https://example.com/feed", title: "Private Show")
         let episode = Episode(guid: "feed-privacy-guid", title: "Episode",
                               audioURL: "https://private.example/audio.mp3",
                               durationSeconds: 600, positionSeconds: 60)
@@ -1589,7 +1602,8 @@ final class ListeningPlacesServiceTests: XCTestCase {
         try Data(legacy.utf8).write(to: readme)
         try await transport.prepareFolder(bookmarkData: bookmark)
         let updated = try String(contentsOf: readme, encoding: .utf8)
-        XCTAssertTrue(updated.contains("Earshot does not import changes from other devices"))
+        XCTAssertTrue(updated.contains("If receiving is separately on"))
+        XCTAssertTrue(updated.contains("It does not import follows or folders"))
         XCTAssertTrue(updated.contains("iCloud Sync separately syncs"))
         XCTAssertTrue(updated.contains("unless you enable them"))
 
@@ -1601,7 +1615,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
 
     private func makeContainer() throws -> ModelContainer {
         let full = Schema(versionedSchema: EarshotSchemaV14.self)
-        return try ModelContainer(
+        let container = try ModelContainer(
             for: full,
             configurations:
                 ModelConfiguration(
@@ -1617,6 +1631,18 @@ final class ListeningPlacesServiceTests: XCTestCase {
                     cloudKitDatabase: .none
                 )
         )
+        // Existing writer/transport tests use these reserved feeds as public fixtures.
+        for feed in [
+            "https://example.com/feed",
+            "https://example.com/local-show",
+            "https://example.com/foreign-guard",
+        ] {
+            try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+                for: feed, in: container.mainContext
+            )
+        }
+        try container.mainContext.save()
+        return container
     }
 }
 
