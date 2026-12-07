@@ -1440,6 +1440,44 @@ final class ListeningPlacesServiceTests: XCTestCase {
         XCTAssertNil(prepared.data)
     }
 
+    func testInvalidatedJournalRemainsUnknownAcrossReloadAndCannotGainExportClock() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            let container = try makeOnDiskContainer(in: directory)
+            let podcast = Podcast(feedURL: "https://example.com/feed", title: "Show")
+            let episode = Episode(guid: "invalidated-guid", title: "Episode",
+                                  audioURL: "https://example.com/audio.mp3",
+                                  durationSeconds: 600, positionSeconds: 40)
+            episode.podcast = podcast
+            container.mainContext.insert(podcast)
+            container.mainContext.insert(episode)
+            try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+                for: podcast.feedURL, in: container.mainContext
+            )
+            try ListeningPlacesEventJournal.invalidate(for: episode, in: container.mainContext)
+            try container.mainContext.save()
+        }
+
+        let reloadedContainer = try makeOnDiskContainer(in: directory)
+        let reloadedContext = ModelContext(reloadedContainer)
+        let reloaded = try XCTUnwrap(reloadedContext.fetch(FetchDescriptor<Episode>()).first)
+        let values = try ListeningPlacesEventJournal.snapshotRawValues(in: reloadedContext)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: reloaded, in: reloadedContext), .unknownLegacy)
+        XCTAssertTrue(ListeningPlacesEventJournal.hasSnapshotValue(for: reloaded, snapshotRawValues: values))
+
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: reloadedContainer)
+        let prepared = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: [], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertTrue(prepared.records.isEmpty)
+        XCTAssertNil(prepared.data)
+    }
+
     func testWriteImmediatelyAfterRestartPreservesExistingFile() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: "listening-places-restart-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -1643,6 +1681,26 @@ final class ListeningPlacesServiceTests: XCTestCase {
         }
         try container.mainContext.save()
         return container
+    }
+
+    private func makeOnDiskContainer(in directory: URL) throws -> ModelContainer {
+        let full = Schema(versionedSchema: EarshotSchemaV14.self)
+        return try ModelContainer(
+            for: full,
+            configurations:
+                ModelConfiguration(
+                    "FutureMirrored",
+                    schema: Schema(EarshotSchemaV14.mirroredModels),
+                    url: directory.appendingPathComponent("application.store"),
+                    cloudKitDatabase: .none
+                ),
+                ModelConfiguration(
+                    "DeviceLocal",
+                    schema: Schema(EarshotSchemaV14.localModels),
+                    url: directory.appendingPathComponent("local.store"),
+                    cloudKitDatabase: .none
+                )
+        )
     }
 }
 

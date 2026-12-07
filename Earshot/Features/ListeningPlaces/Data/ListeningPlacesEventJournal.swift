@@ -8,6 +8,7 @@ import SwiftData
 /// this helper never saves independently. Receiving requires separate local consent.
 enum ListeningPlacesEventJournal {
     private static let keyPrefix = "listening_places_event_v1:"
+    private static let invalidatedValue = "invalidated"
 
     enum Error: Swift.Error {
         case missingEpisodeIdentity
@@ -165,7 +166,9 @@ enum ListeningPlacesEventJournal {
     /// event in the same transaction when that time is available.
     static func invalidate(for episode: Episode, in context: ModelContext) throws {
         guard let key = key(for: episode) else { return }
-        try AppSettingIdentity.removeValue(for: key, in: context)
+        // Keep a durable marker: absence means a legacy row whose provenance
+        // was never recorded, whereas invalidation must never mint a new clock.
+        try AppSettingIdentity.setValue(invalidatedValue, for: key, in: context)
     }
 
     /// Peer application will use its original event time and device identity,

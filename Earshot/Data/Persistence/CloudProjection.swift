@@ -3125,6 +3125,14 @@ actor CloudProjectionCoordinator: ModelActor {
         var resetTicksToDiscard: [(feedURL: String?, guid: String, resetAt: Date)] = []
         for key in grouped.keys.sorted() {
             guard let episode = episodes[key], let contributions = grouped[key] else { continue }
+            let importedEvent: ListeningPlacesStateEvent?
+            if case .event(let event) = try ListeningPlacesEventJournal.read(
+                for: episode, in: appContext
+            ), event.sourceDeviceID != deviceID {
+                importedEvent = event
+            } else {
+                importedEvent = nil
+            }
 
             let playedWinner = contributions.max {
                 if $0.playedUpdatedAt != $1.playedUpdatedAt {
@@ -3136,8 +3144,14 @@ actor CloudProjectionCoordinator: ModelActor {
             let pendingWins = pending.map {
                 $0.eventDate > (playedWinner?.playedUpdatedAt ?? .distantPast)
             } ?? false
-            let mergedPlayed = pendingWins
+            let cloudPlayed = pendingWins
                 ? (pending?.isPlayed ?? false) : (playedWinner?.isPlayed ?? false)
+            let peerPlayedWins = importedEvent.map { event in
+                event.updatedAt > (playedWinner?.playedUpdatedAt ?? .distantPast)
+                    && !pendingWins
+            } ?? false
+            let mergedPlayed = peerPlayedWins
+                ? (importedEvent?.played ?? false) : cloudPlayed
 
             let dismissalWinner = contributions
                 .filter { $0.inboxDismissedUpdatedAt != .distantPast }
@@ -3161,12 +3175,21 @@ actor CloudProjectionCoordinator: ModelActor {
                 guard let effectiveResetDate else { return true }
                 return $0.positionUpdatedAt > effectiveResetDate
             }
-            let mergedPosition = max(
+            let cloudPosition = max(
                 0,
                 eligibleProgress.map(\.positionSeconds).max()
                     ?? (pendingReset != nil ? episode.positionSeconds : resetWinner?.row.positionSeconds)
                     ?? 0
             )
+            let newestCloudPositionTime = contributions.reduce(Date.distantPast) { latest, row in
+                max(latest, row.positionUpdatedAt, row.positionResetAt ?? .distantPast)
+            }
+            let peerPositionWins = importedEvent.map { event in
+                event.updatedAt > newestCloudPositionTime
+                    && (pendingReset.map { event.updatedAt > $0 } ?? true)
+            } ?? false
+            let mergedPosition = peerPositionWins
+                ? episode.positionSeconds : cloudPosition
 
             // An explicit other-device Unplayed reset supersedes this phone's
             // older crash-recovery tick even if its saved row is already
