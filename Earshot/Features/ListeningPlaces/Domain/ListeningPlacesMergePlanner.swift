@@ -36,7 +36,8 @@ enum ListeningPlacesMergePlanner {
         id: String,
         local: ListeningPlacesLocalPlace,
         remote: [ListeningPlacesRemoteEvent],
-        isLoaded: Bool
+        isLoaded: Bool,
+        ownDeviceID: String
     ) -> ListeningPlacesMergeDecision {
         guard local != .unknownLegacy else { return .keepLocal }
         let candidates = remote.compactMap { item -> ListeningPlacesStateEvent? in
@@ -65,10 +66,18 @@ enum ListeningPlacesMergePlanner {
                 && $0.updatedAt == newest.updatedAt && $0 != newest
         }) else { return .keepLocal }
         if case .event(let current) = local {
-            // Re-reading the same peer file must not reapply an unchanged place.
-            // A different peer with an equal clock still follows the tie rule.
             if newest == current || newest.updatedAt < current.updatedAt {
                 return .keepLocal
+            }
+            if newest.updatedAt == current.updatedAt,
+               current.sourceDeviceID != ownDeviceID {
+                // An accepted peer fact cannot be replaced by a conflicting
+                // fact from that same source/time. For different peers, keep
+                // the stable device-ID winner even when its file is absent.
+                guard newest.sourceDeviceID != current.sourceDeviceID,
+                      newest.sourceDeviceID > current.sourceDeviceID else {
+                    return .keepLocal
+                }
             }
         }
         return isLoaded ? .deferLoaded(newest) : .apply(newest)
