@@ -90,6 +90,45 @@ final class AdvancedPlaybackTests: XCTestCase {
         XCTAssertEqual(episode.positionSeconds, 99)
     }
 
+    func testMediaRefreshDuringResumeLeadInKeepsSavedPlaceGuard() async throws {
+        let context = TestStore.freshContext()
+        let audio = FileManager.default.temporaryDirectory.appendingPathComponent("recovery-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000 * 180))
+        buffer.frameLength = buffer.frameCapacity
+        buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
+        try AVAudioFile(forWriting: audio, settings: format.settings).write(from: buffer)
+        let podcast = Podcast(feedURL: "https://example.com/feed", title: "Show")
+        let episode = Episode(guid: "recovery", title: "Episode", audioURL: audio.absoluteString,
+                              durationSeconds: 180, positionSeconds: 120)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        try context.save()
+        AppSettingsStore(context: context).setInt(15, for: SettingsKey.resumeRewindSeconds)
+        let corrected = ParsedEpisode(
+            guid: episode.guid, title: episode.title, audioURL: audio.absoluteString,
+            description: nil, pubDate: nil, durationSeconds: 180, artworkURL: nil,
+            episodeNumber: nil, seasonNumber: nil, chapterURL: nil, transcriptURL: nil
+        )
+        let feed = ParsedFeed(
+            title: "Show", artworkURL: nil, description: nil, author: nil,
+            websiteURL: nil, language: nil, category: nil, episodes: [corrected]
+        )
+        let player = PlayerService(
+            playbackHandoff: DisabledPlaybackHandoffClient(),
+            mediaRecoveryFeed: CorrectedMediaFeedStub(feed: feed)
+        )
+        player.configure(context: context)
+        defer { player.stopAndUnload() }
+        player.playFromEpisodeList(episode)
+        XCTAssertEqual(Int(player.currentPositionSeconds), 105)
+        await player.refreshEpisodeAudio(episode)
+        player.pause()
+        XCTAssertEqual(try ModelContext(context.container).fetch(FetchDescriptor<Episode>()).first?.positionSeconds, 120)
+    }
+
     private func makeContext() -> ModelContext {
         TestStore.freshContext()
     }
@@ -589,6 +628,44 @@ final class AdvancedPlaybackTests: XCTestCase {
         player.load(episode)
         XCTAssertEqual(player.currentPositionSeconds, 0,
                        "Marking a completed episode unplayed must not resurrect another session's tick")
+    }
+
+    func test_newerPeerBackwardSeekWinsOverOlderCrashRecoveryTick() throws {
+        let context = TestStore.freshContext()
+        let episode = makeEpisode(context, guid: "peer-rewind")
+        let key = DownloadTaskKey.key(
+            feedURL: episode.podcast?.feedURL, guid: episode.guid
+        )
+        let defaults = UserDefaults.standard
+        let peerTime = Date.now.addingTimeInterval(-30)
+        episode.positionSeconds = 100
+        try ListeningPlacesEventJournal.stagePeerEvent(
+            ListeningPlacesStateEvent(
+                id: ListeningPlacesFormat.episodeID(
+                    guid: episode.guid, enclosureURL: episode.audioURL
+                ), positionMilliseconds: 100_421, played: false,
+                updatedAt: peerTime, sourceDeviceID: "synthetic-peer", isReset: false
+            ), for: episode, in: context
+        )
+        try context.save()
+        AppSettingsStore(context: context).setRawValue(
+            key, for: SettingsKey.lastPlayingEpisodeID
+        )
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(500, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(peerTime.addingTimeInterval(-30),
+                     forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+        let player = PlayerService()
+        player.configure(context: context)
+        player.load(episode)
+        XCTAssertEqual(player.currentPositionSeconds, 100)
+        XCTAssertEqual(episode.positionSeconds, 100)
+        player.stopAndUnload()
     }
 
     func test_replayAfterRemoteCompletionThenMarkUnplayed_ignoresOlderLiveTick() async throws {
