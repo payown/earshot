@@ -118,6 +118,7 @@ final class DownloadStorageSizeCoordinator {
 /// from the former single Settings form.
 struct DownloadsSettingsView: View {
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.modelContext) private var context
     @Environment(DownloadManager.self) private var downloads
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
@@ -159,6 +160,23 @@ struct DownloadsSettingsView: View {
         }
     }
 
+    private var globalDownloadPolicy: Binding<Bool> {
+        Binding(
+            get: { settings.autoDownloadCount > 0 },
+            set: { enabled in
+                let store = AppSettingsStore(context: context)
+                if enabled {
+                    guard settings.autoDownloadCount == 0 else { return }
+                    settings.autoDownloadCount = max(1, store.int(
+                        SettingsKey.preferredAutoDownloadCount, default: 3
+                    ))
+                } else if settings.autoDownloadCount > 0 {
+                    settings.autoDownloadCount = 0
+                }
+            }
+        )
+    }
+
     var body: some View {
         @Bindable var settings = settings
         Form {
@@ -171,6 +189,10 @@ struct DownloadsSettingsView: View {
             // heading stop.
             Section {
                 Toggle("Download on Wi-Fi only", isOn: $settings.wifiOnlyDownloads)
+                Picker("New episode download default", selection: globalDownloadPolicy) {
+                    Text("Stream on demand").tag(false)
+                    Text("Automatically download new episodes").tag(true)
+                }
                 AdjustableOptionPicker(
                     "Auto-download new episodes per podcast",
                     options: autoDownloadAdjustableOptions,
@@ -181,7 +203,7 @@ struct DownloadsSettingsView: View {
                 Toggle("Auto-download queued episodes", isOn: $settings.autoDownloadQueued)
                     .accessibilityHint("When on, episodes added to the queue download automatically so you can play them offline. The Wi-Fi-only setting still applies.")
             } footer: {
-                Text("Downloads up to this many newest episodes per podcast when you follow it and after each refresh. New episodes may download whether they appear in Inbox or Queue. This is not a global storage cap. The separate Queue setting also downloads older episodes you add to Queue.")
+                Text("The default is Stream on demand unless a download count was already configured. Automatic downloads use the count below when you follow or refresh, including episodes outside Inbox and Queue. This is not a global storage cap. The separate Queue setting may download queued episodes even for a show set to Stream on demand.")
             }
 
             Section {
