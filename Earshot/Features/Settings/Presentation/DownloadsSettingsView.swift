@@ -171,7 +171,6 @@ struct DownloadsSettingsView: View {
                         SettingsKey.preferredAutoDownloadCount, default: 3
                     ))
                 } else if settings.autoDownloadCount > 0 {
-                    store.setInt(settings.autoDownloadCount, for: SettingsKey.preferredAutoDownloadCount)
                     settings.autoDownloadCount = 0
                 }
             }
