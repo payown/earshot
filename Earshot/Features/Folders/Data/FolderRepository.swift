@@ -217,6 +217,93 @@ final class FolderRepository {
         return folder
     }
 
+    enum CreationError: LocalizedError, Equatable {
+        case emptyName
+        case missingParent
+
+        var errorDescription: String? {
+            switch self {
+            case .emptyName: "Enter a folder name before creating it."
+            case .missingParent: "The selected parent folder is no longer available. Choose another destination."
+            }
+        }
+    }
+
+    /// Creates a folder and, when requested, files the selection in one save.
+    /// Resolve the parent immediately before the write so a deleted destination
+    /// never silently becomes a top-level folder. A failed save rolls back both
+    /// the folder and all membership changes.
+    @discardableResult
+    func createAndFile(
+        named name: String,
+        under parentID: PersistentIdentifier?,
+        mode: FolderPickMode?,
+        podcasts: [Podcast] = [],
+        episodes: [Episode] = []
+    ) throws -> PodcastFolder {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw CreationError.emptyName }
+
+        let allFolders = try context.fetch(FetchDescriptor<PodcastFolder>())
+        let parent = parentID.flatMap { id in
+            allFolders.first { $0.persistentModelID == id }
+        }
+        if parentID != nil && parent == nil { throw CreationError.missingParent }
+
+        // Fetch before mutating. In particular, a failed move fetch must not
+        // leave a new folder behind or turn Move into Add.
+        let podcastIDs = Set(podcasts.map(\.persistentModelID))
+        let episodeIDs = Set(episodes.map(\.persistentModelID))
+        let existingPodcastMemberships: [FolderMembership] =
+            mode == .move && !podcastIDs.isEmpty
+            ? try context.fetch(FetchDescriptor<FolderMembership>()) : []
+        let existingEpisodeMemberships: [EpisodeFolderMembership] =
+            mode == .move && !episodeIDs.isEmpty
+            ? try context.fetch(FetchDescriptor<EpisodeFolderMembership>()) : []
+
+        let siblings = allFolders.filter {
+            $0.parent?.persistentModelID == parentID
+        }
+        let folder = PodcastFolder(
+            name: trimmed,
+            sortOrder: (siblings.map(\.sortOrder).max() ?? -1) + 1
+        )
+        folder.parent = parent
+        context.insert(folder)
+
+        if mode == .move {
+            for membership in existingPodcastMemberships
+            where membership.podcast.map({ podcastIDs.contains($0.persistentModelID) }) == true {
+                context.delete(membership)
+            }
+            for membership in existingEpisodeMemberships
+            where membership.episode.map({ episodeIDs.contains($0.persistentModelID) }) == true {
+                context.delete(membership)
+            }
+        }
+        if mode != nil {
+            var seenPodcasts = Set<PersistentIdentifier>()
+            for (index, podcast) in podcasts.enumerated() where podcast.isFollowed {
+                guard seenPodcasts.insert(podcast.persistentModelID).inserted else { continue }
+                context.insert(FolderMembership(folder: folder, podcast: podcast, sortOrder: index))
+            }
+            var seenEpisodes = Set<PersistentIdentifier>()
+            for (index, episode) in episodes.enumerated() {
+                guard seenEpisodes.insert(episode.persistentModelID).inserted else { continue }
+                context.insert(EpisodeFolderMembership(folder: folder, episode: episode, sortOrder: index))
+            }
+        }
+
+        do {
+            try context.save()
+            NotificationCenter.default.post(name: .earshotFoldersDidChange, object: nil)
+            return folder
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
     func rename(_ folder: PodcastFolder, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
