@@ -1386,6 +1386,10 @@ final class ListeningPlacesServiceTests: XCTestCase {
         container.mainContext.insert(podcast)
         container.mainContext.insert(episode)
         try container.mainContext.save()
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: container.mainContext, deviceID: "1234abcd"
+        )
+        try container.mainContext.save()
         let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
         let first = try await loader.prepare(
             pendingZeroSnapshots: [], includeLabels: true,
@@ -1426,6 +1430,12 @@ final class ListeningPlacesServiceTests: XCTestCase {
         privateEpisode.podcast = privateShow
         for model in [publicShow, privateShow] { context.insert(model) }
         for model in [publicEpisode, privateEpisode] { context.insert(model) }
+        try context.save()
+        for episode in [publicEpisode, privateEpisode] {
+            try ListeningPlacesEventJournal.stageLocalMutation(
+                of: episode, in: context, deviceID: "1234abcd"
+            )
+        }
         try context.save()
         let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
         let original = try await loader.prepare(
@@ -1485,6 +1495,12 @@ final class ListeningPlacesServiceTests: XCTestCase {
         try ListeningPlacesFeedPrivacy.stageDeviceOnly(feedURL: feeds[4], in: context)
         try LocalAppSettingIdentity.setValue("approved",
             for: ListeningPlacesPublicFeedApproval.key(feeds[1]), in: context)
+        try context.save()
+        for episode in episodes {
+            try ListeningPlacesEventJournal.stageLocalMutation(
+                of: episode, in: context, deviceID: "1234abcd"
+            )
+        }
         try context.save()
         let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
         let prepared = try await loader.prepare(
@@ -1548,7 +1564,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         XCTAssertTrue(snapshot.records.isEmpty)
     }
 
-    func testJournalExportUsesLocalEventClockAndKeepsLegacyAndPrivacyWithdrawal() async throws {
+    func testJournalExportUsesLocalEventClockWithoutPromotingUndatedLegacyPlace() async throws {
         let container = try makeContainer()
         let context = container.mainContext
         let feed = "https://example.com/clocked-feed.xml"
@@ -1564,6 +1580,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         context.insert(podcast)
         context.insert(clocked)
         context.insert(legacy)
+        try context.save()
         let firstTime = Date(timeIntervalSince1970: 1_000)
         try ListeningPlacesEventJournal.stageLocalMutation(
             of: clocked, in: context, deviceID: "1234abcd", now: firstTime
@@ -1583,8 +1600,8 @@ final class ListeningPlacesServiceTests: XCTestCase {
             guid: legacy.guid, enclosureURL: legacy.audioURL
         )
         XCTAssertEqual(first.records.first { $0.id == clockedID }?.updatedAt, firstTime)
-        XCTAssertEqual(first.records.first { $0.id == legacyID }?.updatedAt,
-                       Date(timeIntervalSince1970: 3_000))
+        XCTAssertNil(first.records.first { $0.id == legacyID },
+                     "An undated local resume position cannot acquire an export clock")
 
         clocked.positionSeconds = 25
         let nextTime = Date(timeIntervalSince1970: 4_000)
@@ -1600,8 +1617,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             now: Date(timeIntervalSince1970: 5_000)
         )
         XCTAssertEqual(second.records.first { $0.id == clockedID }?.updatedAt, nextTime)
-        XCTAssertEqual(second.records.first { $0.id == legacyID }?.updatedAt,
-                       Date(timeIntervalSince1970: 3_000))
+        XCTAssertNil(second.records.first { $0.id == legacyID })
 
         try ListeningPlacesFeedPrivacy.stageDeviceOnly(feedURL: feed, in: context)
         try context.save()
@@ -1623,9 +1639,8 @@ final class ListeningPlacesServiceTests: XCTestCase {
             now: Date(timeIntervalSince1970: 7_000)
         )
         XCTAssertEqual(sharedAgain.records.first { $0.id == clockedID }?.updatedAt, nextTime)
-        XCTAssertEqual(sharedAgain.records.first { $0.id == legacyID }?.updatedAt,
-                       Date(timeIntervalSince1970: 7_000),
-                       "unknown-time legacy state retains one-way compatibility")
+        XCTAssertNil(sharedAgain.records.first { $0.id == legacyID },
+                     "Re-enabling sharing cannot fabricate a playback time")
     }
 
     func testNewLocalJournalDoesNotBackdateANewerLegacyOwnedRecord() async throws {
@@ -1792,10 +1807,20 @@ final class ListeningPlacesServiceTests: XCTestCase {
         episode.podcast = podcast
         container.mainContext.insert(podcast)
         container.mainContext.insert(episode)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: podcast.feedURL, in: container.mainContext
+        )
         try container.mainContext.save()
 
         let service = ListeningPlacesService()
         service.configure(context: container.mainContext)
+        let deviceID = try XCTUnwrap(AppSettingsStore(context: container.mainContext).rawValue(
+            SettingsKey.listeningPlacesDeviceID
+        ))
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: container.mainContext, deviceID: deviceID
+        )
+        try container.mainContext.save()
         await service.chooseFolder(directory)
         let ownFile = try deviceFile(in: directory)
         let peerFile = ownFile.deletingLastPathComponent().appending(path: "peer.json")
