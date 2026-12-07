@@ -16,7 +16,8 @@ func buildPodcastActions(
     onChangeQueueAgeLimit: ((Podcast) -> Void)? = nil,
     onEditPodcastSpeed: ((Podcast) -> Void)? = nil,
     onAddToFolder: ((Podcast) -> Void)? = nil,
-    onMoveToFolder: ((Podcast) -> Void)? = nil
+    onMoveToFolder: ((Podcast) -> Void)? = nil,
+    onDownloadAll: ((Podcast) -> Void)? = nil
 ) -> [QuickActionItem] {
     order.compactMap { action -> QuickActionItem? in
         switch action {
@@ -109,6 +110,11 @@ func buildPodcastActions(
             guard let onMoveToFolder else { return nil }
             return QuickActionItem(label: action.label, isDestructive: false) {
                 onMoveToFolder(podcast)
+            }
+        case .downloadAll:
+            guard let onDownloadAll else { return nil }
+            return QuickActionItem(label: action.label, isDestructive: false) {
+                onDownloadAll(podcast)
             }
         }
     }

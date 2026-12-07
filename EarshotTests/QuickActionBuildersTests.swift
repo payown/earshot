@@ -1698,6 +1698,26 @@ final class QuickActionBuildersTests: XCTestCase {
         XCTAssertEqual(items.map(\.label), ["Add to another folder", "Move to one folder"])
     }
 
+    func testPodcastDownloadAllActionRequiresRunnerAndTargetsSelectedShow() {
+        let ctx = TestStore.freshContext()
+        let podcast = Podcast(feedURL: "https://x/a.xml", title: "Show")
+        ctx.insert(podcast)
+        var requested: Podcast?
+        let items = buildPodcastActions(
+            podcast: podcast, order: [.downloadAll], context: ctx,
+            onOpenDetail: {}, onShare: {}, onUnsubscribe: {},
+            onDownloadAll: { requested = $0 }
+        )
+        XCTAssertEqual(items.map(\.label), ["Download all episodes"])
+        items.first?.run()
+        XCTAssertEqual(requested?.persistentModelID, podcast.persistentModelID)
+
+        XCTAssertTrue(buildPodcastActions(
+            podcast: podcast, order: [.downloadAll], context: ctx,
+            onOpenDetail: {}, onShare: {}, onUnsubscribe: {}
+        ).isEmpty)
+    }
+
     func testPodcastFolderActionsOmittedWhenNoRunners() {
         let ctx = TestStore.freshContext()
         let p = Podcast(feedURL: "https://x/a.xml", title: "Show")
