@@ -80,11 +80,11 @@ struct PodcastFolderPickerView: View {
                     explanation: "The podcast will also stay in its current folders.",
                     initialParentID: memberIDs.count == 1 ? memberIDs.first : nil
                 ) { name, parentID in
-                    let folder = try FolderRepository(context: context).createAndFile(
+                    let created = try FolderRepository(context: context).createAndFile(
                         named: name, under: parentID, mode: .add, podcasts: [podcast]
                     )
                     membershipVersion += 1
-                    let path = FolderLogic.pathString(folder, separator: ", ")
+                    let path = created.spokenPath
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                         Announcer.announce(Self.membershipAnnouncement(added: true, path: path))
                     }
