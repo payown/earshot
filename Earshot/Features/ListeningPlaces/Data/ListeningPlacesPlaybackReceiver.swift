@@ -1,6 +1,38 @@
 import Foundation
 import SwiftData
 
+/// Matches hashed peer IDs on a private SwiftData executor. Only GUID strings
+/// cross back; the receiver re-fetches and revalidates rows before saving.
+@ModelActor
+actor ListeningPlacesCatalogMatcher {
+    nonisolated static func makeBackground(modelContainer: ModelContainer) async -> Self {
+        await Task.detached(priority: .utility) { Self(modelContainer: modelContainer) }.value
+    }
+
+    func matchingGUIDs(for recordIDs: Set<String>) throws -> [String: Set<String>] {
+        guard !recordIDs.isEmpty else { return [:] }
+        var result: [String: Set<String>] = [:]
+        var offset = 0
+        while true {
+            try Task.checkCancellation()
+            var descriptor = FetchDescriptor<Episode>()
+            descriptor.fetchOffset = offset
+            descriptor.fetchLimit = 256
+            let batch = try modelContext.fetch(descriptor)
+            guard !batch.isEmpty else { break }
+            for episode in batch {
+                let id = ListeningPlacesFormat.episodeID(
+                    guid: episode.guid, enclosureURL: episode.audioURL
+                )
+                if recordIDs.contains(id) { result[id, default: []].insert(episode.guid) }
+            }
+            if batch.count < 256 { break }
+            offset += batch.count
+        }
+        return result
+    }
+}
+
 /// Applies only validated peer playback events to eligible idle episodes.
 /// The caller must establish fresh local receiving consent and revalidate it
 /// after coordinated file reads, before invoking this synchronous save boundary.
@@ -50,7 +82,8 @@ enum ListeningPlacesPlaybackReceiver {
         in context: ModelContext,
         ownDeviceID: String,
         loadedEpisodeID: @MainActor () -> PersistentIdentifier?,
-        targetEpisode: Episode? = nil
+        targetEpisode: Episode? = nil,
+        matchingGUIDs: [String: Set<String>]? = nil
     ) throws -> Result {
         guard ListeningPlacesPlaybackReceiveConsent.isEnabled(in: context) else {
             return Result()
@@ -87,6 +120,19 @@ enum ListeningPlacesPlaybackReceiver {
                     ListeningPlacesFormat.episodeID(
                         guid: $0.guid, enclosureURL: $0.audioURL
                     ) == id
+                }
+            }
+        } else if let matchingGUIDs {
+            for id in remoteByID.keys {
+                for guid in matchingGUIDs[id] ?? [] {
+                    let rows = try context.fetch(FetchDescriptor<Episode>(
+                        predicate: #Predicate { $0.guid == guid }
+                    ))
+                    matches[id, default: []].append(contentsOf: rows.filter {
+                        ListeningPlacesFormat.episodeID(
+                            guid: $0.guid, enclosureURL: $0.audioURL
+                        ) == id
+                    })
                 }
             }
         } else {
@@ -168,6 +214,9 @@ enum ListeningPlacesPlaybackReceiver {
                 }
                 // No suspension occurs between the final loaded check and save.
                 try context.save()
+                if result.applied > 0 {
+                    NotificationCenter.default.post(name: .earshotInboxDidChange, object: nil)
+                }
             }
         } catch {
             context.rollback()
