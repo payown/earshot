@@ -100,6 +100,7 @@ struct SubscriptionsView: View {
     // The pending "Add to folder" / "Move to folder" podcast Quick Action target
     // (#756). Non-nil presents the shared `FolderPickerView` for the single podcast.
     @State private var folderPickRequest: FolderPickRequest?
+    @State private var downloadAllPodcast: Podcast?
     // Multi-select (#757). `selection` drives select mode and the chosen ids;
     // `batchRequest` presents the shared picker for the whole selection.
     @State private var selection = MultiSelectState()
@@ -366,6 +367,9 @@ struct SubscriptionsView: View {
             }
         }
         .folderPicker($folderPickRequest)
+        .sheet(item: $downloadAllPodcast) { podcast in
+            PodcastDownloadAllView(podcast: podcast)
+        }
         // The multi-select batch picker (#757): same shared FolderPickerView, but
         // it reports completion so we leave selection mode and re-anchor focus
         // only after a real pick (Cancel keeps the selection for a retry).
@@ -821,7 +825,8 @@ struct SubscriptionsView: View {
             // shared `FolderPickerView` for this single podcast. The picker files
             // it, announces, and dismisses.
             onAddToFolder: { folderPickRequest = .podcast($0, mode: .add) },
-            onMoveToFolder: { folderPickRequest = .podcast($0, mode: .move) }
+            onMoveToFolder: { folderPickRequest = .podcast($0, mode: .move) },
+            onDownloadAll: { downloadAllPodcast = $0 }
         ).first?.run()
     }
 

@@ -249,7 +249,7 @@ struct QueueScreen: View {
                 }
                 Button("Cancel", role: .cancel) { }
             } message: {
-                Text("Removes all \(episodes.count) episodes from Queue, including episodes hidden by search. " + (settings.deleteDownloadAfterPlayed ? "Downloaded audio for these episodes will also be deleted." : "Downloaded audio is kept."))
+                Text("Removes all \(episodes.count) episodes from Queue, including episodes hidden by search. " + (settings.deleteDownloadAfterPlayed ? "Downloaded audio may be deleted unless it was kept until removed." : "Downloaded audio is kept."))
             }
             .confirmationDialog(
                 downloadAllRequest.map {

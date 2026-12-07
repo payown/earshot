@@ -43,6 +43,7 @@ struct EpisodeListView: View {
     // The pending "Add to folder" / "Move to folder" Quick Action target (#756).
     @State private var folderPickRequest: FolderPickRequest?
     @State private var showingPodcastSettings = false
+    @State private var showingDownloadAll = false
     // The pending "Unfollow this podcast" rotor Quick Action (#572). This is a
     // single-show screen, so unfollow always targets the shown `podcast`; it
     // still confirms, and the screen pops after the delete since its podcast is
@@ -487,6 +488,14 @@ struct EpisodeListView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
+                    showingDownloadAll = true
+                } label: {
+                    Label("Download all episodes", systemImage: "arrow.down.circle")
+                }
+                .accessibilityHint("Reviews all known episodes from this podcast before requesting downloads")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
                     showingPodcastSettings = true
                 } label: {
                     Label("Podcast settings", systemImage: "gearshape")
@@ -533,6 +542,9 @@ struct EpisodeListView: View {
         }
         .sheet(isPresented: $showingPodcastSettings) {
             PodcastSettingsView(podcast: podcast)
+        }
+        .sheet(isPresented: $showingDownloadAll) {
+            PodcastDownloadAllView(podcast: podcast)
         }
         .sheet(item: $showNotesEpisode) { ShowNotesView(episode: $0) }
         .episodeDetailSheet($compactDetailEpisode, onPlay: onPlayRequest)

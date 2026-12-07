@@ -432,6 +432,35 @@ final class CatalogEpisodeQueueRepositoryTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<LocalEpisodeState>()), 0)
     }
 
+    func testRemoveKeepsProtectedCatalogDownload() async throws {
+        _ = TestStore.freshContext()
+        let repository = CatalogEpisodeQueueRepository(container: TestStore.container)
+        let value = preview(guid: "kept-download")
+        _ = await repository.add(value)
+        let fileURL = try seedLocalDownload(
+            status: .downloaded,
+            fileName: "catalog-kept-\(UUID().uuidString).mp3"
+        )
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let context = freshAssertionContext()
+        let before = try XCTUnwrap(context.fetch(FetchDescriptor<Episode>()).first)
+        AppSettingsStore(context: context).setBool(true, for:
+            SettingsKey.keepDownloadUntilRemoved(
+                feedURL: try XCTUnwrap(before.podcast?.feedURL), guid: before.guid
+            ))
+
+        let result = await repository.remove(CatalogEpisodeIdentity(
+            feedURL: value.podcastFeedURL, guid: value.id
+        ))
+
+        XCTAssertEqual(result, .success(.removed))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        let reloaded = freshAssertionContext()
+        let episode = try XCTUnwrap(reloaded.fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(episode.downloadStatus, .downloaded)
+        XCTAssertNotNil(episode.downloadPath)
+    }
+
     func testRemovingCatalogEpisodeKeepsSharedLegacyDownload() async throws {
         _ = TestStore.freshContext()
         let repository = CatalogEpisodeQueueRepository(container: TestStore.container)

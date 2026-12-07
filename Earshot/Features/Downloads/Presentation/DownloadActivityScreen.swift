@@ -21,6 +21,310 @@ struct DownloadActivityRecord: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Explicit offline preparation for one show's known catalog. A single pass
+/// enrolls at most 50 transfers, then waits for that group to settle before
+/// requesting more. The user can stop future groups without deleting files.
+struct PodcastDownloadAllView: View {
+    let podcast: Podcast
+
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @Environment(DownloadManager.self) private var downloads
+    @Environment(EntitlementStore.self) private var entitlements
+
+    @State private var isScanning = true
+    @State private var scanError: String?
+    @State private var eligibleIDs: [PersistentIdentifier] = []
+    @State private var alreadySavedOrActiveIDs: [PersistentIdentifier] = []
+    @State private var alreadySavedOrActive = 0
+    @State private var unavailable = 0
+    @State private var knownDurationSeconds: Int64 = 0
+    @State private var durationKnownCount = 0
+    @State private var keepUntilRemoved = false
+    @State private var showingConfirmation = false
+    @State private var isRunning = false
+    @State private var requested = 0
+    @State private var completed = 0
+    @State private var waitingForWifi = 0
+    @State private var failed = 0
+    @State private var outcome: String?
+    @State private var enrollmentTask: Task<Void, Never>?
+
+    private var approximateSize: String {
+        guard durationKnownCount > 0 else { return "Size unavailable" }
+        // Feeds store duration but not enclosure byte length. 128 kbps is a
+        // clearly-labelled planning estimate, never a storage guarantee.
+        let bytes = min(knownDurationSeconds, Int64.max / 16_000) * 16_000
+        return "About \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) at 128 kbps for \(durationKnownCount) episodes; actual size may differ"
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if isScanning {
+                        ProgressView("Counting known episodes")
+                    } else if let scanError {
+                        Text(scanError)
+                    } else {
+                        Text("\(eligibleIDs.count) episodes to download")
+                        Text("\(alreadySavedOrActive) already saved or active; \(unavailable) have no audio URL")
+                        Text(approximateSize)
+                    }
+                } header: {
+                    Text(podcast.displayName).accessibilityAddTraits(.isHeader)
+                } footer: {
+                    Text("Only episodes currently known to Earshot are included. Older publisher episodes not in this catalog may be unavailable. Audio stays on this device and does not sync.")
+                }
+
+                Section {
+                    Toggle("Keep this batch until I remove it", isOn: $keepUntilRemoved)
+                        .disabled(isRunning)
+                    Text(keepUntilRemoved
+                         ? "Automatic cleanup will leave these downloads in place. Remove them manually in Downloads when the trip is over."
+                         : "Normal cleanup applies. If Delete downloads when done is on, finishing, marking played, or removing an episode from Inbox or Queue may remove its file.")
+                } header: {
+                    Text("Retention").accessibilityAddTraits(.isHeader)
+                }
+
+                Section {
+                    if isRunning {
+                        Text("Queued or downloading \(max(0, requested - completed - waitingForWifi - failed)); available offline \(completed); waiting for Wi-Fi \(waitingForWifi); failed \(failed); requested \(requested) of \(eligibleIDs.count)")
+                        Button("Cancel remaining downloads") {
+                            enrollmentTask?.cancel()
+                        }
+                    } else {
+                        if let outcome { Text(outcome) }
+                        Button(eligibleIDs.isEmpty ? "Keep existing downloads" : "Download all episodes") {
+                            showingConfirmation = true
+                        }
+                        .disabled(isScanning || scanError != nil
+                                  || (eligibleIDs.isEmpty && !(keepUntilRemoved && alreadySavedOrActive > 0)))
+                    }
+                    NavigationLink("Download activity") { DownloadActivityScreen() }
+                } footer: {
+                    Text("Requests are made in groups of up to 50, keeping at least 512 MB of free storage. Keep this screen open while preparing the catalog; if iOS pauses the app, run this action again to continue. Cancel stops future requests; completed files and active transfers remain. Open Download activity for current transfers and retries.")
+                }
+            }
+            .navigationTitle("Download all episodes")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(isRunning ? "Stop and close" : "Done") {
+                        enrollmentTask?.cancel()
+                        dismiss()
+                    }
+                }
+            }
+            .interactiveDismissDisabled(isRunning)
+            .confirmationDialog(
+                eligibleIDs.isEmpty
+                    ? "Keep \(alreadySavedOrActive) existing downloads from \(podcast.displayName)?"
+                    : "Download \(eligibleIDs.count) known episodes from \(podcast.displayName)?",
+                isPresented: $showingConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button(eligibleIDs.isEmpty ? "Keep downloads" : "Start downloads") { start() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("\(approximateSize). \(alreadySavedOrActive) saved or active episodes will be skipped. \(keepUntilRemoved ? "This batch will be kept until you remove it." : "Normal automatic cleanup will apply.")")
+            }
+            .task(id: podcast.persistentModelID) {
+                if isScanning { await scan() }
+            }
+        }
+    }
+
+    private func scan() async {
+        isScanning = true
+        scanError = nil
+        do {
+            guard try canDownloadThisShow() else {
+                scanError = "This podcast is read-only under your current library limit."
+                isScanning = false
+                return
+            }
+            await downloads.reconcileDownloadPaths()
+            let source = EpisodeListDataSource(
+                context: context, podcastID: podcast.persistentModelID,
+                podcastTitle: podcast.displayName
+            )
+            let ids = try await source.matchingEpisodeIDs(filter: .all, searchText: "")
+            var eligible: [PersistentIdentifier] = []
+            var savedOrActive: [PersistentIdentifier] = []
+            var skipped = 0
+            var missing = 0
+            var duration: Int64 = 0
+            var durationCount = 0
+            for (index, id) in ids.enumerated() {
+                try Task.checkCancellation()
+                guard let episode = context.model(for: id) as? Episode,
+                      !episode.isDeleted else { continue }
+                guard !episode.audioURL.isEmpty else { missing += 1; continue }
+                switch episode.downloadStatus {
+                case .downloaded, .pending, .downloading:
+                    skipped += 1
+                    savedOrActive.append(id)
+                case .none, .failed:
+                    eligible.append(id)
+                    if let seconds = episode.durationSeconds, seconds > 0 {
+                        duration += Int64(seconds)
+                        durationCount += 1
+                    }
+                }
+                if (index + 1).isMultiple(of: 100) { await Task.yield() }
+            }
+            eligibleIDs = eligible
+            alreadySavedOrActiveIDs = savedOrActive
+            alreadySavedOrActive = skipped
+            unavailable = missing
+            knownDurationSeconds = duration
+            durationKnownCount = durationCount
+        } catch is CancellationError {
+            return
+        } catch {
+            scanError = "Could not count this show's episodes. Try again."
+        }
+        isScanning = false
+    }
+
+    private func start() {
+        showingConfirmation = false
+        requested = 0
+        completed = 0
+        waitingForWifi = 0
+        failed = 0
+        outcome = nil
+        isRunning = true
+        let ids = eligibleIDs
+        let existingIDs = alreadySavedOrActiveIDs
+        let keep = keepUntilRemoved
+        enrollmentTask = Task { @MainActor in
+            await enroll(ids, existingIDs: existingIDs, keep: keep)
+            isRunning = false
+            enrollmentTask = nil
+            Announcer.announce(outcome ?? "Download request finished. Open Download activity for progress.")
+        }
+    }
+
+    private func enroll(_ ids: [PersistentIdentifier], existingIDs: [PersistentIdentifier], keep: Bool) async {
+        if keep {
+            for start in stride(from: 0, to: existingIDs.count, by: 50) {
+                if Task.isCancelled {
+                    outcome = "Stopped before requesting more downloads."
+                    return
+                }
+                let batch = existingIDs[start..<min(start + 50, existingIDs.count)]
+                    .compactMap { context.model(for: $0) as? Episode }
+                guard protect(batch) else { return }
+                await Task.yield()
+            }
+        }
+        if ids.isEmpty {
+            outcome = "Kept \(existingIDs.count) existing downloads until you remove them."
+            return
+        }
+        var index = 0
+        while index < ids.count {
+            if Task.isCancelled {
+                outcome = "Stopped after requesting \(requested) episodes. Active transfers continue."
+                return
+            }
+            do {
+                guard try canDownloadThisShow() else {
+                    outcome = "Stopped because this podcast is read-only under your current library limit."
+                    return
+                }
+            } catch {
+                outcome = "Could not verify this podcast's download access. No further requests were made."
+                return
+            }
+            do {
+                let directory = try DownloadPaths.downloadsDirectory()
+                let available = try MigrationBackupManager.availableBytes(at: directory)
+                guard available >= 512 * 1024 * 1024 else {
+                    outcome = "Paused for low storage after requesting \(requested) episodes. Free space and retry."
+                    return
+                }
+            } catch {
+                outcome = "Could not check free storage. No further downloads were requested."
+                return
+            }
+
+            guard let snapshot = await downloads.storageSnapshot() else {
+                outcome = "Could not check active downloads. No further requests were made."
+                return
+            }
+            let room = max(0, ManualDownloadBatchPlan.maximumEpisodeCount - snapshot.counts.activeCount)
+            guard room > 0 else {
+                outcome = "Paused with \(snapshot.counts.activeCount) active downloads. Retry after some finish."
+                return
+            }
+
+            let next = min(index + room, ids.count)
+            let batch = ids[index..<next].compactMap { context.model(for: $0) as? Episode }
+                .filter { !$0.isDeleted && !$0.audioURL.isEmpty }
+            index = next
+            if keep && !protect(batch) { return }
+
+            let report = await downloads.downloadAll(batch)
+            requested += report.accepted + report.failed
+            waitingForWifi += report.waitingForWifi
+            if report.waitingForWifi > 0 {
+                outcome = "Waiting for Wi-Fi: \(waitingForWifi) requests; \(ids.count - index) episodes have not been requested yet."
+                return
+            }
+
+            // Wait for this bounded group before asking for another. Stop on a
+            // stalled transfer so a large catalog never creates unbounded work.
+            let deadline = Date.now.addingTimeInterval(120)
+            while batch.contains(where: { $0.downloadStatus == .downloading }) {
+                if Task.isCancelled {
+                    outcome = "Stopped after requesting \(requested) episodes. Active transfers continue."
+                    return
+                }
+                if Date.now >= deadline {
+                    outcome = "Paused with active transfers. \(ids.count - index) episodes have not been requested yet. Retry after these finish."
+                    return
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            completed += batch.filter { $0.downloadStatus == .downloaded }.count
+            failed += batch.filter { $0.downloadStatus == .failed || $0.downloadStatus == .none }.count
+            await Task.yield()
+        }
+        outcome = "Requested all known eligible episodes. \(completed) available offline; \(failed) failed. Open Download activity to retry failures."
+    }
+
+    private func canDownloadThisShow() throws -> Bool {
+        guard !podcast.isDeleted else { return false }
+        guard !entitlements.isEntitled else { return true }
+        let all = try context.fetch(FetchDescriptor<Podcast>())
+        let grandfathered = AppSettingsStore(context: context).grandfatheredPodcastCount()
+        return !PodcastCapPolicy.readOnlyPodcastIDs(
+            in: all, isEntitled: false, grandfatheredCount: grandfathered
+        ).contains(podcast.persistentModelID)
+    }
+
+    private func protect(_ episodes: [Episode]) -> Bool {
+        do {
+            for episode in episodes {
+                guard let feedURL = episode.podcast?.feedURL else { continue }
+                try LocalAppSettingIdentity.setValue(
+                    "true", for: SettingsKey.keepDownloadUntilRemoved(
+                        feedURL: feedURL, guid: episode.guid
+                    ), in: context
+                )
+            }
+            try context.save()
+            return true
+        } catch {
+            context.rollback()
+            outcome = "Could not save the keep-until-removed choice. No further downloads were requested."
+            return false
+        }
+    }
+}
+
 struct DownloadActivitySummary: Equatable, Sendable {
     var downloading = 0
     var waiting = 0
