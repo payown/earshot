@@ -80,7 +80,7 @@ final class FolderRepositoryTests: XCTestCase {
             mode: .add, podcasts: [podcast]
         )
 
-        XCTAssertEqual(FolderLogic.pathString(created),
+        XCTAssertEqual(created.path,
                        "Technology › Accessibility › Screen Readers")
         XCTAssertEqual(Set(repo.folders(containing: podcast).map(\.name)),
                        ["Other", "Screen Readers"])
@@ -110,8 +110,9 @@ final class FolderRepositoryTests: XCTestCase {
 
         XCTAssertEqual(repo.folders(containing: podcast).map(\.name), ["New"])
         XCTAssertTrue(repo.episodes(in: old).isEmpty)
-        XCTAssertEqual(repo.episodes(in: created).map(\.guid), ["one"])
-        XCTAssertEqual(FolderLogic.pathString(created), "Parent › New")
+        let newFolder = try XCTUnwrap(repo.folders().first { $0.persistentModelID == created.id })
+        XCTAssertEqual(repo.episodes(in: newFolder).map(\.guid), ["one"])
+        XCTAssertEqual(created.path, "Parent › New")
     }
 
     func testCreateAndFileRejectsDeletedParentWithoutRootFallback() throws {
@@ -141,9 +142,51 @@ final class FolderRepositoryTests: XCTestCase {
         XCTAssertTrue(repo.folders().isEmpty)
 
         let created = try repo.createAndFile(named: "Root", under: nil, mode: nil)
-        XCTAssertNil(created.parent)
+        XCTAssertEqual(created.ancestorIDs.count, 0)
         XCTAssertEqual(repo.folders().map(\.name), ["Root"])
-        XCTAssertTrue(repo.podcasts(in: created).isEmpty)
+        let root = try XCTUnwrap(repo.folders().first { $0.persistentModelID == created.id })
+        XCTAssertTrue(repo.podcasts(in: root).isEmpty)
+    }
+
+    func testCreateAndFileSaveFailurePreservesUnrelatedEditsAndMoveMemberships() throws {
+        enum ForcedSaveFailure: Error { case rejected }
+        let ctx = TestStore.freshContext()
+        ctx.autosaveEnabled = false
+        let repo = FolderRepository(context: ctx)
+        let old = repo.createFolder(name: "Old")
+        let parent = repo.createFolder(name: "Parent")
+        let podcast = makePodcast(ctx, "Show")
+        let episode = makeEpisode(ctx, podcast, guid: "one", pubDate: now)
+        repo.add(podcast, to: old)
+        repo.addEpisodes([episode], to: old)
+        try ctx.save()
+
+        let unrelated = makePodcast(ctx, "Unrelated")
+        try ctx.save()
+        unrelated.title = "Unsaved edit"
+        XCTAssertTrue(ctx.hasChanges)
+
+        XCTAssertThrowsError(try repo.createAndFile(
+            named: "New", under: parent.persistentModelID,
+            mode: .move, podcasts: [podcast], episodes: [episode],
+            saveOperation: { _ in throw ForcedSaveFailure.rejected }
+        )) { error in
+            XCTAssertTrue(error is ForcedSaveFailure)
+        }
+        XCTAssertEqual(unrelated.title, "Unsaved edit")
+        XCTAssertTrue(ctx.hasChanges)
+        XCTAssertFalse(repo.folders().contains { $0.name == "New" })
+        XCTAssertEqual(repo.folders(containing: podcast).map(\.name), ["Old"])
+        XCTAssertEqual(repo.episodes(in: old).map(\.guid), ["one"])
+
+        let reloaded = ModelContext(TestStore.container)
+        let folders = try reloaded.fetch(FetchDescriptor<PodcastFolder>())
+        XCTAssertFalse(folders.contains { $0.name == "New" })
+        let savedOld = try XCTUnwrap(folders.first { $0.name == "Old" })
+        let memberships = try reloaded.fetch(FetchDescriptor<FolderMembership>())
+        let episodeMemberships = try reloaded.fetch(FetchDescriptor<EpisodeFolderMembership>())
+        XCTAssertEqual(memberships.filter { $0.folder?.persistentModelID == savedOld.persistentModelID }.count, 1)
+        XCTAssertEqual(episodeMemberships.filter { $0.folder?.persistentModelID == savedOld.persistentModelID }.count, 1)
     }
 
     func testRenameAndDelete() {
