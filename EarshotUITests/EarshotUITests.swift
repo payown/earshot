@@ -11,6 +11,104 @@ final class EarshotUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    func testListeningPlacesReceivingStartsOffInSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["Settings"].tap()
+        let places = app.buttons["Listening Places"].firstMatch
+        for _ in 0..<6 where !places.isHittable { app.swipeUp() }
+        XCTAssertTrue(places.isHittable, app.debugDescription)
+        places.tap()
+        XCTAssertTrue(app.navigationBars["Listening Places"].waitForExistence(timeout: 5))
+        let receive = app.switches["Receive playback places"].firstMatch
+        let sync = app.buttons["Sync Playback Now"].firstMatch
+        for _ in 0..<6 where !receive.isHittable { app.swipeUp() }
+        XCTAssertTrue(receive.exists, app.debugDescription)
+        XCTAssertEqual(receive.value as? String, "0")
+        XCTAssertFalse(receive.isEnabled, "Choosing a folder precedes receiving consent")
+        XCTAssertTrue(sync.exists)
+        XCTAssertFalse(sync.isEnabled)
+    }
+
+    func testPodcastResumeRewindSettingDefaultsToSavedPlaceAndPersists() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["Settings"].tap()
+        let playback = app.buttons["Playback"]
+        XCTAssertTrue(playback.waitForExistence(timeout: 5))
+        playback.tap()
+
+        let resume = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "Resume from")
+        ).firstMatch
+        for _ in 0..<6 where !resume.isHittable { app.swipeUp() }
+        XCTAssertTrue(resume.isHittable, app.debugDescription)
+        XCTAssertEqual(resume.value as? String, "Saved position")
+        resume.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.65)).tap()
+        let earlier = app.buttons["15s earlier"].firstMatch
+        if !earlier.waitForExistence(timeout: 2) {
+            resume.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.65)).tap()
+        }
+        XCTAssertTrue(earlier.waitForExistence(timeout: 5), app.debugDescription)
+        earlier.tap()
+        XCTAssertEqual(resume.value as? String, "15 seconds earlier")
+
+        app.navigationBars.buttons["Settings"].tap()
+        playback.tap()
+        for _ in 0..<6 where !resume.isHittable { app.swipeUp() }
+        XCTAssertEqual(resume.value as? String, "15 seconds earlier")
+    }
+
+    func testPodcastSettingsVoiceOverCallLatencyIdleHeldAndSettled() throws {
+        guard #available(iOS 27.0, *) else {
+            throw XCTSkip("VoiceOver UI automation requires iOS 27")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshotSeed", "-screenshotScreen", "library", "-heldRefreshUITest"
+        ]
+        app.launch()
+        let show = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Our Perspective"
+        )).firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 20), app.debugDescription)
+        let refresh = app.buttons["Refresh library"].firstMatch
+        XCTAssertTrue(refresh.waitForExistence(timeout: 5))
+
+        func measure(_ phase: String) throws {
+            XCTAssertTrue(show.isHittable, app.debugDescription)
+            show.tap()
+            XCTAssertTrue(app.navigationBars["Our Perspective"].waitForExistence(timeout: 5))
+            let voiceOver = XCUIDevice.shared.voiceOverService
+            try voiceOver.enable()
+            defer { try? voiceOver.disable() }
+            var calls: [TimeInterval] = []
+            var found = false
+            for _ in 0..<18 {
+                let start = Date()
+                let utterance = try voiceOver.moveForward().utterance
+                calls.append(Date().timeIntervalSince(start))
+                if utterance.contains("Podcast settings") { found = true; break }
+            }
+            XCTAssertTrue(found, "Podcast settings should remain in focus order: \(phase)")
+            print("VOICEOVER_CALL_LATENCY phase=\(phase) count=\(calls.count) total=\(calls.reduce(0, +)) max=\(calls.max() ?? 0)")
+        }
+
+        try measure("idle")
+        app.navigationBars["Our Perspective"].buttons["BackButton"].tap()
+        refresh.tap()
+        XCTAssertTrue(app.buttons["Refreshing library"].waitForExistence(timeout: 5))
+        try measure("held")
+        app.navigationBars["Our Perspective"].buttons["BackButton"].tap()
+        XCTAssertTrue(refresh.waitForExistence(timeout: 60),
+                      "The held refresh should eventually finish")
+        try measure("settled")
+    }
+
     func testWatchDownloadPickerOpensTwiceWithoutCrashing() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library"]
