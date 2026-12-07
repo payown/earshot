@@ -1276,6 +1276,9 @@ final class ListeningPlacesServiceTests: XCTestCase {
         episode.podcast = podcast
         container.mainContext.insert(podcast)
         container.mainContext.insert(episode)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: podcast.feedURL, in: container.mainContext
+        )
         try container.mainContext.save()
         let writer = SuspendedObservedListeningPlacesWriter()
         let service = ListeningPlacesService(replaceObservedDeviceFile: {
@@ -1284,10 +1287,25 @@ final class ListeningPlacesServiceTests: XCTestCase {
                 expected: expected, data: data)
         })
         service.configure(context: container.mainContext)
+        let deviceID = try XCTUnwrap(AppSettingsStore(context: container.mainContext).rawValue(
+            SettingsKey.listeningPlacesDeviceID
+        ))
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: container.mainContext, deviceID: deviceID
+        )
+        try container.mainContext.save()
         await service.chooseFolder(directory)
         await writer.holdNextWrite()
         let write = Task { await service.setIncludeLabels(true) }
-        await writer.waitUntilSuspended()
+        for _ in 0..<600 where !(await writer.isSuspended()) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard await writer.isSuspended() else {
+            write.cancel()
+            await writer.cancelHoldAndResume()
+            service.releasePersistence()
+            return XCTFail("The labeled snapshot did not reach the held file write")
+        }
         let disabling = Task { await service.setEnabled(false) }
         for _ in 0..<100 where !service.isSharingStopPendingForTesting {
             await Task.yield()
