@@ -4,6 +4,317 @@ import XCTest
 
 @MainActor
 final class ListeningPlacesServiceTests: XCTestCase {
+    func testUpcomingQueueReadAppliesOnlyEligibleTargetAndKeepsPeerClock() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "places-next-queue-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try makeContainer()
+        let context = container.mainContext
+        let show = Podcast(feedURL: "https://example.com/public.xml", title: "Synthetic")
+        let playing = Episode(guid: "playing", title: "Playing",
+                              audioURL: "https://example.com/playing.mp3", positionSeconds: 5)
+        let next = Episode(guid: "next", title: "Next",
+                           audioURL: "https://example.com/next.mp3", positionSeconds: 10)
+        playing.podcast = show
+        next.podcast = show
+        context.insert(show)
+        context.insert(playing)
+        context.insert(next)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: show.feedURL, in: context
+        )
+        let localTime = Date.now.addingTimeInterval(-120)
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: playing, in: context, deviceID: "phone123", now: localTime
+        )
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: next, in: context, deviceID: "phone123", now: localTime
+        )
+        try context.save()
+        let peerTime = Date.now.addingTimeInterval(-60)
+        let peerData = try ListeningPlacesFormat.encodedDeviceFile(
+            deviceID: "desktop99", appVersion: "quill/test", writtenAt: peerTime,
+            records: [
+                .episode(guid: playing.guid, enclosureURL: playing.audioURL,
+                         positionSeconds: 40, durationSeconds: nil, played: false,
+                         updatedAt: peerTime),
+                .episode(guid: next.guid, enclosureURL: next.audioURL,
+                         positionSeconds: 90, durationSeconds: nil, played: false,
+                         updatedAt: peerTime),
+            ]
+        )
+        let service = ListeningPlacesService(readOtherDeviceFiles: { _, _ in
+            ListeningPlacesOtherDeviceRead(
+                files: [.init(fileName: "desktop99.json", data: peerData)], skipped: []
+            )
+        })
+        service.configure(context: context)
+        await service.chooseFolder(directory, enableSharing: false)
+        service.setReceivePlaybackEnabled(true)
+        await service.syncUpcomingQueueEpisode(
+            next, stillUpcoming: { true },
+            loadedEpisodeID: { playing.persistentModelID }
+        )
+        XCTAssertEqual(playing.positionSeconds, 5, "the loaded item is never imported")
+        XCTAssertEqual(next.positionSeconds, 90)
+        guard case .event(let received) = try ListeningPlacesEventJournal.read(
+            for: next, in: context
+        ) else { return XCTFail("peer event must be durable") }
+        XCTAssertEqual(received.sourceDeviceID, "desktop99")
+        XCTAssertEqual(received.updatedAt.timeIntervalSince1970,
+                       floor(peerTime.timeIntervalSince1970), accuracy: 1)
+        service.releasePersistence()
+    }
+
+    private actor HeldPeerRead {
+        private let result: ListeningPlacesOtherDeviceRead
+        private var entered = false
+        private var enteredWaiter: CheckedContinuation<Void, Never>?
+        private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+        init(result: ListeningPlacesOtherDeviceRead = .init(files: [], skipped: [])) {
+            self.result = result
+        }
+
+        func read() async -> ListeningPlacesOtherDeviceRead {
+            entered = true
+            enteredWaiter?.resume()
+            enteredWaiter = nil
+            await withCheckedContinuation { releaseWaiter = $0 }
+            return result
+        }
+
+        func waitUntilReading() async {
+            if entered { return }
+            await withCheckedContinuation { enteredWaiter = $0 }
+        }
+
+        func release() {
+            releaseWaiter?.resume()
+            releaseWaiter = nil
+        }
+    }
+
+    func testUpcomingQueueReadRevokedDuringProviderWaitCannotApply() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "places-next-revoked-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try makeContainer()
+        let context = container.mainContext
+        let show = Podcast(feedURL: "https://example.com/public.xml", title: "Synthetic")
+        let next = Episode(guid: "next", title: "Next",
+                           audioURL: "https://example.com/next.mp3", positionSeconds: 10)
+        next.podcast = show
+        context.insert(show)
+        context.insert(next)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: show.feedURL, in: context
+        )
+        try context.save()
+        let peerTime = Date.now.addingTimeInterval(-60)
+        let bytes = try ListeningPlacesFormat.encodedDeviceFile(
+            deviceID: "desktop99", appVersion: "quill/test", writtenAt: peerTime,
+            records: [.episode(guid: next.guid, enclosureURL: next.audioURL,
+                               positionSeconds: 90, durationSeconds: nil,
+                               played: false, updatedAt: peerTime)]
+        )
+        let gate = HeldPeerRead(result: .init(
+            files: [.init(fileName: "desktop99.json", data: bytes)], skipped: []
+        ))
+        let service = ListeningPlacesService(readOtherDeviceFiles: { _, _ in
+            await gate.read()
+        })
+        service.configure(context: context)
+        await service.chooseFolder(directory, enableSharing: false)
+        service.setReceivePlaybackEnabled(true)
+        let task = Task {
+            await service.syncUpcomingQueueEpisode(
+                next, stillUpcoming: { true }, loadedEpisodeID: { nil }
+            )
+        }
+        await gate.waitUntilReading()
+        service.setReceivePlaybackEnabled(false)
+        await gate.release()
+        await task.value
+        XCTAssertEqual(next.positionSeconds, 10)
+        XCTAssertFalse(service.receivePlaybackEnabled)
+        service.releasePersistence()
+    }
+
+    func testConsentToggleDuringHeldProviderReadDoesNotReuseOldSnapshot() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "places-release-race-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let gate = HeldPeerRead()
+        let container = try makeContainer()
+        let service = ListeningPlacesService(readOtherDeviceFiles: { _, _ in
+            await gate.read()
+        })
+        service.configure(context: container.mainContext)
+        await service.chooseFolder(directory, enableSharing: false)
+        service.setReceivePlaybackEnabled(true)
+        let oldPass = Task { await service.syncPlaybackNow(loadedEpisodeID: { nil }) }
+        await gate.waitUntilReading()
+        service.setReceivePlaybackEnabled(false)
+        service.setReceivePlaybackEnabled(true)
+        await gate.release()
+        await oldPass.value
+        XCTAssertEqual(service.receivePlaybackStatus,
+                       "Ready to read playback places when you choose Sync Playback Now.")
+        XCTAssertTrue(service.receivePlaybackEnabled)
+        XCTAssertFalse(service.isReceivingPlayback)
+        service.releasePersistence()
+    }
+
+    func testFolderSelectionCanLeaveSharingAndReceivingOffUntilSeparateConsent() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "places-release-off-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try makeContainer()
+        let service = ListeningPlacesService()
+        service.configure(context: container.mainContext)
+        XCTAssertFalse(service.enabled)
+        XCTAssertFalse(service.receivePlaybackEnabled)
+        await service.chooseFolder(directory, enableSharing: false)
+        XCTAssertFalse(service.enabled)
+        XCTAssertFalse(service.receivePlaybackEnabled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:
+            directory.appending(path: "Listening Places/devices").path
+                + "/" + (AppSettingsStore(context: container.mainContext)
+                    .rawValue(SettingsKey.listeningPlacesDeviceID) ?? "") + ".json"))
+        service.setReceivePlaybackEnabled(true)
+        XCTAssertTrue(service.receivePlaybackEnabled)
+        XCTAssertFalse(service.enabled, "Receiving consent cannot turn on sharing")
+        service.releasePersistence()
+        let relaunched = ListeningPlacesService()
+        relaunched.configure(context: ModelContext(container))
+        XCTAssertTrue(relaunched.receivePlaybackEnabled)
+        XCTAssertFalse(relaunched.enabled)
+        let replacement = FileManager.default.temporaryDirectory
+            .appending(path: "places-release-replacement-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: replacement) }
+        await relaunched.chooseFolder(replacement, enableSharing: false)
+        XCTAssertFalse(relaunched.receivePlaybackEnabled,
+                       "A different shared folder needs a new receiving choice")
+        XCTAssertFalse(ListeningPlacesPlaybackReceiveConsent.isEnabled(in: ModelContext(container)))
+        relaunched.releasePersistence()
+    }
+
+    func testReceiveChoiceAndStopDoNotSaveOrRollbackUnrelatedDirtyEpisode() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "places-release-dirty-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try makeContainer()
+        let context = container.mainContext
+        let show = Podcast(feedURL: "https://example.com/synthetic.xml", title: "Synthetic")
+        let episode = Episode(guid: "dirty-consent", title: "Episode",
+                              audioURL: "https://example.com/audio.mp3", positionSeconds: 60)
+        episode.podcast = show
+        context.insert(show)
+        context.insert(episode)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: show.feedURL, in: context
+        )
+        try context.save()
+        let service = ListeningPlacesService()
+        service.configure(context: context)
+        let ownID = try XCTUnwrap(AppSettingsStore(context: context)
+            .rawValue(SettingsKey.listeningPlacesDeviceID))
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: context, deviceID: ownID, now: .now
+        )
+        try context.save()
+        await service.chooseFolder(directory)
+        let ownFile = directory.appending(path: "Listening Places/devices/\(ownID).json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ownFile.path))
+
+        let pending = Podcast(feedURL: "https://example.com/unsaved.xml", title: "Unsaved")
+        context.insert(pending)
+        XCTAssertTrue(context.hasChanges)
+        service.setReceivePlaybackEnabled(true)
+        XCTAssertFalse(service.receivePlaybackEnabled)
+        XCTAssertTrue(context.hasChanges, "Receiving must not roll back a pending library edit")
+        await service.stopSharingAndRemoveDeviceFile()
+        XCTAssertTrue(context.hasChanges, "Stop must not roll back a pending library edit")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ownFile.path),
+                      "A failed consent save must stop before removing the shared file")
+        try context.save()
+        XCTAssertEqual(try ModelContext(container).fetchCount(FetchDescriptor<Podcast>()), 2)
+        service.releasePersistence()
+    }
+
+    func testReleaseServiceReadsPeerWithoutWritingOwnFileAndDefersLoadedEpisode() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "places-release-peer-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try makeContainer()
+        let context = container.mainContext
+        let feed = "https://example.com/public.xml"
+        let podcast = Podcast(feedURL: feed, title: "Synthetic public show")
+        let episode = Episode(guid: "synthetic-place", title: "Synthetic episode",
+                              audioURL: "https://example.com/episode.mp3", positionSeconds: 10)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: feed, in: context
+        )
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: context, deviceID: "phone123",
+            now: Date(timeIntervalSince1970: 1_000)
+        )
+        try context.save()
+        let service = ListeningPlacesService()
+        service.configure(context: context)
+        await service.chooseFolder(directory, enableSharing: false)
+        let recordID = ListeningPlacesFormat.episodeID(
+            guid: episode.guid, enclosureURL: episode.audioURL
+        )
+        let eventTime = Date.now.addingTimeInterval(-60)
+        let peer = try ListeningPlacesFormat.encodedDeviceFile(
+            deviceID: "desktop99", appVersion: "quill/test", writtenAt: eventTime,
+            records: [ListeningPlaceRecord(
+                id: recordID, kind: "episode", positionMilliseconds: 409_421,
+                durationMilliseconds: nil, played: false, updatedAt: eventTime,
+                label: nil, feed: nil, deleted: nil
+            )]
+        )
+        let devices = directory.appending(path: "Listening Places/devices")
+        try peer.write(to: devices.appending(path: "desktop99.json"), options: .atomic)
+        await service.syncPlaybackNow(loadedEpisodeID: { nil })
+        XCTAssertEqual(episode.positionSeconds, 10, "Receiving is off before opt-in")
+        service.setReceivePlaybackEnabled(true)
+        await service.syncPlaybackNow(loadedEpisodeID: { episode.persistentModelID })
+        XCTAssertEqual(episode.positionSeconds, 10, "The loaded row must not be sought")
+        XCTAssertTrue(service.receivePlaybackStatus.contains("1 wait while loaded"))
+        await service.syncPlaybackNow(loadedEpisodeID: { nil })
+        XCTAssertEqual(episode.positionSeconds, 409)
+        XCTAssertFalse(service.enabled)
+        let ownID = try XCTUnwrap(AppSettingsStore(context: context)
+            .rawValue(SettingsKey.listeningPlacesDeviceID))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: devices.appending(path: "\(ownID).json").path
+        ), "Receiving cannot create this device's shared file")
+        await service.setEnabled(true)
+        let ownURL = devices.appending(path: "\(ownID).json")
+        if FileManager.default.fileExists(atPath: ownURL.path) {
+            let ownData = try Data(contentsOf: ownURL)
+            let ownRoot = try XCTUnwrap(JSONSerialization.jsonObject(with: ownData) as? [String: Any])
+            let ownRows = try XCTUnwrap(ownRoot["records"] as? [[String: Any]])
+            XCTAssertFalse(ownRows.contains { $0["id"] as? String == recordID },
+                           "A received place must not become a fresh local export")
+        }
+        if case .failed = service.status { XCTFail("Sharing reported a failed write") }
+        service.releasePersistence()
+    }
+
     func testMacFolderBookmarkDoesNotUseIncompatibleMinimalOption() {
         XCTAssertEqual(ListeningPlacesService.bookmarkOptions(isIOSAppOnMac: true), [])
         XCTAssertTrue(ListeningPlacesService.bookmarkOptions(isIOSAppOnMac: false).contains(.minimalBookmark))
@@ -953,6 +1264,73 @@ final class ListeningPlacesServiceTests: XCTestCase {
         service.releasePersistence()
     }
 
+    func testShareSwitchWaitsForOwnedWriteBeforeReportingOff() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "places-share-off-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try makeContainer()
+        let podcast = Podcast(feedURL: "https://example.com/feed", title: "Synthetic show")
+        let episode = Episode(guid: "share-off", title: "Synthetic episode",
+            audioURL: "https://example.com/audio.mp3", positionSeconds: 42)
+        episode.podcast = podcast
+        container.mainContext.insert(podcast)
+        container.mainContext.insert(episode)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: podcast.feedURL, in: container.mainContext
+        )
+        try container.mainContext.save()
+        let writer = SuspendedObservedListeningPlacesWriter()
+        let service = ListeningPlacesService(replaceObservedDeviceFile: {
+            bookmark, deviceID, expected, data in
+            try await writer.replace(bookmark: bookmark, deviceID: deviceID,
+                expected: expected, data: data)
+        })
+        service.configure(context: container.mainContext)
+        let deviceID = try XCTUnwrap(AppSettingsStore(context: container.mainContext).rawValue(
+            SettingsKey.listeningPlacesDeviceID
+        ))
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: container.mainContext, deviceID: deviceID
+        )
+        try container.mainContext.save()
+        await service.chooseFolder(directory)
+        await writer.holdNextWrite()
+        let write = Task { await service.setIncludeLabels(true) }
+        for _ in 0..<600 where !(await writer.isSuspended()) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard await writer.isSuspended() else {
+            write.cancel()
+            await writer.cancelHoldAndResume()
+            service.releasePersistence()
+            return XCTFail("The labeled snapshot did not reach the held file write")
+        }
+        let disabling = Task { await service.setEnabled(false) }
+        for _ in 0..<100 where !service.isSharingStopPendingForTesting {
+            await Task.yield()
+        }
+        XCTAssertTrue(service.isSharingStopPendingForTesting)
+        XCTAssertTrue(service.enabled,
+            "A coordinated write already in progress precedes switch-off acknowledgement")
+        XCTAssertEqual(LocalAppSettingIdentity.value(
+            for: SettingsKey.listeningPlacesEnabled,
+            in: ModelContext(container)
+        ), "false", "A relaunch during the held write must keep sharing off")
+        await writer.resumeWrite()
+        await write.value
+        await disabling.value
+        XCTAssertFalse(service.enabled)
+        XCTAssertFalse(service.isSharingStopPendingForTesting)
+        XCTAssertEqual(service.status, .off)
+        let file = try deviceFile(in: directory)
+        let stoppedBytes = try Data(contentsOf: file)
+        await service.writeNow()
+        XCTAssertEqual(try Data(contentsOf: file), stoppedBytes,
+            "An off device cannot start another owned-file write")
+        service.releasePersistence()
+    }
+
     private func setSelfReportedApp(_ app: String, in file: URL) throws {
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         json["app"] = app
@@ -997,6 +1375,505 @@ final class ListeningPlacesServiceTests: XCTestCase {
         XCTAssertEqual(prepared.records.first?.positionMilliseconds, 42_000)
         XCTAssertEqual(prepared.records.first?.label, "Example Show: Background Episode")
         XCTAssertNotNil(prepared.data)
+    }
+
+    func testOwnedSnapshotScrubsExistingDeviceOnlyEpisodeIncludingRetainedReset() async throws {
+        let container = try makeContainer()
+        let podcast = Podcast(feedURL: "https://example.com/device-only", title: "Local show")
+        let episode = Episode(guid: "local-guid", title: "Local episode",
+                              audioURL: "https://example.com/local.mp3", positionSeconds: 42)
+        episode.podcast = podcast
+        container.mainContext.insert(podcast)
+        container.mainContext.insert(episode)
+        try container.mainContext.save()
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: container.mainContext, deviceID: "1234abcd"
+        )
+        try container.mainContext.save()
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
+        let first = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: true,
+            previousRecords: [], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 1_000)
+        )
+        XCTAssertEqual(first.records.count, 1)
+        try ListeningPlacesFeedPrivacy.stageDeviceOnly(
+            feedURL: podcast.feedURL, in: container.mainContext
+        )
+        try container.mainContext.save()
+        episode.positionSeconds = 0
+        try container.mainContext.save()
+
+        let scrubbed = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: true,
+            previousRecords: first.records, previousSignatures: first.signatures,
+            previousUpdatedAtByID: first.updatedAtByID,
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertTrue(scrubbed.records.isEmpty, "Retained own-file reset must not leak after device-only")
+        XCTAssertNotNil(scrubbed.data, "Own file must be rewritten without the private row")
+        XCTAssertEqual(episode.positionSeconds, 0, "Privacy scrub must not alter local playback state")
+    }
+
+    func testLegacyOwnedFileKeepsAttributableRowsButQuarantinesUnknownAndDeviceOnly() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let publicShow = Podcast(feedURL: "https://example.com/public.xml", title: "Public")
+        let privateShow = Podcast(feedURL: "https://example.com/private.xml", title: "Device only")
+        let publicEpisode = Episode(guid: "public", title: "Public episode",
+            audioURL: "https://example.com/public.mp3", positionSeconds: 42)
+        let privateEpisode = Episode(guid: "private", title: "Private episode",
+            audioURL: "https://example.com/private.mp3", positionSeconds: 43)
+        publicEpisode.podcast = publicShow
+        privateEpisode.podcast = privateShow
+        for model in [publicShow, privateShow] { context.insert(model) }
+        for model in [publicEpisode, privateEpisode] { context.insert(model) }
+        try context.save()
+        for episode in [publicEpisode, privateEpisode] {
+            try ListeningPlacesEventJournal.stageLocalMutation(
+                of: episode, in: context, deviceID: "1234abcd"
+            )
+        }
+        try context.save()
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
+        let original = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: [], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 1_000)
+        )
+        XCTAssertEqual(original.records.count, 2)
+        try ListeningPlacesFeedPrivacy.stageDeviceOnly(feedURL: privateShow.feedURL, in: context)
+        try context.save()
+        let unknown = ListeningPlaceRecord(id: "unmatched-synthetic-legacy-id", kind: "episode",
+            positionMilliseconds: 77_000, durationMilliseconds: nil,
+            played: false, updatedAt: Date(timeIntervalSince1970: 900),
+            label: nil, feed: nil, deleted: nil)
+        let upgraded = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: original.records + [unknown],
+            previousSignatures: original.signatures,
+            previousUpdatedAtByID: original.updatedAtByID,
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertEqual(upgraded.records.map(\.id), [ListeningPlacesFormat.episodeID(
+            guid: publicEpisode.guid, enclosureURL: publicEpisode.audioURL
+        )], "Only a positively attributable public record may remain in the owned file")
+        XCTAssertNotNil(upgraded.data, "The owned file must be rewritten without uncertain legacy rows")
+        XCTAssertEqual(publicEpisode.positionSeconds, 42)
+        XCTAssertEqual(privateEpisode.positionSeconds, 43,
+            "Withdrawing a shared-file row must preserve local playback history")
+    }
+
+    func testDisposablePlaybackExportRequiresPublicFixtureApproval() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let feeds = [
+            "https://example.invalid/approved.xml",
+            "https://example.invalid/user-entered.xml",
+            "https://example.invalid/private.xml?token=synthetic",
+            "not a feed URL",
+            "https://example.invalid/device-only.xml",
+        ]
+        var episodes: [Episode] = []
+        for (index, feed) in feeds.enumerated() {
+            let podcast = Podcast(feedURL: feed, title: "Synthetic \(index)")
+            let episode = Episode(guid: "synthetic-\(index)", title: "Episode \(index)",
+                audioURL: "https://example.invalid/audio-\(index).mp3", positionSeconds: 10)
+            episode.podcast = podcast
+            context.insert(podcast)
+            context.insert(episode)
+            episodes.append(episode)
+        }
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: feeds[0], in: context)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: feeds[4], in: context)
+        try ListeningPlacesFeedPrivacy.stageDeviceOnly(feedURL: feeds[4], in: context)
+        try LocalAppSettingIdentity.setValue("approved",
+            for: ListeningPlacesPublicFeedApproval.key(feeds[1]), in: context)
+        try context.save()
+        for episode in episodes {
+            try ListeningPlacesEventJournal.stageLocalMutation(
+                of: episode, in: context, deviceID: "1234abcd"
+            )
+        }
+        try context.save()
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
+        let prepared = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: true,
+            previousRecords: [], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/debug",
+            requirePublicApproval: true, now: Date(timeIntervalSince1970: 1_000)
+        )
+        XCTAssertEqual(prepared.records.map(\.id), [ListeningPlacesFormat.episodeID(
+            guid: episodes[0].guid, enclosureURL: episodes[0].audioURL
+        )])
+        XCTAssertEqual(episodes.map(\.positionSeconds), [10, 10, 10, 10, 10],
+            "Fail-closed staging must not mutate the local library")
+    }
+
+    func testNativeWriterFailsClosedWithoutPublicProvenance() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "places-native-provenance-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try makeContainer()
+        let context = container.mainContext
+        let podcast = Podcast(feedURL: "https://example.invalid/unknown.xml", title: "Synthetic")
+        let episode = Episode(guid: "native-unknown", title: "Synthetic episode",
+            audioURL: "https://example.invalid/unknown.mp3", positionSeconds: 25)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        try context.save()
+
+        let service = ListeningPlacesService()
+        service.configure(context: context)
+        await service.chooseFolder(directory)
+        await service.writeNow()
+        let devices = directory.appending(path: "Listening Places/devices", directoryHint: .isDirectory)
+        let files = try FileManager.default.contentsOfDirectory(
+            at: devices, includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" }
+        XCTAssertTrue(files.isEmpty,
+            "Without public proof, the native writer must not create a shared episode file")
+        XCTAssertEqual(episode.positionSeconds, 25)
+        service.releasePersistence()
+    }
+
+    func testOwnedSnapshotNeverAddsCredentialBearingEpisodePlace() async throws {
+        let container = try makeContainer()
+        let podcast = Podcast(feedURL: "https://example.com/feed?token=synthetic", title: "Private")
+        let episode = Episode(guid: "private-guid", title: "Private episode",
+                              audioURL: "https://example.com/private.mp3", positionSeconds: 90)
+        episode.podcast = podcast
+        container.mainContext.insert(podcast)
+        container.mainContext.insert(episode)
+        try container.mainContext.save()
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
+        let snapshot = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: true,
+            previousRecords: [], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 1_000)
+        )
+        XCTAssertTrue(snapshot.records.isEmpty)
+    }
+
+    func testJournalExportUsesLocalEventClockWithoutPromotingUndatedLegacyPlace() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let feed = "https://example.com/clocked-feed.xml"
+        let podcast = Podcast(feedURL: feed, title: "Clocked")
+        let clocked = Episode(guid: "clocked", title: "Clocked episode",
+                              audioURL: "https://example.com/clocked.mp3",
+                              positionSeconds: 15)
+        let legacy = Episode(guid: "legacy", title: "Legacy episode",
+                             audioURL: "https://example.com/legacy.mp3",
+                             positionSeconds: 22)
+        clocked.podcast = podcast
+        legacy.podcast = podcast
+        context.insert(podcast)
+        context.insert(clocked)
+        context.insert(legacy)
+        try context.save()
+        let firstTime = Date(timeIntervalSince1970: 1_000)
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: clocked, in: context, deviceID: "1234abcd", now: firstTime
+        )
+        try context.save()
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
+        let first = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: [], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 3_000)
+        )
+        let clockedID = ListeningPlacesFormat.episodeID(
+            guid: clocked.guid, enclosureURL: clocked.audioURL
+        )
+        let legacyID = ListeningPlacesFormat.episodeID(
+            guid: legacy.guid, enclosureURL: legacy.audioURL
+        )
+        XCTAssertEqual(first.records.first { $0.id == clockedID }?.updatedAt, firstTime)
+        XCTAssertNil(first.records.first { $0.id == legacyID },
+                     "An undated local resume position cannot acquire an export clock")
+
+        clocked.positionSeconds = 25
+        let nextTime = Date(timeIntervalSince1970: 4_000)
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: clocked, in: context, deviceID: "1234abcd", now: nextTime
+        )
+        try context.save()
+        let second = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: first.records, previousSignatures: first.signatures,
+            previousUpdatedAtByID: first.updatedAtByID,
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 5_000)
+        )
+        XCTAssertEqual(second.records.first { $0.id == clockedID }?.updatedAt, nextTime)
+        XCTAssertNil(second.records.first { $0.id == legacyID })
+
+        try ListeningPlacesFeedPrivacy.stageDeviceOnly(feedURL: feed, in: context)
+        try context.save()
+        let withdrawn = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: second.records, previousSignatures: second.signatures,
+            previousUpdatedAtByID: second.updatedAtByID,
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 6_000)
+        )
+        XCTAssertTrue(withdrawn.records.isEmpty)
+        try ListeningPlacesFeedPrivacy.clearForExplicitSharing(feedURL: feed, in: context)
+        try context.save()
+        let sharedAgain = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: withdrawn.records, previousSignatures: withdrawn.signatures,
+            previousUpdatedAtByID: withdrawn.updatedAtByID,
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 7_000)
+        )
+        XCTAssertEqual(sharedAgain.records.first { $0.id == clockedID }?.updatedAt, nextTime)
+        XCTAssertNil(sharedAgain.records.first { $0.id == legacyID },
+                     "Re-enabling sharing cannot fabricate a playback time")
+    }
+
+    func testNewLocalJournalDoesNotBackdateANewerLegacyOwnedRecord() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let podcast = Podcast(feedURL: "https://example.com/older-owned.xml", title: "Owned")
+        let episode = Episode(guid: "owned", title: "Episode",
+                              audioURL: "https://example.com/owned.mp3",
+                              positionSeconds: 25)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: context, deviceID: "1234abcd",
+            now: Date(timeIntervalSince1970: 1_000)
+        )
+        try context.save()
+        let previous = ListeningPlaceRecord.episode(
+            guid: episode.guid, enclosureURL: episode.audioURL,
+            positionSeconds: 15, durationSeconds: nil, played: false,
+            updatedAt: Date(timeIntervalSince1970: 5_000)
+        )
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
+        let legacyBytes = try ListeningPlacesFormat.encodedDeviceFile(
+            deviceID: "1234abcd", appVersion: "earshot/1.3.1",
+            writtenAt: Date(timeIntervalSince1970: 5_000), records: [previous]
+        )
+        let restored = try await loader.restore(data: legacyBytes)
+        let held = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: restored.records, previousSignatures: restored.signatures,
+            previousUpdatedAtByID: restored.updatedAtByID,
+            deviceID: "1234abcd", appVersion: "earshot/1.3.1",
+            now: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertEqual(held.records.first?.positionMilliseconds, 15_000)
+        XCTAssertEqual(held.records.first?.updatedAt, previous.updatedAt)
+
+        episode.positionSeconds = 35
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: context, deviceID: "1234abcd",
+            now: Date(timeIntervalSince1970: 6_000)
+        )
+        try context.save()
+        let later = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: held.records, previousSignatures: held.signatures,
+            previousUpdatedAtByID: held.updatedAtByID,
+            deviceID: "1234abcd", appVersion: "earshot/1.3.1",
+            now: Date(timeIntervalSince1970: 7_000)
+        )
+        XCTAssertEqual(later.records.first?.positionMilliseconds, 35_000)
+        XCTAssertEqual(later.records.first?.updatedAt, Date(timeIntervalSince1970: 6_000))
+    }
+
+    func testUnstagedChangedEpisodeCannotAcquireANewExportClock() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let podcast = Podcast(feedURL: "https://example.com/unstaged.xml", title: "Unstaged")
+        let episode = Episode(guid: "unstaged", title: "Episode",
+                              audioURL: "https://example.com/unstaged.mp3",
+                              positionSeconds: 10)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        let eventTime = Date(timeIntervalSince1970: 1_000)
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: context, deviceID: "1234abcd", now: eventTime
+        )
+        try context.save()
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
+        let first = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: [], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertEqual(first.records.first?.positionMilliseconds, 10_000)
+        XCTAssertEqual(first.records.first?.updatedAt, eventTime)
+        // Simulate an unclassified repair/import writer outside the journal
+        // boundary. The stale key is present, so this is not legacy absence.
+        episode.positionSeconds = 30
+        try context.save()
+        let second = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: false,
+            previousRecords: first.records, previousSignatures: first.signatures,
+            previousUpdatedAtByID: first.updatedAtByID,
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            now: Date(timeIntervalSince1970: 3_000)
+        )
+        XCTAssertEqual(second.records.first?.positionMilliseconds, 10_000)
+        XCTAssertEqual(second.records.first?.updatedAt, eventTime)
+        XCTAssertNil(second.data)
+    }
+
+    func testDeviceOnlyWithdrawalWinsAfterHeldJournalExportWrite() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "places-journal-privacy-race-\(UUID().uuidString)",
+                       directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try makeContainer()
+        let context = container.mainContext
+        let feed = "https://example.com/held-public.xml"
+        let podcast = Podcast(feedURL: feed, title: "Public")
+        let episode = Episode(guid: "held-journal", title: "Episode",
+                              audioURL: "https://example.com/held.mp3",
+                              positionSeconds: 60)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: feed, in: context)
+        try context.save()
+        let writer = SuspendedObservedListeningPlacesWriter()
+        let service = ListeningPlacesService(replaceObservedDeviceFile: {
+            bookmark, deviceID, expected, data in
+            try await writer.replace(bookmark: bookmark, deviceID: deviceID,
+                                     expected: expected, data: data)
+        })
+        service.configure(context: context)
+        await service.chooseFolder(directory)
+        let deviceID = try XCTUnwrap(AppSettingsStore(context: context).rawValue(
+            SettingsKey.listeningPlacesDeviceID
+        ))
+        episode.positionSeconds = 70
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: context, deviceID: deviceID,
+            now: .now.addingTimeInterval(10)
+        )
+        try context.save()
+        await writer.holdNextWrite()
+        let older = Task { await service.writeNow() }
+        for _ in 0..<100 where !(await writer.isSuspended()) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard await writer.isSuspended() else {
+            await writer.cancelHoldAndResume()
+            await older.value
+            return XCTFail("newer local event did not reach the held file write")
+        }
+        try ListeningPlacesFeedPrivacy.stageDeviceOnly(feedURL: feed, in: context)
+        try context.save()
+        let withdrawal = Task { await service.writeNow() }
+        await writer.resumeWrite()
+        await older.value
+        await withdrawal.value
+        let file = try deviceFile(in: directory)
+        let contents = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(contents.contains("episode:"))
+        XCTAssertEqual(episode.positionSeconds, 70)
+        service.releasePersistence()
+    }
+
+    func testDeviceOnlyScrubRewritesOwnedFileWithoutTouchingPeerFileOrEpisode() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "places-scrub-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try makeContainer()
+        let podcast = Podcast(feedURL: "https://example.com/local-show", title: "Local")
+        let episode = Episode(guid: "local-episode", title: "Episode",
+                              audioURL: "https://example.com/local.mp3", positionSeconds: 73)
+        episode.podcast = podcast
+        container.mainContext.insert(podcast)
+        container.mainContext.insert(episode)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
+            for: podcast.feedURL, in: container.mainContext
+        )
+        try container.mainContext.save()
+
+        let service = ListeningPlacesService()
+        service.configure(context: container.mainContext)
+        let deviceID = try XCTUnwrap(AppSettingsStore(context: container.mainContext).rawValue(
+            SettingsKey.listeningPlacesDeviceID
+        ))
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: container.mainContext, deviceID: deviceID
+        )
+        try container.mainContext.save()
+        await service.chooseFolder(directory)
+        let ownFile = try deviceFile(in: directory)
+        let peerFile = ownFile.deletingLastPathComponent().appending(path: "peer.json")
+        // A local cross-app run can supply an actual pinned QUILL output file;
+        // the ordinary unit run remains fully self-contained.
+        let peerBytes: Data
+        if let path = ProcessInfo.processInfo.environment["QUILL_PEER_FIXTURE_PATH"] {
+            peerBytes = try Data(contentsOf: URL(fileURLWithPath: path))
+            print("Listening Places cross-app test loaded pinned QUILL peer fixture")
+            let peerJSON = try XCTUnwrap(JSONSerialization.jsonObject(
+                with: peerBytes
+            ) as? [String: Any])
+            let peerRows = try XCTUnwrap(peerJSON["records"] as? [[String: Any]])
+            XCTAssertTrue(peerRows.contains { $0["kind"] as? String == "subscription" },
+                          "The optional cross-app fixture must be a real subscription export")
+        } else {
+            peerBytes = Data("synthetic peer file that this device does not own".utf8)
+        }
+        try peerBytes.write(to: peerFile)
+        let originalOwn = try Data(contentsOf: ownFile)
+        XCTAssertFalse(originalOwn.isEmpty)
+
+        try ListeningPlacesFeedPrivacy.stageDeviceOnly(
+            feedURL: podcast.feedURL, in: container.mainContext
+        )
+        try container.mainContext.save()
+        await service.writeNow()
+
+        let ownJSON = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(contentsOf: ownFile)
+        ) as? [String: Any])
+        XCTAssertTrue(try XCTUnwrap(ownJSON["records"] as? [[String: Any]]).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: peerFile), peerBytes)
+        XCTAssertEqual(episode.positionSeconds, 73)
+        service.releasePersistence()
+    }
+
+    func testPriorOwnedRecordDropsWhenItsCatalogEpisodeDisappears() async throws {
+        let container = try makeContainer()
+        let oldRecord = ListeningPlaceRecord.episode(
+            guid: "removed-guid", enclosureURL: "https://example.com/removed.mp3",
+            positionSeconds: 60, durationSeconds: 600, played: false,
+            updatedAt: Date(timeIntervalSince1970: 1_000)
+        )
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
+        let prepared = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: true,
+            previousRecords: [oldRecord], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            verifyLegacyRecordAttribution: false,
+            now: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertTrue(prepared.records.isEmpty)
     }
 
     func testChoosingFolderWritesMeaningfulStateWithoutPrivateLabels() async throws {
@@ -1767,15 +2644,15 @@ final class ListeningPlacesServiceTests: XCTestCase {
                     cloudKitDatabase: .none
                 )
         )
-        // Existing writer/transport tests use these reserved feeds as public fixtures.
+        // Existing writer/transport tests use this reserved feed as their
+        // public fixture. The app never infers approval from a URL alone.
         for feed in [
             "https://example.com/feed",
             "https://example.com/local-show",
             "https://example.com/foreign-guard",
         ] {
             try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(
-                for: feed, in: container.mainContext
-            )
+                for: feed, in: container.mainContext)
         }
         try container.mainContext.save()
         return container
@@ -1963,6 +2840,8 @@ private actor SuspendedObservedListeningPlacesWriter {
 
     func holdNextWrite() { holdNext = true }
 
+    func isSuspended() -> Bool { suspended }
+
     func waitUntilSuspended() async {
         if suspended { return }
         await withCheckedContinuation { waiters.append($0) }
@@ -1971,6 +2850,11 @@ private actor SuspendedObservedListeningPlacesWriter {
     func resumeWrite() {
         resumeContinuation?.resume()
         resumeContinuation = nil
+    }
+
+    func cancelHoldAndResume() {
+        holdNext = false
+        resumeWrite()
     }
 
     func replace(bookmark: Data, deviceID: String, expected: Data?, data: Data) async throws {

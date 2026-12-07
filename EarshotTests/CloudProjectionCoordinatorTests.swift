@@ -2703,6 +2703,39 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(applicationEpisode(in: app)).isPlayed)
     }
 
+    func testRemotePositionImportInvalidatesOldLocalListeningPlaceClock() async throws {
+        let app = try makeApplicationContainerWithEpisode(position: 10)
+        let local = try XCTUnwrap(applicationEpisode(in: app))
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: local, in: app.mainContext, deviceID: "phone",
+            now: Date(timeIntervalSince1970: 100)
+        )
+        try app.mainContext.save()
+        let projection = try makeProjectionContainer()
+        projection.mainContext.insert(episodeStateRow(
+            device: "other-device", position: 30, updatedAt: 200
+        ))
+        try projection.mainContext.save()
+        let coordinator = await CloudProjectionCoordinator.makeForTesting(
+            applicationContainer: app, projectionContainer: projection,
+            center: NotificationCenter(), deviceID: "phone"
+        )
+        try await coordinator.reconcile()
+
+        let fresh = ModelContext(app)
+        let imported = try XCTUnwrap(fresh.fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(imported.positionSeconds, 30)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(
+            for: imported, in: fresh
+        ), .unknownLegacy)
+        imported.positionSeconds = 10
+        try fresh.save() // Deliberately bypass staging: the old event must not reactivate.
+        let returned = try XCTUnwrap(ModelContext(app).fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(
+            for: returned, in: ModelContext(app)
+        ), .unknownLegacy)
+    }
+
     func testAcceptedPeerRewindSurvivesOlderCloudAndYieldsToNewerCloudAfterReload() async throws {
         let app = try makeApplicationContainerWithEpisode(position: 300)
         let projection = try makeProjectionContainer()
@@ -3653,6 +3686,54 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         XCTAssertEqual(contributions.map(\.sourceDeviceID), ["phone"])
         XCTAssertTrue(try PendingCloudQueueMutation.memberships(in: app.mainContext).isEmpty)
         XCTAssertTrue(try PendingCloudQueueMutation.orderings(in: app.mainContext).isEmpty)
+    }
+
+    func testRemoteQueueBoundaryDoesNotPreserveOldClockForDirtyPlaybackState() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "cloud-queue-place-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try makeOnDiskApplicationContainer(
+            applicationURL: root.appending(path: "application.store"),
+            localURL: root.appending(path: "local.store")
+        )
+        let projection = try makeOnDiskProjectionContainer(
+            at: root.appending(path: "projection.store")
+        )
+        let podcast = Podcast(feedURL: "https://example.com/feed", title: "Show")
+        let episode = Episode(guid: "queue-place", title: "Episode",
+                              audioURL: "https://example.com/place.mp3",
+                              status: .inQueue, positionSeconds: 10)
+        episode.podcast = podcast
+        app.mainContext.insert(podcast)
+        app.mainContext.insert(episode)
+        app.mainContext.insert(QueueItem(episode: episode, position: 0))
+        try PendingCloudQueueMutation.markBootstrapCompleted(in: app.mainContext)
+        try ListeningPlacesEventJournal.stageLocalMutation(
+            of: episode, in: app.mainContext, deviceID: "receiver",
+            now: Date(timeIntervalSince1970: 1_000)
+        )
+        try app.mainContext.save()
+        projection.mainContext.insert(queueRow(
+            device: "remote", guid: episode.guid, queued: true, position: 0,
+            membershipUpdatedAt: 100, modifiedAt: 100
+        ))
+        try projection.mainContext.save()
+
+        // The queue coordinator commits pre-existing main-context UI work.
+        episode.positionSeconds = 20
+        let coordinator = await CloudProjectionCoordinator.makeForTesting(
+            applicationContainer: app, projectionContainer: projection,
+            center: NotificationCenter(), deviceID: "receiver"
+        )
+        try await coordinator.reconcile()
+        XCTAssertEqual(episode.positionSeconds, 20)
+        episode.positionSeconds = 10 // A later unclassified return.
+        try app.mainContext.save()
+        let fresh = ModelContext(app)
+        let saved = try XCTUnwrap(fresh.fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: saved, in: fresh),
+                       .unknownLegacy)
     }
 
     func testPlaybackCompletionDuringRemoteQueueApplyDoesNotResurrectFinishedEpisode() async throws {
