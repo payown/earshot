@@ -8,12 +8,14 @@ import SwiftUI
 /// alone) with a hint describing what the screen contains.
 struct SettingsScreen: View {
     @Environment(EntitlementStore.self) private var entitlements
+    @Environment(SettingsStore.self) private var settings
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @State private var showPaywall = false
     @State private var paywallMode: PaywallPresentationMode = .upgrade
 
     var body: some View {
+        @Bindable var settings = settings
         Form {
             // Earshot Plus (#633, #632). "Upgrade to Earshot Plus" opens the
             // paywall sheet; entitled members instead get a thank-you and the
@@ -118,6 +120,10 @@ struct SettingsScreen: View {
                 .accessibilityHint("Choose and reorder episode, podcast, Queue, player skip increments, and rewind or fast-forward actions")
             }
             Section("Library and sync") {
+                Toggle("Ask where to file newly followed podcasts",
+                       isOn: $settings.askWhereToFileNewPodcasts)
+                .accessibilityHint("When off, Follow leaves new podcasts unfiled so you can file several later")
+
                 NavigationLink {
                     CloudSyncSettingsView()
                 } label: {

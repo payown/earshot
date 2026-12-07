@@ -122,9 +122,14 @@ struct DirectoryPodcastResults: View {
                     isEntitled: entitlements.isEntitled
                 ).subscribe(directoryResult: result)
                 Announcer.announce(FollowToggle.announcement(nowFollowing: true, title: result.title))
-                if FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: folders.count) {
+                if FolderLogic.shouldOfferSubscribeToFolder(
+                    existingFolderCount: folders.count,
+                    askWhereToFile: settings.askWhereToFileNewPodcasts
+                ) {
                     try? await Task.sleep(for: .milliseconds(600))
-                    subscribeFolderPick = .podcast(podcast, mode: .add)
+                    if !Task.isCancelled && settings.askWhereToFileNewPodcasts {
+                        subscribeFolderPick = .podcast(podcast, mode: .add)
+                    }
                 }
             } catch {
                 AppLog.networking.error(

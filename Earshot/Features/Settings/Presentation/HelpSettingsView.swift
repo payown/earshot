@@ -10,6 +10,7 @@ struct HelpSettingsView: View {
             // VoiceOver heading stop.
             Section {
                 NavigationLink("Inbox, Queue, and Downloads guide") { ListeningWorkflowGuide() }
+                NavigationLink("Organize followed podcasts") { FollowingPodcastsHelpView() }
                 NavigationLink {
                     SendFeedbackView()
                 } label: {
@@ -38,5 +39,17 @@ struct HelpSettingsView: View {
             }
         }
         .navigationTitle("Help & About")
+    }
+}
+
+private struct FollowingPodcastsHelpView: View {
+    var body: some View {
+        Form {
+            Section {
+                Text("To follow several shows without stopping to choose a folder each time, turn off Ask where to file newly followed podcasts in Settings. New shows remain unfiled in your Library.")
+                Text("When you are ready to organize them, select multiple podcasts in Library. Choose Add to another folder to keep existing memberships, or Move to one folder to replace them.")
+            }
+        }
+        .navigationTitle("Organize followed podcasts")
     }
 }
