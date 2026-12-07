@@ -463,7 +463,8 @@ final class ListeningPlacesEventJournalTests: XCTestCase {
         }
         let local = try ListeningPlacesEventJournal.read(for: episode, in: context)
         let held = ListeningPlacesMergePlanner.decide(
-            id: id, local: local, remote: remote, isLoaded: true
+            id: id, local: local, remote: remote, isLoaded: true,
+            ownDeviceID: "phone"
         )
         guard case .deferLoaded(let event) = held else {
             return XCTFail("loaded episode must not be mutated")
@@ -471,7 +472,8 @@ final class ListeningPlacesEventJournalTests: XCTestCase {
         XCTAssertEqual(episode.positionSeconds, 60)
         XCTAssertEqual(event.updatedAt, peerTime)
         let released = ListeningPlacesMergePlanner.decide(
-            id: id, local: local, remote: remote, isLoaded: false
+            id: id, local: local, remote: remote, isLoaded: false,
+            ownDeviceID: "phone"
         )
         XCTAssertEqual(released, .apply(event))
         episode.positionSeconds = event.positionMilliseconds / 1_000
@@ -491,7 +493,8 @@ final class ListeningPlacesEventJournalTests: XCTestCase {
         }
         XCTAssertEqual(unrelated?.positionSeconds, 31)
         XCTAssertEqual(ListeningPlacesMergePlanner.decide(
-            id: id, local: .event(event), remote: remote, isLoaded: false
+            id: id, local: .event(event), remote: remote, isLoaded: false,
+            ownDeviceID: "phone"
         ), .keepLocal)
     }
 
