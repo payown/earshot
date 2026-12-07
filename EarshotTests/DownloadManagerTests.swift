@@ -12,6 +12,22 @@ import UserNotifications
 @MainActor
 final class DownloadManagerTests: XCTestCase {
 
+    func testPodcastDownloadBudgetReservesSpaceForBatchAndExistingTransfers() {
+        let mib: Int64 = 1024 * 1024
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: 600 * mib, activeCount: 0, durations: Array(repeating: 3600, count: 50)
+        ), 0)
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: 2048 * mib, activeCount: 0, durations: Array(repeating: 3600, count: 50)
+        ), 6)
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: 2048 * mib, activeCount: 1, durations: Array(repeating: 3600, count: 50)
+        ), 4)
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: 1200 * mib, activeCount: 0, durations: [nil, nil]
+        ), 1)
+    }
+
     private enum ForcedSaveFailure: Error { case injected }
 
     private func makeManager(_ context: ModelContext) -> DownloadManager {
@@ -598,6 +614,36 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertEqual(episodes[2].downloadPath, name)
         DownloadCleanup.removeDownloadFileAndState(episodes[2], in: context)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testBulkCleanupRetainsSharedFileOwnedByProtectedEpisodeInBatch() throws {
+        let context = TestStore.freshContext()
+        let name = "bulk-protected-shared-\(UUID().uuidString).mp3"
+        let file = try plantDownloadFile(named: name)
+        let podcast = Podcast(feedURL: "https://protected.example/feed", title: "Show")
+        let protected = Episode(guid: "protected", title: "Protected", audioURL: "https://h/a.mp3",
+                                downloadStatus: .downloaded, downloadPath: name)
+        let ordinary = Episode(guid: "ordinary", title: "Ordinary", audioURL: "https://h/b.mp3",
+                               downloadStatus: .downloaded, downloadPath: name)
+        protected.podcast = podcast
+        ordinary.podcast = podcast
+        context.insert(podcast)
+        context.insert(protected)
+        context.insert(ordinary)
+        LocalStateStore.persist(protected, in: context)
+        LocalStateStore.persist(ordinary, in: context)
+        AppSettingsStore(context: context).setBool(
+            true, for: SettingsKey.keepDownloadUntilRemoved(feedURL: podcast.feedURL, guid: protected.guid)
+        )
+        try context.save()
+
+        let ownership = DownloadCleanup.bulkOwnership(for: [protected, ordinary], in: context)
+        DownloadCleanup.removeDownloadFileAndState(protected, in: context, ownership: ownership)
+        DownloadCleanup.removeDownloadFileAndState(ordinary, in: context, ownership: ownership)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(protected.downloadStatus, .downloaded)
+        XCTAssertEqual(protected.downloadPath, name)
+        XCTAssertNil(ordinary.downloadPath)
     }
 
     func testExpirationRemovesSharedFileWhenAllOwnersArePurged() throws {

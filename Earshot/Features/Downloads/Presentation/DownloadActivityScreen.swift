@@ -21,6 +21,36 @@ struct DownloadActivityRecord: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Conservative admission budget for a user-requested catalog transfer. RSS
+/// gives duration rather than byte length, so reserve several times a 128 kbps
+/// estimate, with a floor for missing or implausibly small durations. The live
+/// loop also checks free space while a group transfers.
+struct PodcastDownloadStorageBudget {
+    static let reserveBytes: Int64 = 512 * 1024 * 1024
+    static let minimumEpisodeBytes: Int64 = 256 * 1024 * 1024
+    static let unknownEpisodeBytes: Int64 = 512 * 1024 * 1024
+
+    static func allowance(availableBytes: Int64, activeCount: Int, durations: [Int?]) -> Int {
+        let activeReservation = Int64(min(activeCount, Int(Int64.max / unknownEpisodeBytes)))
+            * unknownEpisodeBytes
+        var remaining = max(0, availableBytes - reserveBytes - activeReservation)
+        var accepted = 0
+        for duration in durations {
+            let cost: Int64
+            if let duration, duration > 0 {
+                let estimated = Int64(min(duration, Int(Int64.max / 64_000))) * 64_000
+                cost = max(minimumEpisodeBytes, estimated)
+            } else {
+                cost = unknownEpisodeBytes
+            }
+            guard remaining >= cost else { break }
+            remaining -= cost
+            accepted += 1
+        }
+        return accepted
+    }
+}
+
 /// Explicit offline preparation for one show's known catalog. A single pass
 /// enrolls at most 50 transfers, then waits for that group to settle before
 /// requesting more. The user can stop future groups without deleting files.
@@ -103,7 +133,7 @@ struct PodcastDownloadAllView: View {
                     }
                     NavigationLink("Download activity") { DownloadActivityScreen() }
                 } footer: {
-                    Text("Requests are made in groups of up to 50, keeping at least 512 MB of free storage. Keep this screen open while preparing the catalog; if iOS pauses the app, run this action again to continue. Cancel stops future requests; completed files and active transfers remain. Open Download activity for current transfers and retries.")
+                    Text("Requests are made in groups of up to 50. Earshot checks for at least 512 MB of free storage before each group and while this screen is active; actual file sizes can differ from estimates. Keep this screen open while preparing the catalog; if iOS pauses the app, run this action again to continue. Cancel stops future requests; completed files and active transfers remain. Open Download activity for current transfers and retries.")
                 }
             }
             .navigationTitle("Download all episodes")
@@ -203,6 +233,9 @@ struct PodcastDownloadAllView: View {
             isRunning = false
             enrollmentTask = nil
             Announcer.announce(outcome ?? "Download request finished. Open Download activity for progress.")
+            // Enrollment may have changed statuses. Use a fresh task so the
+            // user's cancellation of enrollment cannot cancel this recount.
+            Task { await scan() }
         }
     }
 
@@ -238,13 +271,10 @@ struct PodcastDownloadAllView: View {
                 outcome = "Could not verify this podcast's download access. No further requests were made."
                 return
             }
+            let available: Int64
             do {
                 let directory = try DownloadPaths.downloadsDirectory()
-                let available = try MigrationBackupManager.availableBytes(at: directory)
-                guard available >= 512 * 1024 * 1024 else {
-                    outcome = "Paused for low storage after requesting \(requested) episodes. Free space and retry."
-                    return
-                }
+                available = try MigrationBackupManager.availableBytes(at: directory)
             } catch {
                 outcome = "Could not check free storage. No further downloads were requested."
                 return
@@ -260,7 +290,19 @@ struct PodcastDownloadAllView: View {
                 return
             }
 
-            let next = min(index + room, ids.count)
+            let candidates = ids[index..<min(index + room, ids.count)]
+                .compactMap { context.model(for: $0) as? Episode }
+                .filter { !$0.isDeleted && !$0.audioURL.isEmpty }
+            let allowed = PodcastDownloadStorageBudget.allowance(
+                availableBytes: available,
+                activeCount: snapshot.counts.activeCount,
+                durations: candidates.map(\.durationSeconds)
+            )
+            guard allowed > 0 else {
+                outcome = "Paused for low storage after requesting \(requested) episodes. Free space and retry."
+                return
+            }
+            let next = min(index + allowed, ids.count)
             let batch = ids[index..<next].compactMap { context.model(for: $0) as? Episode }
                 .filter { !$0.isDeleted && !$0.audioURL.isEmpty }
             index = next
@@ -274,16 +316,29 @@ struct PodcastDownloadAllView: View {
                 return
             }
 
-            // Wait for this bounded group before asking for another. Stop on a
-            // stalled transfer so a large catalog never creates unbounded work.
-            let deadline = Date.now.addingTimeInterval(120)
+            // Wait for this bounded group before asking for another. A healthy
+            // slow transfer is not a stall; cancellation remains explicit.
             while batch.contains(where: { $0.downloadStatus == .downloading }) {
                 if Task.isCancelled {
                     outcome = "Stopped after requesting \(requested) episodes. Active transfers continue."
                     return
                 }
-                if Date.now >= deadline {
-                    outcome = "Paused with active transfers. \(ids.count - index) episodes have not been requested yet. Retry after these finish."
+                do {
+                    let directory = try DownloadPaths.downloadsDirectory()
+                    let free = try MigrationBackupManager.availableBytes(at: directory)
+                    if free <= PodcastDownloadStorageBudget.reserveBytes {
+                        for episode in batch where episode.downloadStatus == .downloading {
+                            DownloadManager.cancelDownload(
+                                identityKey: DownloadTaskKey.key(
+                                    feedURL: episode.podcast?.feedURL, guid: episode.guid
+                                ), attemptID: episode.downloadAttemptID
+                            )
+                        }
+                        outcome = "Stopped active batch for low storage. Free space and retry."
+                        return
+                    }
+                } catch {
+                    outcome = "Could not recheck free storage. Active transfers continue; no further requests were made."
                     return
                 }
                 try? await Task.sleep(for: .seconds(1))
