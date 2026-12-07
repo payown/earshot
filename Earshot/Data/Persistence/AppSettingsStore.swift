@@ -168,6 +168,14 @@ enum SettingsKey {
     // rebuilds and OPML re-import with no SwiftData schema change (#489).
     static let podcastFilterPrefix = "podcast_filter_"
 
+    /// Device-local policy for new episodes of one podcast. Keeping this in the
+    /// existing key/value store avoids changing the SwiftData podcast schema.
+    static let podcastDownloadPolicyPrefix = "podcast_download_policy_"
+    static func podcastDownloadPolicy(feedURL: String) -> String {
+        podcastDownloadPolicyPrefix + FeedURLIdentity.canonical(feedURL)
+    }
+    static let preferredAutoDownloadCount = "preferred_auto_download_count"
+
     /// The full per-podcast filter key for a given feed URL (#489).
     static func podcastFilter(feedURL: String) -> String {
         podcastFilterPrefix + FeedURLIdentity.canonical(feedURL)
@@ -321,6 +329,26 @@ enum AppSettingScope {
     }
 
     static func isMirrored(_ key: String) -> Bool { !isLocal(key) }
+}
+
+enum PodcastDownloadPolicy: String, CaseIterable, Sendable {
+    case useGlobal
+    case streamOnDemand
+    case automaticallyDownload
+
+    func effectiveCount(globalCount: Int, preferredCount: Int) -> Int {
+        switch self {
+        case .useGlobal: max(0, globalCount)
+        case .streamOnDemand: 0
+        case .automaticallyDownload:
+            globalCount > 0 ? globalCount : max(1, preferredCount)
+        }
+    }
+
+    func effectiveLabel(globalCount: Int) -> String {
+        effectiveCount(globalCount: globalCount, preferredCount: 3) > 0
+            ? "Automatically download new episodes" : "Stream on demand"
+    }
 }
 
 /// Documented defaults for settings not yet written by the user.
@@ -486,6 +514,23 @@ final class AppSettingsStore {
 
     func setInt(_ value: Int, for key: String) {
         setRawValue(String(value), for: key)
+    }
+
+    func podcastDownloadPolicy(forFeedURL feedURL: String) -> PodcastDownloadPolicy {
+        let key = SettingsKey.podcastDownloadPolicy(feedURL: feedURL)
+        return rawValue(key).flatMap(PodcastDownloadPolicy.init(rawValue:)) ?? .useGlobal
+    }
+
+    func setPodcastDownloadPolicy(_ policy: PodcastDownloadPolicy, forFeedURL feedURL: String) {
+        setRawValue(policy.rawValue, for: SettingsKey.podcastDownloadPolicy(feedURL: feedURL))
+    }
+
+    func effectiveAutoDownloadCount(forFeedURL feedURL: String) -> Int {
+        let globalCount = int(SettingsKey.autoDownloadCount, default: SettingsDefault.autoDownloadCount)
+        let preferredCount = int(SettingsKey.preferredAutoDownloadCount, default: 3)
+        return podcastDownloadPolicy(forFeedURL: feedURL).effectiveCount(
+            globalCount: globalCount, preferredCount: preferredCount
+        )
     }
 
     func double(_ key: String, default fallback: Double) -> Double {
