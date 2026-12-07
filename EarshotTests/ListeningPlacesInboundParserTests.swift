@@ -130,8 +130,7 @@ final class ListeningPlacesInboundParserTests: XCTestCase {
              ]}
             """), now: now)
         XCTAssertEqual(file.futureClockCorrectionCount, 1)
-        XCTAssertEqual(file.entries[0].effectiveUpdatedAt, now)
-        XCTAssertEqual(file.entries[0].record.updatedAt, date("2099-01-02T00:00:00Z"))
+        XCTAssertTrue(file.entries.isEmpty, "No trustworthy clock may acquire a new import time")
     }
 
     func testOversizedAndWrongFormatFilesFailBeforeRowsAreUsed() throws {

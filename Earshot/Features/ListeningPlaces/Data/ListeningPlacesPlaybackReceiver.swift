@@ -39,7 +39,8 @@ enum ListeningPlacesPlaybackReceiver {
     ) throws -> Result {
         try applyParsed(
             parsePeerFiles(files, ownDeviceID: ownDeviceID, now: now),
-            in: context, loadedEpisodeID: loadedEpisodeID,
+            in: context, ownDeviceID: ownDeviceID,
+            loadedEpisodeID: loadedEpisodeID,
             targetEpisode: targetEpisode
         )
     }
@@ -47,6 +48,7 @@ enum ListeningPlacesPlaybackReceiver {
     static func applyParsed(
         _ files: [(deviceID: String, file: ListeningPlacesInboundFile)],
         in context: ModelContext,
+        ownDeviceID: String,
         loadedEpisodeID: @MainActor () -> PersistentIdentifier?,
         targetEpisode: Episode? = nil
     ) throws -> Result {
@@ -121,7 +123,8 @@ enum ListeningPlacesPlaybackReceiver {
                 let local = try ListeningPlacesEventJournal.read(for: episode, in: context)
                 let loaded = loadedEpisodeID() == episode.persistentModelID
                 let decision = ListeningPlacesMergePlanner.decide(
-                    id: id, local: local, remote: remoteByID[id] ?? [], isLoaded: loaded
+                    id: id, local: local, remote: remoteByID[id] ?? [],
+                    isLoaded: loaded, ownDeviceID: ownDeviceID
                 )
                 switch decision {
                 case .keepLocal: result.deferred += 1

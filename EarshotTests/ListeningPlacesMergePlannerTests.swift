@@ -68,7 +68,10 @@ final class ListeningPlacesMergePlannerTests: XCTestCase {
 
     private func decide(_ local: ListeningPlacesLocalPlace, _ remotes: [ListeningPlacesRemoteEvent],
                         loaded: Bool = false) -> ListeningPlacesMergeDecision {
-        ListeningPlacesMergePlanner.decide(id: id, local: local, remote: remotes, isLoaded: loaded)
+        ListeningPlacesMergePlanner.decide(
+            id: id, local: local, remote: remotes,
+            isLoaded: loaded, ownDeviceID: "phone"
+        )
     }
 
     private func event(position: Int, time: TimeInterval, device: String,
