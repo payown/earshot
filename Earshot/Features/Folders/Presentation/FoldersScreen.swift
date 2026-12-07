@@ -12,7 +12,6 @@ struct FoldersScreen: View {
     @Query private var memberships: [FolderMembership]
 
     @State private var showingCreate = false
-    @State private var newName = ""
     @State private var pendingDelete: PodcastFolder?
     @State private var runFolder: PodcastFolder?
     @State private var expandedFolderIDs = Set<PersistentIdentifier>()
@@ -70,12 +69,23 @@ struct FoldersScreen: View {
                 }
             }
         }
-        .alert("New folder", isPresented: $showingCreate) {
-            TextField("Folder name", text: $newName)
-            Button("Create") { create() }
-            Button("Cancel", role: .cancel) { newName = "" }
-        } message: {
-            Text("Enter a name for the new folder.")
+        .sheet(isPresented: $showingCreate) {
+            FolderCreationSheet(
+                actionTitle: "Create folder",
+                explanation: "Choose Top level or a parent folder before creating. The new folder may be empty."
+            ) { name, parentID in
+                let folder = try repository.createAndFile(
+                    named: name, under: parentID, mode: nil
+                )
+                for ancestor in FolderLogic.folderPath(folder).dropLast() {
+                    expandedFolderIDs.insert(ancestor.persistentModelID)
+                }
+                let path = FolderLogic.pathString(folder, separator: ", ")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    Announcer.announce("Created folder \(path)")
+                    focusedFolderID = folder.persistentModelID
+                }
+            }
         }
         .confirmationDialog(
             "Delete folder \(pendingDelete?.name ?? "this folder")?",
@@ -271,19 +281,7 @@ struct FoldersScreen: View {
     }
 
     private func startCreate() {
-        newName = ""
         showingCreate = true
-    }
-
-    private func create() {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        newName = ""
-        guard !trimmed.isEmpty else { return }
-        let folder = repository.createFolder(name: trimmed)
-        Announcer.announce("Created folder \(folder.name)")
-        DispatchQueue.main.async {
-            focusedFolderID = folder.persistentModelID
-        }
     }
 
     /// Reorders only the dragged folder's siblings. Moving across visible rows
