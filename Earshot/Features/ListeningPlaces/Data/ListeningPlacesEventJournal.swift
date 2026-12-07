@@ -8,6 +8,8 @@ import SwiftData
 /// this helper never saves independently. Receiving requires separate local consent.
 enum ListeningPlacesEventJournal {
     private static let keyPrefix = "listening_places_event_v1:"
+    private static let invalidatedValue = "invalidated"
+    private static let knownNoEventValue = "known-no-event"
 
     enum Error: Swift.Error {
         case missingEpisodeIdentity
@@ -67,7 +69,9 @@ enum ListeningPlacesEventJournal {
         for episode: Episode, rawValue: String?
     ) -> ListeningPlacesLocalPlace {
         guard let raw = rawValue,
-              let stored = decode(raw) else { return .unknownLegacy }
+              let stored = decode(raw) else {
+            return rawValue == knownNoEventValue ? .knownNoEvent : .unknownLegacy
+        }
         // Earshot's Episode stores whole seconds, while a peer can preserve
         // milliseconds. The saved Episode must agree with the peer place at
         // that precision; retain the exact peer value in the journal so a
@@ -124,16 +128,19 @@ enum ListeningPlacesEventJournal {
         in context: ModelContext, localDeviceID: String?, now: Date = .now
     ) throws {
         let changed = context.changedModelsArray.compactMap { $0 as? Episode }
-        guard !changed.isEmpty else { return }
-        // SwiftData can report a newly inserted Episode as changed before its
-        // first save. Its temporary identifier cannot be resolved in another
-        // context; such catalog/import state has no committed event to compare.
-        let insertedIDs = Set(context.insertedModelsArray.compactMap {
-            ($0 as? Episode)?.persistentModelID
-        })
+        let inserted = context.insertedModelsArray.compactMap { $0 as? Episode }
+        guard !changed.isEmpty || !inserted.isEmpty else { return }
+        // Mark genuinely new, untouched catalog rows in the same transaction.
+        // A restored row with a position or Played state has unknown event age.
+        let insertedIDs = Set(inserted.map(\.persistentModelID))
+        for episode in inserted where episode.positionSeconds == 0 && !episode.isPlayed {
+            if let key = key(for: episode) {
+                try AppSettingIdentity.setValue(knownNoEventValue, for: key, in: context)
+            }
+        }
         let committed = ModelContext(context.container)
         for episode in changed {
-            guard !insertedIDs.contains(episode.persistentModelID) else { continue }
+            if insertedIDs.contains(episode.persistentModelID) { continue }
             guard let previous = committed.model(for: episode.persistentModelID) as? Episode,
                   previous.positionSeconds != episode.positionSeconds
                     || previous.isPlayed != episode.isPlayed else { continue }
@@ -165,7 +172,9 @@ enum ListeningPlacesEventJournal {
     /// event in the same transaction when that time is available.
     static func invalidate(for episode: Episode, in context: ModelContext) throws {
         guard let key = key(for: episode) else { return }
-        try AppSettingIdentity.removeValue(for: key, in: context)
+        // Keep a durable marker: absence means a legacy row whose provenance
+        // was never recorded, whereas invalidation must never mint a new clock.
+        try AppSettingIdentity.setValue(invalidatedValue, for: key, in: context)
     }
 
     /// Peer application will use its original event time and device identity,

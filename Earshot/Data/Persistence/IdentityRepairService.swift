@@ -416,13 +416,23 @@ struct IdentityRepairService {
     func repairAll() throws -> IdentityRepairReport {
         var report = try repairPodcastGroups(matching: nil)
         report.add(try repairSettings())
+        // A deduplication may choose another row's position or Played state.
+        // It is not a fresh listener event, so clear stale provenance before
+        // the caller commits the repaired graph.
+        try ListeningPlacesEventJournal.stageChangedEpisodesBeforeSave(
+            in: context, localDeviceID: nil
+        )
         return report
     }
 
     func repair(feedURLs: [String]) throws -> IdentityRepairReport {
         let keys = Set(feedURLs.map(FeedURLIdentity.canonical))
         guard !keys.isEmpty else { return .none }
-        return try repairPodcastGroups(matching: keys)
+        let report = try repairPodcastGroups(matching: keys)
+        try ListeningPlacesEventJournal.stageChangedEpisodesBeforeSave(
+            in: context, localDeviceID: nil
+        )
+        return report
     }
 
     func repairEpisodes(
@@ -448,6 +458,9 @@ struct IdentityRepairService {
         }
         var report = IdentityRepairReport(episodesInspected: episodes.count)
         try repairEpisodeGroups(episodes, survivorPodcast: podcast, report: &report)
+        try ListeningPlacesEventJournal.stageChangedEpisodesBeforeSave(
+            in: context, localDeviceID: nil
+        )
         return report
     }
 
@@ -465,6 +478,8 @@ struct IdentityRepairService {
             if group.count == 1 {
                 // Normalize a lone legacy row without touching its episode graph.
                 if group[0].feedURL != canonical {
+                    try ListeningPlacesPublicFeedApproval.revoke(
+                        feedURL: group[0].feedURL, in: context)
                     group[0].feedURL = canonical
                     report.relationshipsRetargeted += 1
                 }
@@ -521,6 +536,10 @@ struct IdentityRepairService {
         for duplicatePodcast in ordered.dropFirst() {
             context.delete(duplicatePodcast)
             report.podcastsRemoved += 1
+        }
+        if survivor.feedURL != canonicalFeedURL {
+            try ListeningPlacesPublicFeedApproval.revoke(
+                feedURL: survivor.feedURL, in: context)
         }
         survivor.feedURL = canonicalFeedURL
         LocalStateStore.setRefreshedAt(survivor.refreshedAt, on: survivor, in: context)

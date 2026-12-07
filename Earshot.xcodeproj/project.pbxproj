@@ -121,6 +121,7 @@
 		338C5E42AE7830A7C9B821EC /* TranscriptService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E43D5126C6AC5AE4D570D477 /* TranscriptService.swift */; };
 		338FA4BB04965286D64A1891 /* EpisodeTimeLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF9E5DE17E14375162AAC109 /* EpisodeTimeLogic.swift */; };
 		33C506B6499A0ED5BFBA8756 /* ModelEnums.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E82F35CB949845DE1189C9 /* ModelEnums.swift */; };
+		346F80E32B9B06E83610C3CD /* ListeningPlacesPlaybackReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = E496038BB03864D6E208FAB6 /* ListeningPlacesPlaybackReceiver.swift */; };
 		3569163EA3FCB7CCEE96321B /* LibrarySearchIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = A433BAF1DC5E3C08260149B3 /* LibrarySearchIndex.swift */; };
 		3569E4DF882AA0744DF03F6B /* FolderLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4003700266EC96D55971CD8F /* FolderLogic.swift */; };
 		3685A73FDD41B6BB274592BE /* TipJarDecisionLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD6B7B2E464E2146715A5481 /* TipJarDecisionLogicTests.swift */; };
@@ -1107,6 +1108,7 @@
 		E43D20EBF7730F2069525A18 /* RoutePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutePickerView.swift; sourceTree = "<group>"; };
 		E43D5126C6AC5AE4D570D477 /* TranscriptService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptService.swift; sourceTree = "<group>"; };
 		E4424CF6A7E7F746BDD54A3F /* NotificationDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationDelegate.swift; sourceTree = "<group>"; };
+		E496038BB03864D6E208FAB6 /* ListeningPlacesPlaybackReceiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningPlacesPlaybackReceiver.swift; sourceTree = "<group>"; };
 		E4CDEC33418AED0564C337DC /* CatalogEpisodeQueueRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogEpisodeQueueRepository.swift; sourceTree = "<group>"; };
 		E4CF80BEF00C7F9A4E4E4D07 /* RetryPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetryPolicy.swift; sourceTree = "<group>"; };
 		E561A2C8B10CB27A76F73D67 /* ChapterSkipLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterSkipLogicTests.swift; sourceTree = "<group>"; };
@@ -1380,6 +1382,7 @@
 				873525CD4DE3E298B79B8EF6 /* ListeningPlacesFeedPrivacy.swift */,
 				3288A7529EA4B38B7CBFE9C0 /* ListeningPlacesFileTransport.swift */,
 				DA7CD857F06154CA1FAE1D1A /* ListeningPlacesPlaybackReceiveConsent.swift */,
+				E496038BB03864D6E208FAB6 /* ListeningPlacesPlaybackReceiver.swift */,
 				25F138B0C218E5B828291D41 /* ListeningPlacesPublicFeedApproval.swift */,
 				D462CD510BD0C7B076819DD6 /* ListeningPlacesService.swift */,
 			);
@@ -2891,6 +2894,7 @@
 				2CD595968F1D3D857ECC198B /* ListeningPlacesInboundParser.swift in Sources */,
 				F57AE0E247F7EB4ED3A4D60C /* ListeningPlacesMergePlanner.swift in Sources */,
 				863697A935600C23E66977AD /* ListeningPlacesPlaybackReceiveConsent.swift in Sources */,
+				346F80E32B9B06E83610C3CD /* ListeningPlacesPlaybackReceiver.swift in Sources */,
 				643603C565710F64987912DD /* ListeningPlacesPublicFeedApproval.swift in Sources */,
 				1EA75D3BC1873947406A7352 /* ListeningPlacesService.swift in Sources */,
 				C57AC0DA03D2CC53E03EBDDD /* ListeningPlacesSettingsView.swift in Sources */,

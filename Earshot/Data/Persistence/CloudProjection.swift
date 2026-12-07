@@ -1134,7 +1134,7 @@ actor CloudProjectionCoordinator: ModelActor {
                 feedURL: feed, in: modelContext
             )
         }
-        copy(remote, to: podcast)
+        try copy(remote, to: podcast, in: modelContext)
         if wasCatalogOnly {
             podcast.subscriptionStateRaw = nil
             try PendingCloudRemoteActivationIntent.set(feedURL: feed, in: modelContext)
@@ -1253,7 +1253,7 @@ actor CloudProjectionCoordinator: ModelActor {
                         feedURL: key, in: appContext
                     )
                 }
-                copy(row, to: podcast)
+                try copy(row, to: podcast, in: appContext)
                 inboxScopeChanged = inboxScopeDiffers(before, value(podcast))
                     || inboxScopeChanged
             }
@@ -3125,6 +3125,14 @@ actor CloudProjectionCoordinator: ModelActor {
         var resetTicksToDiscard: [(feedURL: String?, guid: String, resetAt: Date)] = []
         for key in grouped.keys.sorted() {
             guard let episode = episodes[key], let contributions = grouped[key] else { continue }
+            let importedEvent: ListeningPlacesStateEvent?
+            if case .event(let event) = try ListeningPlacesEventJournal.read(
+                for: episode, in: appContext
+            ), event.sourceDeviceID != deviceID {
+                importedEvent = event
+            } else {
+                importedEvent = nil
+            }
 
             let playedWinner = contributions.max {
                 if $0.playedUpdatedAt != $1.playedUpdatedAt {
@@ -3136,8 +3144,14 @@ actor CloudProjectionCoordinator: ModelActor {
             let pendingWins = pending.map {
                 $0.eventDate > (playedWinner?.playedUpdatedAt ?? .distantPast)
             } ?? false
-            let mergedPlayed = pendingWins
+            let cloudPlayed = pendingWins
                 ? (pending?.isPlayed ?? false) : (playedWinner?.isPlayed ?? false)
+            let peerPlayedWins = importedEvent.map { event in
+                event.updatedAt > (playedWinner?.playedUpdatedAt ?? .distantPast)
+                    && !pendingWins
+            } ?? false
+            let mergedPlayed = peerPlayedWins
+                ? (importedEvent?.played ?? false) : cloudPlayed
 
             let dismissalWinner = contributions
                 .filter { $0.inboxDismissedUpdatedAt != .distantPast }
@@ -3161,12 +3175,21 @@ actor CloudProjectionCoordinator: ModelActor {
                 guard let effectiveResetDate else { return true }
                 return $0.positionUpdatedAt > effectiveResetDate
             }
-            let mergedPosition = max(
+            let cloudPosition = max(
                 0,
                 eligibleProgress.map(\.positionSeconds).max()
                     ?? (pendingReset != nil ? episode.positionSeconds : resetWinner?.row.positionSeconds)
                     ?? 0
             )
+            let newestCloudPositionTime = contributions.reduce(Date.distantPast) { latest, row in
+                max(latest, row.positionUpdatedAt, row.positionResetAt ?? .distantPast)
+            }
+            let peerPositionWins = importedEvent.map { event in
+                event.updatedAt > newestCloudPositionTime
+                    && (pendingReset.map { event.updatedAt > $0 } ?? true)
+            } ?? false
+            let mergedPosition = peerPositionWins
+                ? episode.positionSeconds : cloudPosition
 
             // An explicit other-device Unplayed reset supersedes this phone's
             // older crash-recovery tick even if its saved row is already
@@ -3201,7 +3224,15 @@ actor CloudProjectionCoordinator: ModelActor {
                 changed = true
             }
         }
-        if appContext.hasChanges { try appContext.save() }
+        if appContext.hasChanges {
+            // Compact CloudKit state does not carry the original Listening
+            // Places event identity. Clear any older local provenance in this
+            // same save rather than attributing a peer change to this phone.
+            try ListeningPlacesEventJournal.stageChangedEpisodesBeforeSave(
+                in: appContext, localDeviceID: nil
+            )
+            try appContext.save()
+        }
         if !resetTicksToDiscard.isEmpty {
             let ticks = resetTicksToDiscard
             await MainActor.run {
@@ -3341,7 +3372,7 @@ actor CloudProjectionCoordinator: ModelActor {
             // Queue repositories already use immediate saves. Preserve unrelated
             // dirty UI edits by committing them; never roll them back as though
             // they belonged to remote queue application.
-            try context.save()
+            try saveQueuePlanContext(context)
         }
         if let checkpoint {
             let plannedKeys = Set(plan.entries.map(\.key))
@@ -3358,15 +3389,26 @@ actor CloudProjectionCoordinator: ModelActor {
 
         // The test hook can suspend. Save any work that arrived during it before
         // establishing the no-await transaction's rollback boundary.
-        if context.hasChanges { try context.save() }
+        if context.hasChanges { try saveQueuePlanContext(context) }
         do {
             let changed = try applyRemoteQueuePlanSynchronously(plan, in: context)
-            if context.hasChanges { try context.save() }
+            if context.hasChanges { try saveQueuePlanContext(context) }
             return changed
         } catch {
             context.rollback()
             throw error
         }
+    }
+
+    @MainActor
+    private static func saveQueuePlanContext(_ context: ModelContext) throws {
+        // These saves can also commit an unrelated dirty playback edit on the
+        // shared main context. Its origin is unknown here, so an old local
+        // Listening Places event must not regain authority after a return.
+        try ListeningPlacesEventJournal.stageChangedEpisodesBeforeSave(
+            in: context, localDeviceID: nil
+        )
+        try context.save()
     }
 
     /// Re-fetch, decide, mutate, and save without an actor suspension. This is
@@ -3954,8 +3996,15 @@ actor CloudProjectionCoordinator: ModelActor {
         return changed
     }
 
-    private func copy(_ source: CloudPodcastProjection, to target: Podcast) {
-        target.feedURL = FeedURLIdentity.canonical(source.feedURL)
+    private func copy(_ source: CloudPodcastProjection, to target: Podcast,
+        in context: ModelContext) throws {
+        let incomingURL = FeedURLIdentity.canonical(source.feedURL)
+        if target.feedURL != incomingURL {
+            // A prior anonymous fetch approved only the old exact identity.
+            // An A→B→A projection sequence must not reuse that approval.
+            try ListeningPlacesPublicFeedApproval.revoke(feedURL: target.feedURL, in: context)
+        }
+        target.feedURL = incomingURL
         target.title = source.title
         target.author = source.author
         target.podcastDescription = source.podcastDescription
