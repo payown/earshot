@@ -327,8 +327,9 @@ final class ListeningPlacesEventJournalTests: XCTestCase {
                     )
                 }
             if count > 0 {
-                let marker = try XCTUnwrap(file.path.range(of: "/Earshot/"))
-                observed["Earshot/" + String(file.path[marker.upperBound...])] = count
+                let relative = file.pathComponents
+                    .dropFirst(sourceRoot.pathComponents.count).joined(separator: "/")
+                observed[relative] = count
             }
         }
         XCTAssertEqual(observed, [
@@ -349,7 +350,9 @@ final class ListeningPlacesEventJournalTests: XCTestCase {
             // played/queue save, rather than in three later PlayerService
             // paths. The repository closure names its model so this inventory
             // sees both the Played and position writes.
-            "Earshot/Features/Player/Data/PlayerService.swift": 14,
+            // Two more saves preserve a newer crash-recovery baseline before
+            // resume lead-in; they invalidate undated sharing provenance.
+            "Earshot/Features/Player/Data/PlayerService.swift": 16,
             "Earshot/Features/Queue/Data/QueueRepository.swift": 3,
             "Earshot/Features/QuickActions/Domain/EpisodeActionsBuilder.swift": 1,
             "Earshot/Features/Subscriptions/Data/EpisodeRepository.swift": 2,
