@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct ListeningPlacesSettingsView: View {
     @Environment(ListeningPlacesService.self) private var service
+    @Environment(PlayerService.self) private var player
     @State private var choosingFolder = false
     @State private var selectionError: String?
     @State private var confirmingRemoval = false
@@ -10,7 +11,7 @@ struct ListeningPlacesSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Text("Listening Places writes this device's episode positions and played state to a folder you choose. Other apps can use those files. Earshot does not import changes from other devices through this folder.")
+                Text("Listening Places can share this device's episode positions and played state with a folder you choose. Receiving playback places is a separate choice. Follows and folders are not exchanged.")
                 Text("iCloud Sync separately syncs your Earshot library and listening progress between your devices through your private iCloud account. Listening Places does not require iCloud Sync or an Earshot account.")
             }
 
@@ -43,6 +44,31 @@ struct ListeningPlacesSettingsView: View {
                 Text("Names are off by default. Episode identifiers are shortened hashes. Earshot does not include feed URLs.")
             }
 
+            Section {
+                Toggle("Receive playback places", isOn: Binding(
+                    get: { service.receivePlaybackEnabled },
+                    set: { service.setReceivePlaybackEnabled($0) }
+                ))
+                .disabled(service.folderName == nil)
+                .accessibilityHint("Reads eligible public podcast playback places when you choose Sync Playback Now, and checks the next Queue episode before automatic playback. Does not import follows or folders.")
+
+                Button("Sync Playback Now") {
+                    Task {
+                        await service.syncPlaybackNow(
+                            loadedEpisodeID: { player.nowPlayingEpisode?.persistentModelID }
+                        )
+                    }
+                }
+                .disabled(!service.receivePlaybackEnabled || service.isReceivingPlayback)
+
+                Text(service.receivePlaybackStatus)
+                    .accessibilityLabel("Receiving status: \(service.receivePlaybackStatus)")
+            } header: {
+                Text("Receiving")
+            } footer: {
+                Text("Only podcasts verified as public and allowed on this device are eligible. A loaded episode waits until you leave it. Earshot checks the next Queue episode before automatic playback. If the folder provider is slow, playback uses the saved place already on this device. Your folder provider may need time to download new files.")
+            }
+
             Section("Status") {
                 Text(statusText)
                     .accessibilityLabel("Listening Places status: \(statusText)")
@@ -71,7 +97,7 @@ struct ListeningPlacesSettingsView: View {
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
-                Task { await service.chooseFolder(url) }
+                Task { await service.chooseFolder(url, enableSharing: service.enabled) }
             case .failure(let error):
                 selectionError = error.localizedDescription
             }
@@ -103,9 +129,11 @@ struct ListeningPlacesSettingsView: View {
         case .notConfigured: "Choose a folder to begin."
         case .off: "Sharing is off."
         case .ready: "Ready. No listening changes need to be written."
-        case .writing: "Writing listening places."
+        case .writing:
+            "Writing listening places."
         case .lastWritten(let date): "Last written \(date.formatted(date: .abbreviated, time: .shortened))."
-        case .failed(let message): "Could not write listening places. \(message)"
+        case .failed(let message):
+            "Could not write listening places. \(message)"
         }
     }
 }
