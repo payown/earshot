@@ -115,14 +115,14 @@ struct FolderPickerView: View {
                     explanation: Self.newFolderMessage(mode: mode, sourcePaths: moveSourcePaths),
                     initialParentID: suggestedCreateParentID
                 ) { name, parentID in
-                    let folder = try FolderRepository(context: context).createAndFile(
+                    let created = try FolderRepository(context: context).createAndFile(
                         named: name,
                         under: parentID,
                         mode: mode,
                         podcasts: podcasts,
                         episodes: episodes
                     )
-                    announcePick(folder)
+                    announcePick(path: created.spokenPath)
                     dismiss()
                 }
             }
@@ -264,13 +264,17 @@ struct FolderPickerView: View {
     }
 
     private func announcePick(_ folder: PodcastFolder) {
+        announcePick(path: FolderLogic.pathString(folder, separator: ", "))
+    }
+
+    private func announcePick(path: String) {
         let message = Self.resultAnnouncement(
             mode: mode,
             episodeCount: episodes.count,
             podcastCount: podcasts.count,
             // Comma-joined so VoiceOver speaks "News, Daily", not the `›` glyph
             // (matches the row label and `FolderDetailLabel.breadcrumb`, #753).
-            path: FolderLogic.pathString(folder, separator: ", ")
+            path: path
         )
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             Announcer.announce(message)

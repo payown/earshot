@@ -220,46 +220,84 @@ final class FolderRepository {
     enum CreationError: LocalizedError, Equatable {
         case emptyName
         case missingParent
+        case missingSelection
 
         var errorDescription: String? {
             switch self {
             case .emptyName: "Enter a folder name before creating it."
             case .missingParent: "The selected parent folder is no longer available. Choose another destination."
+            case .missingSelection: "An item in the selection is no longer available. Reopen the picker and try again."
             }
         }
     }
 
+    struct CreatedFolder {
+        let id: PersistentIdentifier
+        let path: String
+        let spokenPath: String
+        let ancestorIDs: [PersistentIdentifier]
+    }
+
     /// Creates a folder and, when requested, files the selection in one save.
-    /// Resolve the parent immediately before the write so a deleted destination
-    /// never silently becomes a top-level folder. A failed save rolls back both
-    /// the folder and all membership changes.
+    /// A dedicated context isolates this transaction from unrelated unsaved UI
+    /// edits. Resolve every selected model and the parent from durable IDs before
+    /// mutating; a deleted destination never silently becomes a top-level folder.
     @discardableResult
     func createAndFile(
         named name: String,
         under parentID: PersistentIdentifier?,
         mode: FolderPickMode?,
         podcasts: [Podcast] = [],
-        episodes: [Episode] = []
-    ) throws -> PodcastFolder {
+        episodes: [Episode] = [],
+        saveOperation: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws -> CreatedFolder {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw CreationError.emptyName }
 
-        let allFolders = try context.fetch(FetchDescriptor<PodcastFolder>())
+        let transaction = ModelContext(context.container)
+        transaction.autosaveEnabled = false
+
+        let allFolders = try transaction.fetch(FetchDescriptor<PodcastFolder>())
         let parent = parentID.flatMap { id in
             allFolders.first { $0.persistentModelID == id }
         }
         if parentID != nil && parent == nil { throw CreationError.missingParent }
 
-        // Fetch before mutating. In particular, a failed move fetch must not
-        // leave a new folder behind or turn Move into Add.
+        // Fetch before mutating. A failed lookup must not turn Move into Add.
         let podcastIDs = Set(podcasts.map(\.persistentModelID))
         let episodeIDs = Set(episodes.map(\.persistentModelID))
+        var selectedPodcasts: [Podcast] = []
+        var seenPodcasts = Set<PersistentIdentifier>()
+        for source in podcasts where seenPodcasts.insert(source.persistentModelID).inserted {
+            let id = source.persistentModelID
+            var descriptor = FetchDescriptor<Podcast>(
+                predicate: #Predicate { $0.persistentModelID == id }
+            )
+            descriptor.fetchLimit = 1
+            guard let podcast = try transaction.fetch(descriptor).first else {
+                throw CreationError.missingSelection
+            }
+            selectedPodcasts.append(podcast)
+        }
+        var selectedEpisodes: [Episode] = []
+        var seenEpisodes = Set<PersistentIdentifier>()
+        for source in episodes where seenEpisodes.insert(source.persistentModelID).inserted {
+            let id = source.persistentModelID
+            var descriptor = FetchDescriptor<Episode>(
+                predicate: #Predicate { $0.persistentModelID == id }
+            )
+            descriptor.fetchLimit = 1
+            guard let episode = try transaction.fetch(descriptor).first else {
+                throw CreationError.missingSelection
+            }
+            selectedEpisodes.append(episode)
+        }
         let existingPodcastMemberships: [FolderMembership] =
             mode == .move && !podcastIDs.isEmpty
-            ? try context.fetch(FetchDescriptor<FolderMembership>()) : []
+            ? try transaction.fetch(FetchDescriptor<FolderMembership>()) : []
         let existingEpisodeMemberships: [EpisodeFolderMembership] =
             mode == .move && !episodeIDs.isEmpty
-            ? try context.fetch(FetchDescriptor<EpisodeFolderMembership>()) : []
+            ? try transaction.fetch(FetchDescriptor<EpisodeFolderMembership>()) : []
 
         let siblings = allFolders.filter {
             $0.parent?.persistentModelID == parentID
@@ -269,37 +307,38 @@ final class FolderRepository {
             sortOrder: (siblings.map(\.sortOrder).max() ?? -1) + 1
         )
         folder.parent = parent
-        context.insert(folder)
+        transaction.insert(folder)
 
         if mode == .move {
             for membership in existingPodcastMemberships
             where membership.podcast.map({ podcastIDs.contains($0.persistentModelID) }) == true {
-                context.delete(membership)
+                transaction.delete(membership)
             }
             for membership in existingEpisodeMemberships
             where membership.episode.map({ episodeIDs.contains($0.persistentModelID) }) == true {
-                context.delete(membership)
+                transaction.delete(membership)
             }
         }
         if mode != nil {
-            var seenPodcasts = Set<PersistentIdentifier>()
-            for (index, podcast) in podcasts.enumerated() where podcast.isFollowed {
-                guard seenPodcasts.insert(podcast.persistentModelID).inserted else { continue }
-                context.insert(FolderMembership(folder: folder, podcast: podcast, sortOrder: index))
+            for (index, podcast) in selectedPodcasts.enumerated() where podcast.isFollowed {
+                transaction.insert(FolderMembership(folder: folder, podcast: podcast, sortOrder: index))
             }
-            var seenEpisodes = Set<PersistentIdentifier>()
-            for (index, episode) in episodes.enumerated() {
-                guard seenEpisodes.insert(episode.persistentModelID).inserted else { continue }
-                context.insert(EpisodeFolderMembership(folder: folder, episode: episode, sortOrder: index))
+            for (index, episode) in selectedEpisodes.enumerated() {
+                transaction.insert(EpisodeFolderMembership(folder: folder, episode: episode, sortOrder: index))
             }
         }
 
         do {
-            try context.save()
+            try saveOperation(transaction)
             NotificationCenter.default.post(name: .earshotFoldersDidChange, object: nil)
-            return folder
+            return CreatedFolder(
+                id: folder.persistentModelID,
+                path: FolderLogic.pathString(folder),
+                spokenPath: FolderLogic.pathString(folder, separator: ", "),
+                ancestorIDs: FolderLogic.folderPath(folder).dropLast().map(\.persistentModelID)
+            )
         } catch {
-            context.rollback()
+            transaction.rollback()
             throw error
         }
     }

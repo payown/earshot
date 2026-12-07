@@ -74,16 +74,15 @@ struct FoldersScreen: View {
                 actionTitle: "Create folder",
                 explanation: "Choose Top level or a parent folder before creating. The new folder may be empty."
             ) { name, parentID in
-                let folder = try repository.createAndFile(
+                let created = try repository.createAndFile(
                     named: name, under: parentID, mode: nil
                 )
-                for ancestor in FolderLogic.folderPath(folder).dropLast() {
-                    expandedFolderIDs.insert(ancestor.persistentModelID)
+                for ancestorID in created.ancestorIDs {
+                    expandedFolderIDs.insert(ancestorID)
                 }
-                let path = FolderLogic.pathString(folder, separator: ", ")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    Announcer.announce("Created folder \(path)")
-                    focusedFolderID = folder.persistentModelID
+                    Announcer.announce("Created folder \(created.spokenPath)")
+                    focusedFolderID = created.id
                 }
             }
         }
