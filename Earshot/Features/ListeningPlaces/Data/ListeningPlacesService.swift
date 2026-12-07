@@ -121,20 +121,10 @@ actor ListeningPlacesSnapshotLoader {
         // episode/history store or a peer file. A private match wins over a
         // public match if two local episodes share the same record identity.
         let priorIDs = Set(previousRecords.map(\.id))
-        let excludedRecordIDs: Set<String>
-        if verifyLegacyRecordAttribution {
-            let shareable = try attributablePriorRecordIDs(
-                matching: priorIDs, excludedPodcastIDs: excludedPodcastIDs
-            )
-            excludedRecordIDs = priorIDs.subtracting(shareable)
-        } else {
-            // Once the current owned file has been reconciled, avoid a full
-            // catalog pass on every playback checkpoint. Privacy withdrawal
-            // still resolves known IDs under newly excluded shows.
-            excludedRecordIDs = try excludedEpisodeRecordIDs(
-                podcastIDs: excludedPodcastIDs, matching: priorIDs
-            )
-        }
+        let shareable = try attributablePriorRecordIDs(
+            matching: priorIDs, excludedPodcastIDs: excludedPodcastIDs
+        )
+        let excludedRecordIDs = priorIDs.subtracting(shareable)
         for id in excludedRecordIDs {
             signatures.removeValue(forKey: id)
             updatedAtByID.removeValue(forKey: id)
@@ -375,21 +365,9 @@ actor ListeningPlacesSnapshotLoader {
         case .knownNoEvent:
             return
         case .unknownLegacy:
-            // A present but corrupt/stale/duplicate journal is unknown-origin
-            // and must not acquire a fresh export clock. Only a genuinely
-            // absent key retains the shipped one-way compatibility behavior.
-            guard !ListeningPlacesEventJournal.hasSnapshotValue(
-                for: episode, snapshotRawValues: journalValues
-            ) else { return }
-            if let previous = signatures[id],
-               previous.positionMilliseconds == candidate.positionMilliseconds,
-               previous.played == candidate.played {
-                updatedAt = updatedAtByID[id] ?? now
-            } else if let previous = updatedAtByID[id] {
-                updatedAt = max(now, previous.addingTimeInterval(1))
-            } else {
-                updatedAt = now
-            }
+            // The playback age is unknown. Preserve any existing owned record
+            // above, but do not promote this local value into a fresh event.
+            return
         }
         signatures[id] = candidate
         updatedAtByID[id] = updatedAt
@@ -803,9 +781,28 @@ final class ListeningPlacesService {
             let files = peerRead.files.map { file in
                 (deviceID: String(file.fileName.dropLast(5)), data: file.data)
             }
-            let result = try ListeningPlacesPlaybackReceiver.apply(
-                files, in: context, ownDeviceID: capturedDeviceID,
-                now: .now, loadedEpisodeID: loadedEpisodeID
+            let parsed = await Task.detached(priority: .utility) {
+                ListeningPlacesPlaybackReceiver.parsePeerFiles(
+                    files, ownDeviceID: capturedDeviceID, now: .now
+                )
+            }.value
+            let recordIDs = Set(parsed.flatMap { $0.file.entries.map(\.record.id) })
+            let matcher = await ListeningPlacesCatalogMatcher.makeBackground(
+                modelContainer: context.container
+            )
+            let matchingGUIDs = try await matcher.matchingGUIDs(for: recordIDs)
+            guard !Task.isCancelled,
+                  bindingID == capturedBinding,
+                  receiveConsentGeneration == capturedConsentGeneration,
+                  self.bookmarkData == bookmarkData,
+                  self.context === context,
+                  receivePlaybackEnabled,
+                  ListeningPlacesPlaybackReceiveConsent.isEnabled(in: context)
+            else { return }
+            let result = try ListeningPlacesPlaybackReceiver.applyParsed(
+                parsed, in: context, ownDeviceID: capturedDeviceID,
+                loadedEpisodeID: loadedEpisodeID,
+                matchingGUIDs: matchingGUIDs
             )
             receivePlaybackStatus = "Read \(files.count) available device files. "
                 + "Skipped \(peerRead.skipped.count) unavailable or ineligible files. "
