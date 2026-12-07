@@ -1745,6 +1745,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         guard await writer.isSuspended() else {
+            await writer.cancelHoldAndResume()
             await older.value
             return XCTFail("newer local event did not reach the held file write")
         }
@@ -1812,6 +1813,24 @@ final class ListeningPlacesServiceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: peerFile), peerBytes)
         XCTAssertEqual(episode.positionSeconds, 73)
         service.releasePersistence()
+    }
+
+    func testPriorOwnedRecordDropsWhenItsCatalogEpisodeDisappears() async throws {
+        let container = try makeContainer()
+        let oldRecord = ListeningPlaceRecord.episode(
+            guid: "removed-guid", enclosureURL: "https://example.com/removed.mp3",
+            positionSeconds: 60, durationSeconds: 600, played: false,
+            updatedAt: Date(timeIntervalSince1970: 1_000)
+        )
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
+        let prepared = try await loader.prepare(
+            pendingZeroSnapshots: [], includeLabels: true,
+            previousRecords: [oldRecord], previousSignatures: [:], previousUpdatedAtByID: [:],
+            deviceID: "1234abcd", appVersion: "earshot/test",
+            verifyLegacyRecordAttribution: false,
+            now: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertTrue(prepared.records.isEmpty)
     }
 
     func testChoosingFolderWritesMeaningfulStateWithoutPrivateLabels() async throws {
@@ -2788,6 +2807,11 @@ private actor SuspendedObservedListeningPlacesWriter {
     func resumeWrite() {
         resumeContinuation?.resume()
         resumeContinuation = nil
+    }
+
+    func cancelHoldAndResume() {
+        holdNext = false
+        resumeWrite()
     }
 
     func replace(bookmark: Data, deviceID: String, expected: Data?, data: Data) async throws {

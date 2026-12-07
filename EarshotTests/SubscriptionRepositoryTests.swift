@@ -290,7 +290,8 @@ final class SubscriptionRepositoryTests: XCTestCase {
             directoryResponseURL: "https://itunes.apple.com/search?media=podcast")
         for status in [302, 401] {
             MockURLProtocol.reset()
-            MockURLProtocol.setOutcomes([.response(statusCode: status, data: Data())])
+            let validRSS = Data("<rss version=\"2.0\"><channel><title>Rejected</title></channel></rss>".utf8)
+            MockURLProtocol.setOutcomes([.response(statusCode: status, data: validRSS)])
             let context = TestStore.freshContext()
             let fallback = CountingFeedFetcher(feed([episode("fallback", d1)]))
             let podcast = try await SubscriptionRepository(context: context, feed: fallback)

@@ -2728,6 +2728,12 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         XCTAssertEqual(try ListeningPlacesEventJournal.read(
             for: imported, in: fresh
         ), .unknownLegacy)
+        imported.positionSeconds = 10
+        try fresh.save() // Deliberately bypass staging: the old event must not reactivate.
+        let returned = try XCTUnwrap(ModelContext(app).fetch(FetchDescriptor<Episode>()).first)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(
+            for: returned, in: ModelContext(app)
+        ), .unknownLegacy)
     }
 
     func testAcceptedPeerRewindSurvivesOlderCloudAndYieldsToNewerCloudAfterReload() async throws {
