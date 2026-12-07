@@ -1540,7 +1540,11 @@ enum DownloadCleanup {
     }
 
     static func bulkOwnership(for episodes: [Episode], in context: ModelContext) -> BulkOwnership {
-        let owners = Set(episodes.compactMap { LocalStateStore.key(for: $0) })
+        // Protected episodes are retained by removeDownloadFileAndState. Keep
+        // their files in the ownership snapshot even when they share a legacy
+        // filename with an unprotected episode in this same bulk operation.
+        let owners = Set(episodes.filter { !isKeptUntilRemoved($0, in: context) }
+            .compactMap { LocalStateStore.key(for: $0) })
         return BulkOwnership(retainedFiles: try? DownloadPaths.referencedFileNames(excluding: owners, in: context))
     }
 
