@@ -156,6 +156,15 @@ final class OPMLNestedExportTests: XCTestCase {
         XCTAssertTrue(FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: 5))
     }
 
+    func testOfferSuppressedWhenPreferenceOffEvenWithFolders() {
+        XCTAssertFalse(FolderLogic.shouldOfferSubscribeToFolder(
+            existingFolderCount: 5, askWhereToFile: false
+        ))
+        XCTAssertFalse(FolderLogic.shouldOfferSubscribeToFolder(
+            existingFolderCount: 0, askWhereToFile: true
+        ))
+    }
+
     func testOfferTracksRepositoryFolderCount() {
         let ctx = TestStore.freshContext()
         let repo = FolderRepository(context: ctx)
