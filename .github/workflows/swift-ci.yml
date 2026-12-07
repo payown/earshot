@@ -48,8 +48,8 @@ jobs:
           xcodebuild -version
           # Dedicated CI simulator — reserved for CI, never used by dev agents
           # (see the pinned-simulator standing rule). Fail loudly if it's gone.
-          xcrun simctl list devices | grep "23F12FE1-0D77-4B42-B766-ADD9F27A2153" || {
-            echo "::error::Dedicated CI simulator (CI-iPhone-17, 23F12FE1-0D77-4B42-B766-ADD9F27A2153) not found. Recreate: xcrun simctl create 'CI-iPhone-17' 'iPhone 17' com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+          xcrun simctl list devices | grep "E96098DA-55C8-47AA-BCB2-6A004AE710D8" || {
+            echo "::error::Dedicated CI simulator (CI-iPhone-17, E96098DA-55C8-47AA-BCB2-6A004AE710D8) not found. Recreate and update this workflow's UUID: xcrun simctl create 'CI-iPhone-17' 'iPhone 17' com.apple.CoreSimulator.SimRuntime.iOS-26-5"
             exit 1
           }
 
@@ -57,7 +57,7 @@ jobs:
       # test runners and automation sessions left by earlier jobs.
       - name: Restart CI simulator
         run: |
-          simulator_id=23F12FE1-0D77-4B42-B766-ADD9F27A2153
+          simulator_id=E96098DA-55C8-47AA-BCB2-6A004AE710D8
           if xcrun simctl list devices booted | grep -q "$simulator_id"; then
             xcrun simctl shutdown "$simulator_id"
           fi
@@ -93,7 +93,7 @@ jobs:
             -project Earshot.xcodeproj \
             -scheme Earshot \
             -configuration Debug \
-            -destination 'platform=iOS Simulator,id=23F12FE1-0D77-4B42-B766-ADD9F27A2153' \
+            -destination 'platform=iOS Simulator,id=E96098DA-55C8-47AA-BCB2-6A004AE710D8' \
             -derivedDataPath "$RUNNER_TEMP/EarshotDerivedData-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             -resultBundlePath "$RUNNER_TEMP/EarshotTests-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.xcresult" \
             -retry-tests-on-failure \
