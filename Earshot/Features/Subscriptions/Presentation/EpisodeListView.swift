@@ -75,6 +75,7 @@ struct EpisodeListView: View {
     /// Store-backed page state. It owns only the requested models and never
     /// touches the potentially 45,000-row `podcast.episodes` inverse.
     @State private var episodeList: EpisodeListDataSource?
+    @State private var isStartingShowPlayback = false
     @State private var queuedEpisodeIDs: Set<PersistentIdentifier> = []
     @State private var queueMembershipTask: Task<Void, Never>?
     @State private var queueMembershipRequest = UUID()
@@ -235,6 +236,18 @@ struct EpisodeListView: View {
                         if filteredCount > 0 {
                             Section {
                                 chronologicalSortButton
+                            }
+                        }
+                        if filter != .partiallyPlayed, matchingCount > 0 {
+                            Section {
+                                Button {
+                                    startShowPlayback()
+                                } label: {
+                                    Label("Play in this order", systemImage: "play.fill")
+                                }
+                                .disabled(isStartingShowPlayback)
+                                .accessibilityHint("Plays all \(matchingCount) matching episodes in the shown order without changing Queue")
+                                .accessibilityIdentifier("show.playInThisOrder")
                             }
                         }
                         if filter == .partiallyPlayed, episodeList?.isLoading == true,
@@ -944,6 +957,37 @@ struct EpisodeListView: View {
         }
         .accessibilityHint("Changes the episode order without starting playback")
         .accessibilityFocused($focusSortControl)
+    }
+
+    private func startShowPlayback() {
+        guard !isStartingShowPlayback, filter != .partiallyPlayed else { return }
+        let capturedFilter = filter
+        let capturedSort = sortOrder
+        let capturedSearch = searchText
+        let mediaGeneration = player.userMediaAttemptGeneration
+        let source = ensureEpisodeList()
+        isStartingShowPlayback = true
+        Task { @MainActor in
+            defer { isStartingShowPlayback = false }
+            do {
+                let ids = try await source.orderedMatchingEpisodeIDs(
+                    filter: capturedFilter, sort: capturedSort, searchText: capturedSearch
+                )
+                guard !podcast.isDeleted, filter == capturedFilter,
+                      sortOrder == capturedSort, searchText == capturedSearch,
+                      episodeList === source,
+                      player.userMediaAttemptGeneration == mediaGeneration else { return }
+                guard !ids.isEmpty else {
+                    Announcer.announce("No matching episodes to play")
+                    return
+                }
+                if player.playInShowOrder(ids) {
+                    Announcer.announce("Playing \(ids.count) episodes in this order")
+                }
+            } catch {
+                Announcer.announce("Could not load the show playback order")
+            }
+        }
     }
 
     private var header: some View {

@@ -1061,6 +1061,11 @@ final class EarshotUITests: XCTestCase {
         let inbox = app.buttons.matching(NSPredicate(
             format: "label BEGINSWITH %@", "In Inbox, #169 – Apple's Price Hikes"
         )).firstMatch
+        // The explicit show playback action adds a row above the lazy episode
+        // list. Bring the episode into view before checking its spoken label.
+        for _ in 0..<4 where !inbox.exists {
+            app.collectionViews.firstMatch.swipeUp()
+        }
         XCTAssertTrue(inbox.waitForExistence(timeout: 15), app.debugDescription)
         let queued = app.buttons.matching(NSPredicate(
             format: "label BEGINSWITH %@", "Queued, #166 – If You Used a Passkey"
@@ -1334,6 +1339,32 @@ final class EarshotUITests: XCTestCase {
         app.navigationBars.buttons["Library"].tap()
         openPodcast("Technically Working")
         XCTAssertTrue(newest.waitForExistence(timeout: 5), "Returning must restore this podcast's oldest-first choice")
+    }
+
+    func testShowPlayInThisOrderIsSeparateFromSorting() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "episodeList"]
+        app.launch()
+        let playOrder = app.buttons["show.playInThisOrder"]
+        XCTAssertTrue(playOrder.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(playOrder.label.contains("Play in this order"))
+        let oldest = app.buttons["Sort oldest to newest"]
+        XCTAssertTrue(oldest.exists)
+        oldest.tap()
+        XCTAssertTrue(app.buttons["Sort newest to oldest"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Mini player, "
+        )).firstMatch.exists, "Sorting alone must not start playback")
+        XCTAssertTrue(playOrder.exists, "The explicit action remains available after sorting")
+        let filter = app.segmentedControls["Filter episodes"]
+        XCTAssertTrue(filter.exists)
+        filter.buttons["All"].tap()
+        XCTAssertTrue(playOrder.exists, "The action also supports the full All list")
+        playOrder.tap()
+        let miniPlayer = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Mini player, "
+        )).firstMatch
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10), app.debugDescription)
     }
 
     func testKeepFinishedQueuePreference() {
