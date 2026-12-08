@@ -154,6 +154,16 @@ struct FeedService {
     /// parsing all of them for one row description starved interaction work when
     /// a directory search returned 25 shows.
     func fetchDescription(_ urlString: String) async throws -> String? {
+        // Most channel descriptions precede the first item by only a few KB.
+        // Avoid downloading the publisher's entire episode catalog for each
+        // directory row; retain the existing full-feed path for long or unusual
+        // channel headers so the spoken description stays identical.
+        let prefix = try? await client.dataPrefix(from: urlString, maximumBytes: 64 * 1_024)
+        try Task.checkCancellation()
+        if let prefix {
+            let metadata = RSSParser().parseChannelMetadataPrefix(prefix)
+            if metadata.complete { return metadata.feed?.description }
+        }
         let data = try await feedData(from: urlString)
         try Task.checkCancellation()
         return RSSParser().parseChannelMetadata(data)?.description
