@@ -187,12 +187,20 @@ final class PlayerService {
     /// intent when that episode is removed from Queue. A pending Play Now for a
     /// different episode must not make the old loaded row auto-advance.
     @ObservationIgnored private var pendingHandoffResumeEpisodeID: PersistentIdentifier?
-    /// Generation-protected user seek. AVPlayer seeks asynchronously, so the
+    /// Generation-protected seek. AVPlayer seeks asynchronously, so the
     /// periodic clock must not publish the pre-seek time while the request is in
     /// flight. Repeated skips replace the pending request while continuing to
-    /// accumulate from the optimistic target shown to the listener.
+    /// accumulate from the optimistic target shown to the listener. Explicit
+    /// Mark as Unplayed also uses this guard while resetting a loaded item.
     @ObservationIgnored private var userSeekGeneration = 0
     @ObservationIgnored private var pendingUserSeekTarget: Double?
+    #if DEBUG
+    /// Holds the AVPlayer seek in the race regression; normal builds use AVPlayer.
+    @ObservationIgnored var markUnplayedResetSeekForTesting: ((@escaping (Bool) -> Void) -> Void)?
+    func deliverPlaybackTickForTesting(_ seconds: Double) {
+        handleTick(currentSeconds: seconds)
+    }
+    #endif
     private struct AutomaticResumeRewind {
         let episodeID: PersistentIdentifier
         let item: AVPlayerItem
@@ -1144,6 +1152,9 @@ final class PlayerService {
         // of this method restarts audio, so this is a no-op for gapless advance
         // (the finished item already left the player paused).
         player.pause()
+        // A same-episode Play also replaces the item. Cancel an outstanding
+        // zero reset after saving its optimistic position and before the swap.
+        invalidatePendingUserSeek()
         player.replaceCurrentItem(with: item)
         observeCurrentItem(item)
         applyAudioProcessing(to: item)
@@ -1319,6 +1330,7 @@ final class PlayerService {
         let item = makePlayerItem(url: url)
         currentPlaybackURL = url
         currentMediaResolutionComplete = url.scheme?.lowercased() != "http"
+        invalidatePendingUserSeek()
         player.replaceCurrentItem(with: item)
         observeCurrentItem(item)
         applyAudioProcessing(to: item)
@@ -2911,8 +2923,11 @@ final class PlayerService {
         ) as? Date
         guard liveTime.map({ $0 < actionAt }) ?? true else { return }
         invalidatePendingUserSeek()
-        player.currentItem?.cancelPendingSeeks()
-        player.seek(to: .zero)
+        userSeekGeneration &+= 1
+        let generation = userSeekGeneration
+        pendingUserSeekTarget = 0
+        guard let item = player.currentItem else { return }
+        item.cancelPendingSeeks()
         currentPositionSeconds = 0
         lastPersistedSecond = 0
         lastProjectedSecond = 0
@@ -2921,6 +2936,28 @@ final class PlayerService {
         resetOutroObservation(to: 0)
         writeLivePosition(episode, second: 0)
         updateNowPlayingInfo()
+        let completion: (Bool) -> Void = { [weak self, weak item] finished in
+            Task { @MainActor [weak self, weak item] in
+                guard let self, let item,
+                      self.userSeekGeneration == generation,
+                      self.currentEpisode?.persistentModelID == id,
+                      self.player.currentItem === item else { return }
+                let actual = self.player.currentTime().seconds
+                // An interrupted or implausible seek stays suppressed until a
+                // new deliberate seek or item replacement supersedes it.
+                guard finished, actual.isFinite, abs(actual) < 1 else { return }
+                self.pendingUserSeekTarget = nil
+            }
+        }
+        #if DEBUG
+        if let markUnplayedResetSeekForTesting {
+            markUnplayedResetSeekForTesting(completion)
+        } else {
+            player.seek(to: .zero, completionHandler: completion)
+        }
+        #else
+        player.seek(to: .zero, completionHandler: completion)
+        #endif
     }
 
     /// The UserDefaults live position stored for `episode`, or nil if the stored
