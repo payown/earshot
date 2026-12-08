@@ -1061,6 +1061,11 @@ final class EarshotUITests: XCTestCase {
         let inbox = app.buttons.matching(NSPredicate(
             format: "label BEGINSWITH %@", "In Inbox, #169 – Apple's Price Hikes"
         )).firstMatch
+        // The explicit show playback action adds a row above the lazy episode
+        // list. Bring the episode into view before checking its spoken label.
+        for _ in 0..<4 where !inbox.exists {
+            app.collectionViews.firstMatch.swipeUp()
+        }
         XCTAssertTrue(inbox.waitForExistence(timeout: 15), app.debugDescription)
         let queued = app.buttons.matching(NSPredicate(
             format: "label BEGINSWITH %@", "Queued, #166 – If You Used a Passkey"
