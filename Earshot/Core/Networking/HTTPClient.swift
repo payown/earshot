@@ -112,6 +112,47 @@ struct HTTPClient {
         try await dataWithResponse(from: urlString).data
     }
 
+    /// Reads only a feed prefix for directory descriptions. Ask servers that
+    /// support ranges for the prefix, and cancel the streaming task at the same
+    /// bound when they ignore Range. Callers must fall back to a full fetch if
+    /// the prefix does not contain the complete channel metadata.
+    func dataPrefix(from urlString: String, maximumBytes: Int) async throws -> Data {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let originalURL = URL(string: trimmed),
+              originalURL.scheme?.hasPrefix("http") == true else {
+            throw HTTPError.badURL
+        }
+        let bound = min(max(maximumBytes, 1), 1_048_576)
+        let url = SecureURL.upgradedForNonMedia(originalURL)
+        var request = URLRequest(url: url)
+        request.setValue("bytes=0-\(bound - 1)", forHTTPHeaderField: "Range")
+
+        let stream: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (stream, response) = try await session.bytes(for: request)
+        } catch {
+            throw mapped(error, url: url)
+        }
+        defer { stream.task.cancel() }
+        if let http = response as? HTTPURLResponse,
+           !(200...299).contains(http.statusCode) {
+            throw HTTPError.server(status: http.statusCode)
+        }
+
+        var prefix = Data()
+        prefix.reserveCapacity(bound)
+        do {
+            for try await byte in stream {
+                prefix.append(byte)
+                if prefix.count == bound { break }
+            }
+        } catch {
+            throw mapped(error, url: url)
+        }
+        return prefix
+    }
+
     /// Fetches raw data for a URL, retrying transient failures with backoff.
     func data(from url: URL) async throws -> Data {
         try await fetchWithResponse(from: url).data

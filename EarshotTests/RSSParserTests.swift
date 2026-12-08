@@ -42,6 +42,53 @@ final class RSSParserTests: XCTestCase {
                       "Directory descriptions must not construct the episode catalog")
     }
 
+    func testDirectoryPrefixIsCompleteOnlyAfterFirstItem() {
+        let completePrefix = "<rss><channel><title>Show</title><description>Final</description><item>"
+        let complete = RSSParser().parseChannelMetadataPrefix(Data(completePrefix.utf8))
+        XCTAssertTrue(complete.complete)
+        XCTAssertEqual(complete.feed?.description, "Final")
+
+        let incompletePrefix = "<rss><channel><title>Show</title><itunes:summary>Early</itunes:summary>"
+        let incomplete = RSSParser().parseChannelMetadataPrefix(Data(incompletePrefix.utf8))
+        XCTAssertFalse(incomplete.complete)
+        XCTAssertEqual(incomplete.feed?.description, "Early")
+    }
+
+    func testDirectoryDescriptionUsesPrefixWithoutFullEpisodeDownload() async throws {
+        defer { MockURLProtocol.reset() }
+        let feed = "<rss><channel><title>Show</title><description>Final</description><item>"
+            + String(repeating: "x", count: 100_000) + "</item></channel></rss>"
+        MockURLProtocol.setOutcomes([.response(statusCode: 200, data: Data(feed.utf8))])
+        let service = FeedService(client: HTTPClient(
+            session: MockURLProtocol.makeSession(), retryPolicy: .singleAttempt
+        ))
+
+        let description = try await service.fetchDescription("https://example.com/feed")
+        XCTAssertEqual(description, "Final")
+        XCTAssertEqual(MockURLProtocol.requests.count, 1)
+        XCTAssertEqual(MockURLProtocol.requests.first?.value(forHTTPHeaderField: "Range"),
+                       "bytes=0-65535")
+    }
+
+    func testDirectoryDescriptionFallsBackWhenChannelExtendsPastPrefix() async throws {
+        defer { MockURLProtocol.reset() }
+        let header = "<rss><channel><title>Show</title><itunes:summary>Early</itunes:summary>"
+        let full = header + String(repeating: " ", count: 65_536)
+            + "<description>Preferred</description><item></item></channel></rss>"
+        MockURLProtocol.setOutcomes([
+            .response(statusCode: 206, data: Data(full.utf8.prefix(65_536))),
+            .response(statusCode: 200, data: Data(full.utf8)),
+        ])
+        let service = FeedService(client: HTTPClient(
+            session: MockURLProtocol.makeSession(), retryPolicy: .singleAttempt
+        ))
+
+        let description = try await service.fetchDescription("https://example.com/feed")
+        XCTAssertEqual(description, "Preferred")
+        XCTAssertEqual(MockURLProtocol.requests.count, 2)
+        XCTAssertEqual(MockURLProtocol.requests.last?.value(forHTTPHeaderField: "Range"), nil)
+    }
+
     func testParsesEpisodes() throws {
         let feed = try XCTUnwrap(RSSParser().parse(Data(sampleRSS.utf8)))
         XCTAssertEqual(feed.episodes.count, 2)
