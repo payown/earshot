@@ -224,10 +224,11 @@ final class FolderRunController {
             return
         }
         if identity(episode) != currentItem?.identity { transportPaused = false; hasPlaybackFailure = false }
-        guard driving || pendingPlayback,
+        guard driving || pendingPlayback || transportPaused,
               supersedingCurrent || identity(episode) != currentItem?.identity else { return }
         driving = false
         pendingPlayback = false
+        transportPaused = false
         currentItem = nil
         perform {
             guard let id = self.snapshot?.id, let store = self.store else { return }

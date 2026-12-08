@@ -100,6 +100,33 @@ final class EpisodeListDataSourceTests: XCTestCase {
         }
     }
 
+    func testShowPlaybackSnapshotFreezesUnheardMembershipBeforePageHydration() async throws {
+        let (context, podcast) = try fixture(count: 250)
+        let data = source(context, podcast)
+        data.resetAndLoad(filter: .unheard, sort: .latestFirst, searchText: "")
+        let completed = try XCTUnwrap(context.fetch(FetchDescriptor<Episode>()).first {
+            $0.guid == "000249"
+        })
+        data.onShowRunIdentitiesCaptured = {
+            completed.isPlayed = true
+            let inserted = Episode(
+                guid: "newer", title: "Newer", audioURL: "https://example.com/newer.mp3",
+                pubDate: Date(timeIntervalSince1970: 9_999_999_999)
+            )
+            inserted.podcast = podcast
+            context.insert(inserted)
+            do { try context.save() } catch { XCTFail("Fixture save failed: \(error)") }
+        }
+        let ids = try await data.orderedMatchingEpisodeIDs(
+            filter: .unheard, sort: .latestFirst, searchText: ""
+        )
+        let guids = ids.compactMap { (context.model(for: $0) as? Episode)?.guid }
+        XCTAssertEqual(guids.count, 250)
+        XCTAssertEqual(Set(guids).count, 250)
+        XCTAssertEqual(guids.first, "000249")
+        XCTAssertFalse(guids.contains("newer"))
+    }
+
     func testOlderFeedInsertionKeepsExpandedPageInBothSortOrders() throws {
         for sort in [EpisodeSortOrder.latestFirst, .latestLast] {
             let (context, podcast) = try fixture(count: 250)
@@ -354,7 +381,7 @@ final class EpisodeListDataSourceTests: XCTestCase {
         XCTAssertEqual(data.matchingCount, 80, "matching the podcast title preserves the old all-row behavior")
     }
 
-    func testEqualDateRawStoreBoundaryIsDeterministicButDocumentsArticleResidual() throws {
+    func testEqualDateRawStoreBoundaryKeepsDisplayedPrefixInPlaybackSnapshot() async throws {
         let context = TestStore.freshContext()
         let podcast = Podcast(feedURL: "https://example.com/ties.xml", title: "Ties")
         context.insert(podcast)
@@ -383,8 +410,15 @@ final class EpisodeListDataSourceTests: XCTestCase {
             data.episodes.contains { $0.guid == "apple" },
             "the exact 100-model fetch cannot see an article-aware title beyond the raw-title store boundary"
         )
+        let snapshot = try await data.orderedMatchingEpisodeIDs(
+            filter: .all, sort: .latestFirst, searchText: ""
+        )
+        let snapshotGUIDs = snapshot.compactMap { (context.model(for: $0) as? Episode)?.guid }
+        XCTAssertEqual(snapshotGUIDs.count, 101)
+        XCTAssertEqual(Array(snapshotGUIDs.prefix(100)), data.episodes.map(\.guid))
+        XCTAssertEqual(snapshotGUIDs.last, "apple")
         data.loadMore(filter: .all, sort: .latestFirst, searchText: "")
-        XCTAssertEqual(data.episodes.first?.guid, "apple")
+        XCTAssertEqual(data.episodes.map(\.guid), snapshotGUIDs)
     }
 
     func testDeletionBetweenPagesDoesNotDuplicateOrCrash() throws {
