@@ -79,14 +79,23 @@ struct DirectoryPodcastResults: View {
                 for: Array(feedURLs.prefix(4))
             )
             guard !Task.isCancelled else { return }
-            remoteDescriptions = prioritized
+            publishDescriptions(prioritized, visibleFeedURLs: feedURLs)
 
             let loaded = await DirectoryPodcastDescriptionService.shared.descriptions(
                 for: feedURLs
             )
             guard !Task.isCancelled else { return }
-            remoteDescriptions = loaded
+            publishDescriptions(loaded, visibleFeedURLs: feedURLs)
         }
+    }
+
+    private func publishDescriptions(_ incoming: [String: String], visibleFeedURLs: [String]) {
+        let updated = DirectoryPodcastDescriptionSnapshot.merging(
+            existing: remoteDescriptions,
+            incoming: incoming,
+            visibleFeedURLs: visibleFeedURLs
+        )
+        if updated != remoteDescriptions { remoteDescriptions = updated }
     }
 
     private func openDetail(_ result: PodcastSearchResult) {
@@ -239,5 +248,23 @@ struct DirectoryPodcastLibraryIndex {
 
     func podcast(forFeedURL feedURL: String) -> Podcast? {
         podcastsByFeed[FeedURLIdentity.canonical(feedURL)]
+    }
+}
+
+/// A page extension must not briefly erase descriptions already spoken on
+/// visible rows while its first-four cached batch is returned. Prune feeds no
+/// longer visible after a new query, and let refreshed incoming values win.
+enum DirectoryPodcastDescriptionSnapshot {
+    static func merging(
+        existing: [String: String],
+        incoming: [String: String],
+        visibleFeedURLs: [String]
+    ) -> [String: String] {
+        let visible = Set(visibleFeedURLs.map(FeedURLIdentity.canonical))
+        var merged = existing.filter { visible.contains($0.key) }
+        for (feed, description) in incoming where visible.contains(feed) {
+            merged[feed] = description
+        }
+        return merged
     }
 }
