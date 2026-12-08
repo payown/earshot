@@ -151,9 +151,15 @@ final class OPMLNestedExportTests: XCTestCase {
         XCTAssertFalse(FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: 0))
     }
 
-    func testOfferShownWhenFoldersExist() {
-        XCTAssertTrue(FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: 1))
-        XCTAssertTrue(FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: 5))
+    func testOfferRequiresExplicitOptInEvenWhenFoldersExist() {
+        XCTAssertFalse(FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: 1))
+        XCTAssertFalse(FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: 5))
+        XCTAssertTrue(FolderLogic.shouldOfferSubscribeToFolder(
+            existingFolderCount: 1, askWhereToFile: true
+        ))
+        XCTAssertTrue(FolderLogic.shouldOfferSubscribeToFolder(
+            existingFolderCount: 5, askWhereToFile: true
+        ))
     }
 
     func testOfferSuppressedWhenPreferenceOffEvenWithFolders() {
@@ -170,6 +176,9 @@ final class OPMLNestedExportTests: XCTestCase {
         let repo = FolderRepository(context: ctx)
         XCTAssertFalse(FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: repo.folders().count))
         repo.createFolder(name: "News")
-        XCTAssertTrue(FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: repo.folders().count))
+        XCTAssertFalse(FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: repo.folders().count))
+        XCTAssertTrue(FolderLogic.shouldOfferSubscribeToFolder(
+            existingFolderCount: repo.folders().count, askWhereToFile: true
+        ))
     }
 }
