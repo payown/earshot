@@ -1347,6 +1347,32 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(newest.waitForExistence(timeout: 5), "Returning must restore this podcast's oldest-first choice")
     }
 
+    func testShowPlayInThisOrderIsSeparateFromSorting() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "episodeList"]
+        app.launch()
+        let playOrder = app.buttons["show.playInThisOrder"]
+        XCTAssertTrue(playOrder.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(playOrder.label.contains("Play in this order"))
+        let oldest = app.buttons["Sort oldest to newest"]
+        XCTAssertTrue(oldest.exists)
+        oldest.tap()
+        XCTAssertTrue(app.buttons["Sort newest to oldest"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Mini player, "
+        )).firstMatch.exists, "Sorting alone must not start playback")
+        XCTAssertTrue(playOrder.exists, "The explicit action remains available after sorting")
+        let filter = app.segmentedControls["Filter episodes"]
+        XCTAssertTrue(filter.exists)
+        filter.buttons["All"].tap()
+        XCTAssertTrue(playOrder.exists, "The action also supports the full All list")
+        playOrder.tap()
+        let miniPlayer = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Mini player, "
+        )).firstMatch
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     func testKeepFinishedQueuePreference() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library"]

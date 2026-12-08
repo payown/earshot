@@ -142,6 +142,11 @@ final class PlayerService {
     /// stop-after-current, and successful queue auto-advance never write it.
     private(set) var completedPlaybackStopID: UUID?
 
+    /// Ephemeral show-level playback. Captured IDs keep a later sort/filter
+    /// change from changing the run; the regular Queue remains untouched.
+    @ObservationIgnored private var showPlaybackRun: (ids: [PersistentIdentifier], index: Int)?
+    @ObservationIgnored private(set) var userMediaAttemptGeneration = 0
+
     /// Session-local source context for the current playback run (folders phase
     /// 4). Identity-only and never persisted: Now Playing resolves the live
     /// folder name/path, while every source/advance/stop transition runs through
@@ -582,6 +587,39 @@ final class PlayerService {
         )
     }
 
+    /// Starts the complete filtered show result without adding it to Queue.
+    /// The caller captures the ordering before invoking this method.
+    @discardableResult
+    func playInShowOrder(_ episodeIDs: [PersistentIdentifier]) -> Bool {
+        guard let context, let firstID = episodeIDs.first,
+              let first = episodeForShowRun(firstID, in: context),
+              !SubscriptionRepository.isUnfollowing(first.podcast?.persistentModelID),
+              PlaybackLogic.resolvePlaybackURL(
+                  downloadPath: first.localAudioURL?.path, audioURL: first.audioURL
+              ) != nil else {
+            Announcer.announce("Could not start show playback")
+            return false
+        }
+        beginUserMediaAttempt()
+        cancelHandoffOperation()
+        folderRuns.playbackWillStart(first, supersedingCurrent: true)
+        showPlaybackRun = (episodeIDs, 0)
+        clearPreload()
+        playAfterFetchingHandoff(
+            first, originEvent: .started(nil), providesStartHaptic: true,
+            preservesShowRun: true
+        )
+        return true
+    }
+
+    private func episodeForShowRun(_ id: PersistentIdentifier, in context: ModelContext) -> Episode? {
+        var request = FetchDescriptor<Episode>(
+            predicate: #Predicate { $0.persistentModelID == id }
+        )
+        request.fetchLimit = 1
+        return try? context.fetch(request).first
+    }
+
     /// Plays `episode` from a user tap on an episode row (the "Play now" default
     /// Quick Action). Same as ``play(_:)`` but also raises the full player when the
     /// `openPlayerOnPlay` setting is on (#562), and queues the episode first if it
@@ -956,6 +994,8 @@ final class PlayerService {
     }
 
     private func beginUserMediaAttempt() {
+        userMediaAttemptGeneration &+= 1
+        showPlaybackRun = nil
         pendingListeningDonationID = nil
         mediaRecoveryGeneration &+= 1
         mediaRecoveryAttemptedEpisodeID = nil
@@ -1034,8 +1074,10 @@ final class PlayerService {
         providesStartHaptic: Bool = false,
         announcesQueueNavigation: Bool = false,
         automaticallyAdvancing: Bool = false,
-        preserveAutomaticResumeRewind: Bool = false
+        preserveAutomaticResumeRewind: Bool = false,
+        preservesShowRun: Bool = false
     ) {
+        if !preservesShowRun && !automaticallyAdvancing { showPlaybackRun = nil }
         guard !SubscriptionRepository.isUnfollowing(episode.podcast?.persistentModelID) else { return }
         guard !automaticallyAdvancing || !automaticPlaybackStoppedByTimer else { return }
         folderRuns.playbackWillStart(episode)
@@ -1079,7 +1121,8 @@ final class PlayerService {
                         presentsFullPlayerWhenStarted: presentsFullPlayerWhenStarted,
                         providesStartHaptic: providesStartHaptic,
                         announcesQueueNavigation: announcesQueueNavigation,
-                        automaticallyAdvancing: automaticallyAdvancing
+                        automaticallyAdvancing: automaticallyAdvancing,
+                        preservesShowRun: preservesShowRun
                     )
                 }
                 return
@@ -1241,7 +1284,8 @@ final class PlayerService {
         _ episode: Episode,
         originEvent: PlaybackOriginEvent,
         presentsFullPlayerWhenStarted: Bool = false,
-        providesStartHaptic: Bool = false
+        providesStartHaptic: Bool = false,
+        preservesShowRun: Bool = false
     ) {
         guard playbackHandoff.isEnabled,
               let identity = followedPlaybackHandoffIdentity(for: episode) else {
@@ -1250,7 +1294,8 @@ final class PlayerService {
                 preparedItem: nil,
                 originEvent: originEvent,
                 presentsFullPlayerWhenStarted: presentsFullPlayerWhenStarted,
-                providesStartHaptic: providesStartHaptic
+                providesStartHaptic: providesStartHaptic,
+                preservesShowRun: preservesShowRun
             )
             return
         }
@@ -1285,7 +1330,8 @@ final class PlayerService {
                 originEvent: originEvent,
                 handoff: eligibleHandoff,
                 presentsFullPlayerWhenStarted: presentsFullPlayerWhenStarted,
-                providesStartHaptic: providesStartHaptic
+                providesStartHaptic: providesStartHaptic,
+                preservesShowRun: preservesShowRun
             )
         }
     }
@@ -1294,6 +1340,7 @@ final class PlayerService {
     /// repopulate the Now Playing bar without starting audio.
     func load(_ episode: Episode, autoplay: Bool = false) {
         guard !SubscriptionRepository.isUnfollowing(episode.podcast?.persistentModelID) else { return }
+        if currentEpisode?.persistentModelID != episode.persistentModelID { showPlaybackRun = nil }
         cancelHandoffOperation()
         if autoplay {
             play(episode)
@@ -1551,6 +1598,7 @@ final class PlayerService {
     /// saved SwiftData deletion can leave `isDeleted == false` on a detached
     /// object even though stored-property access will trap.
     private func unloadWithoutPersisting() {
+        showPlaybackRun = nil
         recordPlaybackDiagnostic("unload")
         folderRuns.pauseForTransport()
 
@@ -1632,6 +1680,7 @@ final class PlayerService {
     /// Lighter than ``stopAndUnload`` (no player-item teardown): the item has
     /// already played to its end, and the next ``play`` replaces it anyway.
     private func clearNowPlayingPresentation() {
+        showPlaybackRun = nil
         playbackOrigin = PlaybackLogic.playbackOrigin(after: .stopped, current: playbackOrigin)
         setCurrentEpisode(nil)
         setCurrentPersonalAudio(nil)
@@ -2275,6 +2324,7 @@ final class PlayerService {
     /// current one to the end. Distinct from natural end-of-item completion.
     /// No-op when nothing is loaded. Announces the result.
     func markCurrentPlayedAndAdvance(explicitQueueNavigation: Bool = false) {
+        showPlaybackRun = nil
         guard let finished = currentEpisode, let context, !currentEpisodeIsTransient else { return }
         if !explicitQueueNavigation, folderRuns.completeCurrent(finished, continuePlayback: true) {
             Announcer.announce("Marked as played")
@@ -3539,6 +3589,57 @@ final class PlayerService {
 
         let repo = QueueRepository(context: context)
 
+        if let run = showPlaybackRun,
+           run.ids.indices.contains(run.index),
+           run.ids[run.index] == finished.persistentModelID {
+            let stopForTimer = sleepTimer.endOfEpisode
+            let stopForRequest = stopAfterCurrentEpisode
+            if stopForTimer { sleepTimer.episodeEnded() }
+            if stopForRequest { stopAfterCurrentEpisode = false }
+            guard repo.finishPlaybackPreservingQueue(finished) else {
+                showPlaybackRun = nil
+                pause(providesPauseHaptic: false)
+                Announcer.announce("Could not save episode completion. Playback stopped.")
+                return
+            }
+            if stopForTimer || stopForRequest {
+                isPlaying = false
+                intendsToPlay = false
+                clearNowPlayingPresentation()
+                Announcer.announce(stopForTimer
+                    ? "Sleep timer ended. Playback stopped." : "Stopped after this episode")
+                return
+            }
+            for nextIndex in (run.index + 1)..<run.ids.count {
+                let id = run.ids[nextIndex]
+                guard let next = episodeForShowRun(id, in: context),
+                      next.podcast?.persistentModelID == finished.podcast?.persistentModelID,
+                      !SubscriptionRepository.isUnfollowing(next.podcast?.persistentModelID) else {
+                    continue
+                }
+                guard PlaybackLogic.resolvePlaybackURL(
+                    downloadPath: next.localAudioURL?.path, audioURL: next.audioURL
+                ) != nil else {
+                    isPlaying = false
+                    intendsToPlay = false
+                    clearNowPlayingPresentation()
+                    Announcer.announce("Could not play \(next.title). No usable audio source.")
+                    return
+                }
+                showPlaybackRun = (run.ids, nextIndex)
+                play(next, preparedItem: nil, originEvent: .advanced(nextEpisodeBelongsToOrigin: false),
+                     automaticallyAdvancing: true, preservesShowRun: true)
+                return
+            }
+            isPlaying = false
+            intendsToPlay = false
+            clearNowPlayingPresentation()
+            completedPlaybackStopID = UUID()
+            Announcer.announce("Show finished")
+            return
+        }
+        showPlaybackRun = nil
+
         // End-of-episode sleep timer: mark this one done but stop instead of
         // auto-advancing to the next queue item.
         if sleepTimer.endOfEpisode {
@@ -3642,7 +3743,7 @@ final class PlayerService {
     /// Builds (and starts buffering) the next queue item ahead of time, or clears
     /// a stale preload when the up-next episode changed or the queue emptied.
     private func refreshPreload() {
-        if folderRuns.driving { clearPreload(); return }
+        if folderRuns.driving || showPlaybackRun != nil { clearPreload(); return }
         guard let context, let current = currentEpisode else {
             clearPreload()
             return

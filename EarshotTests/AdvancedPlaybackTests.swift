@@ -1866,6 +1866,123 @@ final class AdvancedPlaybackTests: XCTestCase {
         XCTAssertFalse(QueueRepository(context: ctx).queue().contains { $0.persistentModelID == episodes.y2.persistentModelID })
     }
 
+    private func showRunAudioFixture() throws -> URL {
+        let audio = FileManager.default.temporaryDirectory.appendingPathComponent("show-run-\(UUID().uuidString).wav")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000 * 4))
+        buffer.frameLength = buffer.frameCapacity
+        buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
+        try AVAudioFile(forWriting: audio, settings: format.settings).write(from: buffer)
+        return audio
+    }
+
+    private func awaitEpisode(_ id: PersistentIdentifier?, in player: PlayerService) async {
+        for _ in 0..<200 {
+            if player.nowPlayingEpisodeID == id { return }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
+    func testShowRunAdvancesInCapturedOrderWithContinueOffAndPreservesQueue() async throws {
+        for reverse in [false, true] {
+            let ctx = TestStore.freshContext()
+            let player = PlayerService()
+            player.configure(context: ctx)
+            defer { player.stopAndUnload() }
+            let audio = try showRunAudioFixture()
+            defer { try? FileManager.default.removeItem(at: audio) }
+            let show = Podcast(feedURL: "https://example.com/show", title: "Show")
+            ctx.insert(show)
+            let episodes = (0..<3).map { index -> Episode in
+                let episode = Episode(guid: "\(index)", title: "Episode \(index)",
+                                      audioURL: audio.absoluteString,
+                                      pubDate: Date(timeIntervalSince1970: TimeInterval(index)))
+                episode.podcast = show
+                ctx.insert(episode)
+                return episode
+            }
+            let unrelated = makeEpisode(ctx, guid: "unrelated")
+            try ctx.save()
+            let repo = QueueRepository(context: ctx)
+            repo.add(unrelated)
+            repo.add(episodes[1])
+            let queueBefore = repo.queue().map(\.persistentModelID)
+            let positionsBefore = repo.queue().compactMap { $0.queueItem?.position }
+            AppSettingsStore(context: ctx).setBool(false, for: SettingsKey.continueAfterEpisode)
+            let ordered = reverse ? Array(episodes.reversed()) : episodes
+            XCTAssertTrue(player.playInShowOrder(ordered.map(\.persistentModelID)))
+            XCTAssertEqual(player.nowPlayingEpisodeID, ordered[0].persistentModelID)
+            for next in ordered.dropFirst() {
+                NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+                await awaitEpisode(next.persistentModelID, in: player)
+                XCTAssertEqual(player.nowPlayingEpisodeID, next.persistentModelID)
+                XCTAssertEqual(repo.queue().map(\.persistentModelID), queueBefore)
+                XCTAssertEqual(repo.queue().compactMap { $0.queueItem?.position }, positionsBefore)
+            }
+            NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+            await awaitEpisode(nil, in: player)
+            XCTAssertNil(player.nowPlayingEpisodeID)
+            XCTAssertEqual(repo.queue().map(\.persistentModelID), queueBefore)
+            XCTAssertEqual(repo.queue().compactMap { $0.queueItem?.position }, positionsBefore)
+            XCTAssertTrue(episodes.allSatisfy(\.isPlayed))
+            XCTAssertFalse(unrelated.isPlayed)
+        }
+    }
+
+    func testShowRunManualReplacementCancelsRemainingEpisodes() async throws {
+        let ctx = TestStore.freshContext()
+        let player = PlayerService()
+        player.configure(context: ctx)
+        defer { player.stopAndUnload() }
+        let audio = try showRunAudioFixture()
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let show = Podcast(feedURL: "https://example.com/show", title: "Show")
+        ctx.insert(show)
+        let first = Episode(guid: "first", title: "First", audioURL: audio.absoluteString)
+        let second = Episode(guid: "second", title: "Second", audioURL: audio.absoluteString)
+        for episode in [first, second] { episode.podcast = show; ctx.insert(episode) }
+        let other = Episode(guid: "other", title: "Other", audioURL: audio.absoluteString)
+        let otherShow = Podcast(feedURL: "https://example.com/other", title: "Other")
+        ctx.insert(otherShow)
+        other.podcast = otherShow
+        ctx.insert(other)
+        try ctx.save()
+        XCTAssertTrue(player.playInShowOrder([first.persistentModelID, second.persistentModelID]))
+        player.play(other)
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+        await awaitEpisode(nil, in: player)
+        XCTAssertNil(player.nowPlayingEpisodeID)
+        XCTAssertFalse(second.isPlayed)
+    }
+
+    func testShowRunStopAfterCurrentDoesNotFallThroughToQueue() async throws {
+        let ctx = TestStore.freshContext()
+        let player = PlayerService()
+        player.configure(context: ctx)
+        defer { player.stopAndUnload() }
+        let audio = try showRunAudioFixture()
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let show = Podcast(feedURL: "https://example.com/show", title: "Show")
+        ctx.insert(show)
+        let first = Episode(guid: "first", title: "First", audioURL: audio.absoluteString)
+        let second = Episode(guid: "second", title: "Second", audioURL: audio.absoluteString)
+        for episode in [first, second] { episode.podcast = show; ctx.insert(episode) }
+        let queued = makeEpisode(ctx, guid: "queued")
+        try ctx.save()
+        let repo = QueueRepository(context: ctx)
+        repo.add(queued)
+        let queueBefore = repo.queue().map(\.persistentModelID)
+        XCTAssertTrue(player.playInShowOrder([first.persistentModelID, second.persistentModelID]))
+        player.toggleStopAfterEpisode()
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+        await awaitEpisode(nil, in: player)
+        XCTAssertNil(player.nowPlayingEpisodeID)
+        XCTAssertTrue(first.isPlayed)
+        XCTAssertFalse(second.isPlayed)
+        XCTAssertFalse(queued.isPlayed)
+        XCTAssertEqual(repo.queue().map(\.persistentModelID), queueBefore)
+    }
+
     func testTimerExpiryImmediatelyBeforeCompletionPreventsWrap() async {
         let ctx = TestStore.freshContext()
         let player = PlayerService()

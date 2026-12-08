@@ -65,19 +65,28 @@ enum EpisodeSortOrder: String, Codable, Identifiable, Sendable {
     }
 
     func precedes(_ lhs: Episode, _ rhs: Episode) -> Bool {
+        precedes(lhsDate: lhs.pubDate, lhsTitle: lhs.title, lhsGUID: lhs.guid,
+                 rhsDate: rhs.pubDate, rhsTitle: rhs.title, rhsGUID: rhs.guid)
+    }
+
+    /// The same ordering for lightweight snapshots collected beyond the visible page.
+    func precedes(
+        lhsDate: Date?, lhsTitle: String, lhsGUID: String,
+        rhsDate: Date?, rhsTitle: String, rhsGUID: String
+    ) -> Bool {
         let dateOrdered = Self.inDateOrder(
-            lhsDate: lhs.pubDate, lhsTitle: lhs.title,
-            rhsDate: rhs.pubDate, rhsTitle: rhs.title,
+            lhsDate: lhsDate, lhsTitle: lhsTitle,
+            rhsDate: rhsDate, rhsTitle: rhsTitle,
             ascending: self == .latestLast
         )
         if dateOrdered { return true }
         let reverseOrdered = Self.inDateOrder(
-            lhsDate: rhs.pubDate, lhsTitle: rhs.title,
-            rhsDate: lhs.pubDate, rhsTitle: lhs.title,
+            lhsDate: rhsDate, lhsTitle: rhsTitle,
+            rhsDate: lhsDate, rhsTitle: lhsTitle,
             ascending: self == .latestLast
         )
         if reverseOrdered { return false }
-        return lhs.guid.localizedStandardCompare(rhs.guid) == .orderedAscending
+        return lhsGUID.localizedStandardCompare(rhsGUID) == .orderedAscending
     }
 
     /// Orders two optional dates. `ascending == false` is newest-first. Missing

@@ -374,6 +374,38 @@ final class FolderRunIntegrationTests: XCTestCase {
         await run.release()
     }
 
+    func testShowPlaybackSupersedesFolderRunEvenWhenFirstEpisodeMatches() async throws {
+        let (context, folder, podcast, _) = try fixture()
+        let first = episode("first", podcast: podcast, context: context, age: 900)
+        let second = episode("second", podcast: podcast, context: context, age: 700)
+        try context.save()
+        let store = try await FolderRunStore.open()
+        let player = PlayerService()
+        player.configure(context: context)
+        let run = player.folderRuns
+        await run.connect(context: context, player: player, testStore: store)
+        run.start(folder: folder, replacing: nil, feed: FolderRunTestFeed(), startsPlayback: false)
+        await run.waitForOperationForTesting()
+        run.resume()
+        await run.waitForOperationForTesting()
+        XCTAssertEqual(player.nowPlayingEpisodeID, first.persistentModelID)
+        XCTAssertTrue(run.driving)
+
+        XCTAssertTrue(player.playInShowOrder([first.persistentModelID, second.persistentModelID]))
+        await run.waitForOperationForTesting()
+        XCTAssertFalse(run.driving)
+        XCTAssertEqual(run.snapshot?.state, .paused)
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+        for _ in 0..<200 where player.nowPlayingEpisodeID != second.persistentModelID {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(player.nowPlayingEpisodeID, second.persistentModelID)
+        XCTAssertTrue(first.isPlayed)
+        XCTAssertTrue(QueueRepository(context: context).queue().isEmpty)
+        player.stopAndUnload()
+        await run.release()
+    }
+
     func testReleaseCancelsInFlightPreparationAndLeavesNoPlayablePartialRun() async throws {
         let (context, folder, _, _) = try fixture()
         let player = PlayerService()

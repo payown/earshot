@@ -201,8 +201,8 @@ final class FolderRunController {
 
     /// Invoked before a deliberate source switch. Pause, interruption, route
     /// changes and same-item resumes do not destroy or reorder the run.
-    func playbackWillStart(_ episode: Episode) {
-        if isAdvancing, identity(episode) != currentItem?.identity {
+    func playbackWillStart(_ episode: Episode, supersedingCurrent: Bool = false) {
+        if isAdvancing, supersedingCurrent || identity(episode) != currentItem?.identity {
             // This deliberate source switch wins over the old folder's
             // in-flight completion. Let its cursor commit, but never let it
             // select another folder episode over the new source.
@@ -213,7 +213,8 @@ final class FolderRunController {
             currentItem = nil
             return
         }
-        if transportPaused, identity(episode) == currentItem?.identity, !episode.isPlayed {
+        if !supersedingCurrent, transportPaused,
+           identity(episode) == currentItem?.identity, !episode.isPlayed {
             transportPaused = false
             driving = true
             perform {
@@ -223,7 +224,8 @@ final class FolderRunController {
             return
         }
         if identity(episode) != currentItem?.identity { transportPaused = false; hasPlaybackFailure = false }
-        guard driving || pendingPlayback, identity(episode) != currentItem?.identity else { return }
+        guard driving || pendingPlayback,
+              supersedingCurrent || identity(episode) != currentItem?.identity else { return }
         driving = false
         pendingPlayback = false
         currentItem = nil
