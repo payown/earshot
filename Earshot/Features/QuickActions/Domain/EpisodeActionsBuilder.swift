@@ -164,7 +164,6 @@ func buildEpisodeActions(
                 // episode never jumps back into the inbox (#546).
                 let nowPlayed = !played
                 let wasDismissed = episode.inboxDismissed
-                let completedAt = episode.playedAt
                 // Keep the pre-mutation focus handoff before either the Queue
                 // removal or played flip changes the visible row list (#579).
                 onMarkPlayed?(nowPlayed)
@@ -190,9 +189,7 @@ func buildEpisodeActions(
                 if saveQuickAction(context, "played state") {
                     if queueChanged { queue.postCommittedCatalogQueueChange() }
                     if !nowPlayed {
-                        PlayerService.discardStaleLivePositionAfterMarkUnplayed(
-                            episode, completedAt: completedAt
-                        )
+                        PlayerService.reconcileAfterExplicitMarkUnplayed(episode)
                     }
                     postEpisodeUserStateChanges(
                         [episode],
