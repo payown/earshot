@@ -67,6 +67,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
     /// channel fields that feeds conventionally place before their episodes.
     private var stopsBeforeEpisodes = false
     private var stoppedBeforeEpisodes = false
+    private var completedDocument = false
     // Feed-level
     private var feedTitle = ""
     private var feedImage: String?
@@ -176,12 +177,22 @@ final class RSSParser: NSObject, XMLParserDelegate {
         parse(data, stopsBeforeEpisodes: true)
     }
 
+    /// A directory prefix is safe to use only after reaching the first item
+    /// (which ends channel metadata) or a complete episode-free document.
+    /// Otherwise a later channel description could supersede an earlier summary.
+    func parseChannelMetadataPrefix(_ data: Data) -> (feed: ParsedFeed?, complete: Bool) {
+        let feed = parse(data, stopsBeforeEpisodes: true)
+        return (feed, stoppedBeforeEpisodes || completedDocument)
+    }
+
     private func parse(_ data: Data, stopsBeforeEpisodes: Bool) -> ParsedFeed? {
         self.stopsBeforeEpisodes = stopsBeforeEpisodes
         stoppedBeforeEpisodes = false
+        completedDocument = false
         let parser = XMLParser(data: data)
         parser.delegate = self
         let succeeded = parser.parse()
+        completedDocument = succeeded
         var title = feedTitle.trimmed
         if !succeeded && !stoppedBeforeEpisodes {
             // Malformed XML somewhere in the document. Everything delegate
