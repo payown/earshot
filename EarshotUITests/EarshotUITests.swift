@@ -1296,11 +1296,22 @@ final class EarshotUITests: XCTestCase {
         let create = app.buttons["New folder…"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 5))
         create.tap()
-        let field = app.alerts.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let field = app.textFields["Folder name"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         field.tap()
         field.typeText("Picker performance test")
-        app.alerts.buttons["Create"].tap()
+        XCTAssertTrue(app.staticTexts["Create at: Picker performance test"]
+            .waitForExistence(timeout: 5), app.debugDescription)
+        let createAndAdd = app.buttons["Create and Add"].firstMatch
+        XCTAssertTrue(createAndAdd.waitForExistence(timeout: 5), app.debugDescription)
+        createAndAdd.tap()
+        XCTAssertTrue(app.staticTexts["Create at Picker performance test?"]
+            .waitForExistence(timeout: 5), app.debugDescription)
+        let confirm = app.buttons.matching(NSPredicate(
+            format: "label == %@", "Create and Add"
+        )).allElementsBoundByIndex.first(where: { $0.isHittable })
+        XCTAssertNotNil(confirm, app.debugDescription)
+        confirm?.tap()
         let folder = app.buttons["Picker performance test"].firstMatch
         XCTAssertTrue(folder.waitForExistence(timeout: 5))
         XCTAssertTrue(folder.isSelected)
