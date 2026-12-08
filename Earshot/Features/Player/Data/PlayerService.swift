@@ -1079,7 +1079,12 @@ final class PlayerService {
         preserveAutomaticResumeRewind: Bool = false,
         preservesShowRun: Bool = false
     ) {
-        if !preservesShowRun && !automaticallyAdvancing { showPlaybackRun = nil }
+        let continuingCurrentShowEpisode = showPlaybackRun != nil
+            && currentEpisode === episode
+            && originEvent == .continuedCurrentEpisode
+        if !preservesShowRun && !automaticallyAdvancing && !continuingCurrentShowEpisode {
+            showPlaybackRun = nil
+        }
         guard !SubscriptionRepository.isUnfollowing(episode.podcast?.persistentModelID) else { return }
         guard !automaticallyAdvancing || !automaticPlaybackStoppedByTimer else { return }
         folderRuns.playbackWillStart(episode)
@@ -1551,6 +1556,7 @@ final class PlayerService {
     #endif
 
     func pause() {
+        userMediaAttemptGeneration &+= 1
         pendingListeningDonationID = nil
         // An explicit stop supersedes any automatic or manual pending start.
         beginMediaResolution()
@@ -1617,6 +1623,7 @@ final class PlayerService {
     /// saved SwiftData deletion can leave `isDeleted == false` on a detached
     /// object even though stored-property access will trap.
     private func unloadWithoutPersisting() {
+        userMediaAttemptGeneration &+= 1
         showPlaybackRun = nil
         recordPlaybackDiagnostic("unload")
         folderRuns.pauseForTransport()

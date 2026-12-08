@@ -26,6 +26,9 @@ final class EpisodeListDataSource {
     var podcastTitle: String
     @ObservationIgnored private var partialTask: Task<Void, Never>?
     @ObservationIgnored private var partialGeneration = 0
+#if DEBUG
+    @ObservationIgnored var onShowRunIdentitiesCaptured: (() -> Void)?
+#endif
 
     init(context: ModelContext, podcastID: PersistentIdentifier, podcastTitle: String) {
         self.context = context
@@ -87,7 +90,6 @@ final class EpisodeListDataSource {
             )
             let loadedIDs = Set(episodes.map(\.persistentModelID))
             episodes.append(contentsOf: next.filter { !loadedIDs.contains($0.persistentModelID) })
-            episodes.sort(by: sort.precedes)
         } catch {
             AppLog.data.error("Episode list next page failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -154,40 +156,53 @@ final class EpisodeListDataSource {
             let title: String
             let guid: String
         }
-        var keys: [Key] = []
-        let batchSize = 500
+        // Freeze membership before the first suspension. Live offset paging can
+        // skip an Unheard row when playback completes ahead of the next page.
+        let identityContext = ModelContext(context.container)
+        var capturedIDs: [PersistentIdentifier] = []
         for dated in [true, false] {
-            var offset = 0
-            while true {
-                try Task.checkCancellation()
-                var request = descriptor(
-                    filter: filter, searchText: searchText,
-                    datePresence: dated ? .dated : .undated
-                )
-                request.includePendingChanges = false
-                request.sortBy = dated ? sort.storeSortDescriptors : [
-                    SortDescriptor(\Episode.title, order: .forward),
-                    SortDescriptor(\Episode.guid, order: .forward),
-                ]
-                request.fetchOffset = offset
-                request.fetchLimit = batchSize
-                // Discard each page's model registrations before the next one;
-                // a very large feed retains only lightweight keys in memory.
-                let readContext = ModelContext(context.container)
-                let page = try readContext.fetch(request)
-                keys.append(contentsOf: page.map {
-                    Key(id: $0.persistentModelID, date: $0.pubDate, title: $0.title, guid: $0.guid)
-                })
-                offset += page.count
-                if page.count < batchSize { break }
-                await Task.yield()
-            }
+            var request = descriptor(
+                filter: filter, searchText: searchText,
+                datePresence: dated ? .dated : .undated
+            )
+            request.includePendingChanges = false
+            request.sortBy = dated ? sort.storeSortDescriptors : [
+                SortDescriptor(\Episode.title, order: .forward),
+                SortDescriptor(\Episode.guid, order: .forward),
+            ]
+            capturedIDs += try Array(identityContext.fetchIdentifiers(request, batchSize: 500))
         }
-        let capturedKeys = keys
+        var seenIDs: Set<PersistentIdentifier> = []
+        capturedIDs = capturedIDs.filter { seenIDs.insert($0).inserted }
+#if DEBUG
+        onShowRunIdentitiesCaptured?()
+#endif
+        var keysByID: [PersistentIdentifier: Key] = [:]
+        keysByID.reserveCapacity(capturedIDs.count)
+        let batchSize = 500
+        for start in stride(from: 0, to: capturedIDs.count, by: batchSize) {
+            try Task.checkCancellation()
+            let batch = Array(capturedIDs[start..<min(start + batchSize, capturedIDs.count)])
+            let readContext = ModelContext(context.container)
+            let request = FetchDescriptor<Episode>(
+                predicate: #Predicate { batch.contains($0.persistentModelID) }
+            )
+            let page = try readContext.fetch(request)
+            for episode in page {
+                keysByID[episode.persistentModelID] = Key(
+                    id: episode.persistentModelID, date: episode.pubDate,
+                    title: episode.title, guid: episode.guid
+                )
+            }
+            await Task.yield()
+        }
+        let capturedKeys = capturedIDs.compactMap { keysByID[$0] }
         let sorted = await Task.detached(priority: .userInitiated) {
-            capturedKeys.sorted {
-                sort.precedes(lhsDate: $0.date, lhsTitle: $0.title, lhsGUID: $0.guid,
-                              rhsDate: $1.date, rhsTitle: $1.title, rhsGUID: $1.guid)
+            stride(from: 0, to: capturedKeys.count, by: Self.pageSize).flatMap { start in
+                capturedKeys[start..<min(start + Self.pageSize, capturedKeys.count)].sorted {
+                    sort.precedes(lhsDate: $0.date, lhsTitle: $0.title, lhsGUID: $0.guid,
+                                  rhsDate: $1.date, rhsTitle: $1.title, rhsGUID: $1.guid)
+                }
             }
         }.value
         try Task.checkCancellation()
@@ -338,7 +353,6 @@ final class EpisodeListDataSource {
         dated.fetchOffset = datedOffset
         dated.fetchLimit = limit
         var result = try context.fetch(dated)
-        result.sort(by: sort.precedes)
 
         let remaining = limit - result.count
         if remaining > 0 {
@@ -349,12 +363,14 @@ final class EpisodeListDataSource {
             ]
             undated.fetchOffset = undatedOffset
             undated.fetchLimit = remaining
-            var rows = try context.fetch(undated)
-            rows.sort(by: sort.precedes)
+            let rows = try context.fetch(undated)
             result.append(contentsOf: rows)
         }
-
-        return result
+        // The store fixes each raw-title page boundary; sort article-aware
+        // inside that same page for both the on-screen list and the run snapshot.
+        return stride(from: 0, to: result.count, by: Self.pageSize).flatMap { start in
+            result[start..<min(start + Self.pageSize, result.count)].sorted(by: sort.precedes)
+        }
     }
 
     private enum DatePresence {

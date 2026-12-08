@@ -2109,6 +2109,64 @@ final class AdvancedPlaybackTests: XCTestCase {
         XCTAssertFalse(second.isPlayed)
     }
 
+    func testShowRunPauseRetainsCursorAndInvalidatesPendingStarts() async throws {
+        let ctx = TestStore.freshContext()
+        let player = PlayerService()
+        player.configure(context: ctx)
+        defer { player.stopAndUnload() }
+        let audio = try showRunAudioFixture()
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let show = Podcast(feedURL: "https://example.com/show", title: "Show")
+        ctx.insert(show)
+        let first = Episode(guid: "first", title: "First", audioURL: audio.absoluteString)
+        let second = Episode(guid: "second", title: "Second", audioURL: audio.absoluteString)
+        for episode in [first, second] { episode.podcast = show; ctx.insert(episode) }
+        try ctx.save()
+        let beforeStart = player.userMediaAttemptGeneration
+        player.pause()
+        XCTAssertGreaterThan(player.userMediaAttemptGeneration, beforeStart)
+        XCTAssertTrue(player.playInShowOrder([first.persistentModelID, second.persistentModelID]))
+        let beforePause = player.userMediaAttemptGeneration
+        player.pause()
+        XCTAssertGreaterThan(player.userMediaAttemptGeneration, beforePause)
+        player.resume()
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+        await awaitEpisode(second.persistentModelID, in: player)
+        XCTAssertEqual(player.nowPlayingEpisodeID, second.persistentModelID)
+        let beforeUnload = player.userMediaAttemptGeneration
+        player.stopAndUnload()
+        XCTAssertGreaterThan(player.userMediaAttemptGeneration, beforeUnload)
+    }
+
+    func testShowRunSurvivesSameEpisodeAudioRefresh() async throws {
+        let ctx = TestStore.freshContext()
+        let audio = try showRunAudioFixture()
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let show = Podcast(feedURL: "https://example.com/show", title: "Show")
+        ctx.insert(show)
+        let first = Episode(guid: "first", title: "First", audioURL: audio.absoluteString)
+        let second = Episode(guid: "second", title: "Second", audioURL: audio.absoluteString)
+        for episode in [first, second] { episode.podcast = show; ctx.insert(episode) }
+        try ctx.save()
+        let corrected = ParsedEpisode(
+            guid: first.guid, title: first.title, audioURL: audio.absoluteString,
+            description: nil, pubDate: nil, durationSeconds: 4, artworkURL: nil,
+            episodeNumber: nil, seasonNumber: nil, chapterURL: nil, transcriptURL: nil
+        )
+        let feed = ParsedFeed(
+            title: show.title, artworkURL: nil, description: nil, author: nil,
+            websiteURL: nil, language: nil, category: nil, episodes: [corrected]
+        )
+        let player = PlayerService(mediaRecoveryFeed: CorrectedMediaFeedStub(feed: feed))
+        player.configure(context: ctx)
+        defer { player.stopAndUnload() }
+        XCTAssertTrue(player.playInShowOrder([first.persistentModelID, second.persistentModelID]))
+        await player.refreshEpisodeAudio(first)
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+        await awaitEpisode(second.persistentModelID, in: player)
+        XCTAssertEqual(player.nowPlayingEpisodeID, second.persistentModelID)
+    }
+
     func testShowRunStopAfterCurrentDoesNotFallThroughToQueue() async throws {
         let ctx = TestStore.freshContext()
         let player = PlayerService()
