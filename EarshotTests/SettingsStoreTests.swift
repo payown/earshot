@@ -33,20 +33,48 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(store.downloadCompletionNotifications)
         XCTAssertEqual(store.transcriptExportMetadata, .speakersOnly)
         XCTAssertTrue(store.hapticFeedbackEnabled)
-        XCTAssertTrue(store.askWhereToFileNewPodcasts)
+        XCTAssertFalse(store.askWhereToFileNewPodcasts)
     }
 
-    func testFollowFolderPromptDefaultsOnAndPersistsOff() {
+    func testFollowFolderPromptDefaultsOffWithoutMaterializingMirroredSetting() {
+        let context = TestStore.freshContext()
+        let stored = AppSettingsStore(context: context)
+        XCTAssertTrue(stored.bool(SettingsKey.askWhereToFileNewPodcasts, default: true),
+                      "The 339 fallback could read On without saving an opt-in")
+        XCTAssertNil(stored.rawValue(SettingsKey.askWhereToFileNewPodcasts))
+        let settings = SettingsStore()
+        settings.configure(context: context)
+        XCTAssertFalse(settings.askWhereToFileNewPodcasts)
+        XCTAssertTrue(AppSettingScope.isMirrored(SettingsKey.askWhereToFileNewPodcasts))
+        XCTAssertNil(AppSettingsStore(context: context).rawValue(SettingsKey.askWhereToFileNewPodcasts),
+                     "Loading an old unset default must not turn it into an explicit opt-in")
+
+        let folders = FolderRepository(context: context)
+        folders.createFolder(name: "Saved folder")
+        XCTAssertFalse(FolderLogic.shouldOfferSubscribeToFolder(
+            existingFolderCount: folders.folders().count,
+            askWhereToFile: settings.askWhereToFileNewPodcasts
+        ))
+    }
+
+    func testFollowFolderPromptPreservesExplicitOnAndOffAcrossReload() {
         let context = TestStore.freshContext()
         let settings = SettingsStore()
         settings.configure(context: context)
-        XCTAssertTrue(settings.askWhereToFileNewPodcasts)
-        XCTAssertTrue(AppSettingScope.isMirrored(SettingsKey.askWhereToFileNewPodcasts))
+        settings.askWhereToFileNewPodcasts = true
 
-        settings.askWhereToFileNewPodcasts = false
+        let optedIn = SettingsStore()
+        optedIn.configure(context: ModelContext(context.container))
+        XCTAssertTrue(optedIn.askWhereToFileNewPodcasts)
+        XCTAssertEqual(AppSettingsStore(context: context).rawValue(SettingsKey.askWhereToFileNewPodcasts), "true")
+        XCTAssertTrue(FolderLogic.shouldOfferSubscribeToFolder(
+            existingFolderCount: 1, askWhereToFile: optedIn.askWhereToFileNewPodcasts
+        ))
+
+        optedIn.askWhereToFileNewPodcasts = false
 
         let reloaded = SettingsStore()
-        reloaded.configure(context: context)
+        reloaded.configure(context: ModelContext(context.container))
         XCTAssertFalse(reloaded.askWhereToFileNewPodcasts)
         XCTAssertEqual(AppSettingsStore(context: context).bool(
             SettingsKey.askWhereToFileNewPodcasts, default: true
