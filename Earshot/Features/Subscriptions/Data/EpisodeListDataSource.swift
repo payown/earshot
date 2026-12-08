@@ -141,6 +141,59 @@ final class EpisodeListDataSource {
         return ids
     }
 
+    /// Captures the whole visible All/Unheard result in its exact displayed order.
+    /// Only small pages of models enter a fresh read context; the retained result
+    /// contains identities and sort keys, never a show's large inverse array.
+    func orderedMatchingEpisodeIDs(
+        filter: EpisodeListFilter, sort: EpisodeSortOrder, searchText: String
+    ) async throws -> [PersistentIdentifier] {
+        guard filter != .partiallyPlayed else { return [] }
+        struct Key: Sendable {
+            let id: PersistentIdentifier
+            let date: Date?
+            let title: String
+            let guid: String
+        }
+        var keys: [Key] = []
+        let batchSize = 500
+        for dated in [true, false] {
+            var offset = 0
+            while true {
+                try Task.checkCancellation()
+                var request = descriptor(
+                    filter: filter, searchText: searchText,
+                    datePresence: dated ? .dated : .undated
+                )
+                request.includePendingChanges = false
+                request.sortBy = dated ? sort.storeSortDescriptors : [
+                    SortDescriptor(\Episode.title, order: .forward),
+                    SortDescriptor(\Episode.guid, order: .forward),
+                ]
+                request.fetchOffset = offset
+                request.fetchLimit = batchSize
+                // Discard each page's model registrations before the next one;
+                // a very large feed retains only lightweight keys in memory.
+                let readContext = ModelContext(context.container)
+                let page = try readContext.fetch(request)
+                keys.append(contentsOf: page.map {
+                    Key(id: $0.persistentModelID, date: $0.pubDate, title: $0.title, guid: $0.guid)
+                })
+                offset += page.count
+                if page.count < batchSize { break }
+                await Task.yield()
+            }
+        }
+        let capturedKeys = keys
+        let sorted = await Task.detached(priority: .userInitiated) {
+            capturedKeys.sorted {
+                sort.precedes(lhsDate: $0.date, lhsTitle: $0.title, lhsGUID: $0.guid,
+                              rhsDate: $1.date, rhsTitle: $1.title, rhsGUID: $1.guid)
+            }
+        }.value
+        try Task.checkCancellation()
+        return sorted.map(\.id)
+    }
+
     private func initialIntervalName(_ searchText: String) -> StaticString {
         EpisodeSearchFilter.isActive(searchText) ? "EpisodeListSearch" : "EpisodeListInitialPage"
     }

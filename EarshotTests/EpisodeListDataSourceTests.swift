@@ -70,6 +70,36 @@ final class EpisodeListDataSourceTests: XCTestCase {
         XCTAssertTrue(data.hasMore)
     }
 
+    func testShowPlaybackSnapshotIncludesUnloadedRowsAndCurrentFilterInBothOrders() async throws {
+        let (context, podcast) = try fixture(count: 250)
+        let episodes = try context.fetch(FetchDescriptor<Episode>())
+        for episode in episodes where Int(episode.guid)! < 125 {
+            episode.isPlayed = true
+        }
+        try context.save()
+        let data = source(context, podcast)
+        for sort in [EpisodeSortOrder.latestFirst, .latestLast] {
+            data.resetAndLoad(filter: .all, sort: sort, searchText: "")
+            XCTAssertEqual(data.episodes.count, 100)
+            let all = try await data.orderedMatchingEpisodeIDs(filter: .all, sort: sort, searchText: "")
+            XCTAssertEqual(all.count, 250)
+            let allGUIDs = all.compactMap { (context.model(for: $0) as? Episode)?.guid }
+            XCTAssertEqual(allGUIDs.first, sort == .latestFirst ? "000249" : "000000")
+            XCTAssertEqual(allGUIDs.last, sort == .latestFirst ? "000000" : "000249")
+
+            let unheard = try await data.orderedMatchingEpisodeIDs(filter: .unheard, sort: sort, searchText: "")
+            let unheardGUIDs = unheard.compactMap { (context.model(for: $0) as? Episode)?.guid }
+            XCTAssertEqual(unheardGUIDs.count, 125)
+            XCTAssertEqual(unheardGUIDs.first, sort == .latestFirst ? "000249" : "000125")
+            XCTAssertEqual(unheardGUIDs.last, sort == .latestFirst ? "000125" : "000249")
+            let searched = try await data.orderedMatchingEpisodeIDs(
+                filter: .unheard, sort: sort, searchText: "Episode 000200"
+            )
+            XCTAssertEqual(searched.count, 1)
+            XCTAssertEqual((context.model(for: searched[0]) as? Episode)?.guid, "000200")
+        }
+    }
+
     func testOlderFeedInsertionKeepsExpandedPageInBothSortOrders() throws {
         for sort in [EpisodeSortOrder.latestFirst, .latestLast] {
             let (context, podcast) = try fixture(count: 250)

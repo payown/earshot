@@ -736,6 +736,13 @@ final class QueueRepository {
         ), resetPositionForCompletion: true)
     }
 
+    /// A temporary show run owns its advance order; completing one of its
+    /// episodes must not remove or reorder an existing Queue entry.
+    @discardableResult
+    func finishPlaybackPreservingQueue(_ episode: Episode) -> Bool {
+        markPlayed(episode, keepingQueueMembership: true, resetPositionForCompletion: true)
+    }
+
     private func markPlayed(
         _ episode: Episode, keepingQueueMembership: Bool,
         resetPositionForCompletion: Bool = false
