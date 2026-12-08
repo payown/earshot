@@ -16,10 +16,17 @@ final class EpisodeRepository {
     /// changed. Lets tests verify save frequency without inferring it only from
     /// final model state. Production call sites omit it.
     private let onSave: (() -> Void)?
+    /// Injected only to verify that a failed batch save cannot reset playback.
+    private let saveOperation: (ModelContext) throws -> Void
 
-    init(context: ModelContext, onSave: (() -> Void)? = nil) {
+    init(
+        context: ModelContext,
+        onSave: (() -> Void)? = nil,
+        saveOperation: @escaping (ModelContext) throws -> Void = { try $0.save() }
+    ) {
         self.context = context
         self.onSave = onSave
+        self.saveOperation = saveOperation
     }
 
     /// Marks every currently-unplayed episode of `podcast` as played and returns
@@ -215,7 +222,6 @@ final class EpisodeRepository {
                 continue
             }
             let ownership = deleteAfterPlayed ? DownloadCleanup.bulkOwnership(for: selected, in: context) : nil
-            let priorCompletions = played ? [] : selected.map { ($0, $0.playedAt) }
             let queueChanged: Bool
             do {
                 queueChanged = played
@@ -234,10 +240,10 @@ final class EpisodeRepository {
                 }
             }
             guard save(changedEpisodes: selected, notifyInbox: false, notifyQueue: queueChanged) else { break }
-            for (episode, completedAt) in priorCompletions {
-                PlayerService.discardStaleLivePositionAfterMarkUnplayed(
-                    episode, completedAt: completedAt
-                )
+            if !played {
+                for episode in selected {
+                    PlayerService.reconcileAfterExplicitMarkUnplayed(episode)
+                }
             }
             changedCount += selected.count
             await Task.yield()
@@ -257,7 +263,7 @@ final class EpisodeRepository {
         PendingCloudPlayedMutation.stage(changedEpisodes, in: context)
         do {
             try ListeningPlacesEventJournal.stageCurrentLocalMutationsBeforeSave(in: context)
-            try context.save()
+            try saveOperation(context)
             onSave?()
             if notifyQueue {
                 QueueRepository(context: context).postCommittedCatalogQueueChange()

@@ -42,6 +42,8 @@ extension Notification.Name {
     /// player observes on the main queue, and NotificationCenter waits for that
     /// handler before the caller's `context.delete` executes.
     static let earshotWillDeleteEpisodes = Notification.Name("earshotWillDeleteEpisodes")
+    /// Sent only after an explicit Mark as Unplayed has saved successfully.
+    static let earshotDidMarkEpisodeUnplayed = Notification.Name("earshotDidMarkEpisodeUnplayed")
 }
 
 /// AVPlayer-based playback engine for Earshot.
@@ -235,6 +237,7 @@ final class PlayerService {
     /// Observer for `.earshotWillDeleteEpisodes` (#574): the pre-delete hook
     /// that lets the player release a doomed episode before it is deleted.
     @ObservationIgnored private var deletionObserver: NSObjectProtocol?
+    @ObservationIgnored private var markUnplayedObserver: NSObjectProtocol?
     /// Clears a folder playback origin when its backing folder (or containing
     /// deleted subtree) is removed through FolderRepository.
     @ObservationIgnored private var folderDeletionObserver: NSObjectProtocol?
@@ -2875,19 +2878,49 @@ final class PlayerService {
         defaults.removeObject(forKey: LivePositionKey.updatedAt)
     }
 
-    /// An explicit Mark as unplayed can follow a completion imported from
-    /// another device while this phone still owns an older crash-recovery tick.
-    /// The played flip clears `playedAt`, so invalidate that stale tick only
-    /// after the action saves and while its former completion time is available.
-    /// A newer tick belongs to a genuine replay and must remain recoverable.
-    static func discardStaleLivePositionAfterMarkUnplayed(
-        _ episode: Episode, completedAt: Date?
-    ) {
-        guard !episode.isPlayed else { return }
+    /// The explicit saved zero supersedes any checkpoint from before the action,
+    /// including one newer than the old completion. Notify the loaded player
+    /// synchronously before clearing the tick so it can discard a paused item
+    /// restored at that position. A subsequent genuine play or seek writes a
+    /// new timestamp and remains recoverable.
+    static func reconcileAfterExplicitMarkUnplayed(_ episode: Episode) {
+        guard !episode.isPlayed, episode.positionSeconds == 0 else { return }
+        let actionAt = Date.now
+        NotificationCenter.default.post(
+            name: .earshotDidMarkEpisodeUnplayed,
+            object: episode.persistentModelID,
+            userInfo: ["actionAt": actionAt]
+        )
         LivePlaybackPositionRecovery.discardTickOlderThan(
             feedURL: episode.podcast?.feedURL, guid: episode.guid,
-            savedPosition: episode.positionSeconds, cutoff: completedAt
+            savedPosition: episode.positionSeconds, cutoff: actionAt
         )
+    }
+
+    private func reconcileLoadedEpisodeAfterMarkUnplayed(
+        id: PersistentIdentifier, actionAt: Date
+    ) {
+        guard !currentEpisodeIsTransient,
+              let episode = currentEpisode,
+              episode.persistentModelID == id,
+              player.currentItem != nil,
+              !intendsToPlay,
+              currentPositionSeconds > 0 else { return }
+        let liveTime = UserDefaults.standard.object(
+            forKey: LivePositionKey.updatedAt
+        ) as? Date
+        guard liveTime.map({ $0 < actionAt }) ?? true else { return }
+        invalidatePendingUserSeek()
+        player.currentItem?.cancelPendingSeeks()
+        player.seek(to: .zero)
+        currentPositionSeconds = 0
+        lastPersistedSecond = 0
+        lastProjectedSecond = 0
+        lastNowPlayingSyncSecond = nil
+        rewindOnFirstRestoredResumeID = nil
+        resetOutroObservation(to: 0)
+        writeLivePosition(episode, second: 0)
+        updateNowPlayingInfo()
     }
 
     /// The UserDefaults live position stored for `episode`, or nil if the stored
@@ -3784,6 +3817,20 @@ final class PlayerService {
     // MARK: Private — interruptions & route changes (PRD 5.5)
 
     private func observeNotifications() {
+        if let markUnplayedObserver {
+            NotificationCenter.default.removeObserver(markUnplayedObserver)
+        }
+        markUnplayedObserver = NotificationCenter.default.addObserver(
+            forName: .earshotDidMarkEpisodeUnplayed,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let id = note.object as? PersistentIdentifier,
+                  let actionAt = note.userInfo?["actionAt"] as? Date else { return }
+            MainActor.assumeIsolated {
+                self?.reconcileLoadedEpisodeAfterMarkUnplayed(id: id, actionAt: actionAt)
+            }
+        }
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: audioSession.notificationObject,
