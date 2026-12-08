@@ -540,6 +540,40 @@ final class FolderRunIntegrationTests: XCTestCase {
         await run.release()
     }
 
+    func testShowRunSupersedesPausedFolderRunAtSameFirstEpisode() async throws {
+        let (context, folder, show, _) = try fixture()
+        let audio = try makeAudio(seconds: 4)
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let first = episode("first", podcast: show, context: context, age: 900)
+        let second = episode("second", podcast: show, context: context, age: 800)
+        first.audioURL = audio.absoluteString
+        second.audioURL = audio.absoluteString
+        try context.save()
+        let player = PlayerService()
+        player.configure(context: context)
+        defer { player.stopAndUnload() }
+        let run = player.folderRuns
+        await run.connect(context: context, player: player, testStore: try await FolderRunStore.open())
+        run.start(folder: folder, replacing: nil, feed: FolderRunTestFeed(), startsPlayback: false)
+        await run.waitForOperationForTesting()
+        run.resume()
+        await run.waitForOperationForTesting()
+        XCTAssertEqual(player.nowPlayingEpisodeID, first.persistentModelID)
+        player.pause()
+        await run.waitForOperationForTesting()
+        XCTAssertEqual(run.snapshot?.state, .paused)
+        XCTAssertTrue(player.playInShowOrder([first.persistentModelID, second.persistentModelID]))
+        await run.waitForOperationForTesting()
+        XCTAssertFalse(run.driving)
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+        for _ in 0..<200 where player.nowPlayingEpisodeID != second.persistentModelID {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(player.nowPlayingEpisodeID, second.persistentModelID)
+        XCTAssertEqual(run.snapshot?.state, .paused)
+        await run.release()
+    }
+
     func testNaturalAudioCompletionHonorsStopAfterCurrentAndResumesRemainingRun() async throws {
         let (context, folder, a, b) = try fixture()
         let short = try makeAudio(seconds: 0.4)
