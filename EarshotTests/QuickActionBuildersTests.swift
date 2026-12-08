@@ -730,6 +730,48 @@ final class QuickActionBuildersTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: PlayerService.LivePositionKey.seconds))
     }
 
+    func testMarkUnplayedQuickActionResetsPausedLoadedCheckpoint() throws {
+        let context = TestStore.freshContext()
+        try LocalAppSettingIdentity.setValue(
+            "synthetic-phone", for: SettingsKey.listeningPlacesDeviceID, in: context
+        )
+        let episode = makeEpisode(context, played: true)
+        episode.positionSeconds = 0
+        episode.playedAt = Date.now.addingTimeInterval(-120)
+        try context.save()
+        let player = PlayerService()
+        player.configure(context: context)
+        let defaults = UserDefaults.standard
+        let key = DownloadTaskKey.key(feedURL: episode.podcast?.feedURL, guid: episode.guid)
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(18, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(Date.now.addingTimeInterval(-60),
+                     forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            player.stopAndUnload()
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+
+        player.load(episode)
+        XCTAssertEqual(player.currentPositionSeconds, 18)
+        let actions = buildEpisodeActions(
+            episode: episode, order: [.markPlayed], player: player,
+            downloads: DownloadManager(), context: context,
+            onShowNotes: {}, onShare: {}, onBookmarks: {}
+        )
+        XCTAssertEqual(actions.map(\.label), ["Mark as unplayed"])
+        actions.first?.run()
+        XCTAssertFalse(episode.isPlayed)
+        XCTAssertEqual(episode.positionSeconds, 0)
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+        player.play(episode)
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+        XCTAssertEqual(episode.positionSeconds, 0)
+    }
+
     func testMarkPlayedNilRunnerStillFlipsAndSaves() {
         // Regression guard: #579 — surfaces that pass no onMarkPlayed (the
         // default) keep the pre-#579 behavior: activation flips isPlayed and
