@@ -54,6 +54,11 @@ final class PodcastPreviewModelTests: XCTestCase {
             PreviewEpisodeActions.resolved(audioURL: "https://x/episode.mp3", isQueued: true),
             [.playNow, .removeFromQueue, .playNext]
         )
+        XCTAssertEqual(
+            PreviewEpisodeActions.resolved(audioURL: "https://x/episode.mp3", isQueued: nil),
+            [.playNow, .playNext],
+            "An unread or failed snapshot must not claim Add or Remove is available"
+        )
     }
 
     func testPreviewEpisodeActionsRequireNonWhitespaceAudio() {
@@ -403,6 +408,71 @@ final class PodcastPreviewModelTests: XCTestCase {
         await model.load(feedURL: "https://x/feed.xml")
 
         XCTAssertEqual(model.state, .failed)
+    }
+}
+
+@MainActor
+final class PreviewQueueMembershipStateTests: XCTestCase {
+    private let identity = CatalogEpisodeIdentity(feedURL: "https://example.com/feed", guid: "one")
+
+    func testSnapshotLoadsWithoutBlockingCallerAndEmptyIsKnown() async {
+        let state = PreviewQueueMembershipState()
+        let gate = SnapshotGate()
+        let task = state.refresh { await gate.load() }
+        XCTAssertNil(state.identities, "Feed loading can start while the queue actor is busy")
+        await gate.resolve([])
+        await task.value
+        XCTAssertEqual(state.identities, [])
+    }
+
+    func testOlderReadCannotOverwriteNewerCommittedSnapshot() async {
+        let state = PreviewQueueMembershipState()
+        let oldGate = SnapshotGate()
+        let newGate = SnapshotGate()
+        let oldTask = state.refresh { await oldGate.load() }
+        let newTask = state.refresh { await newGate.load() }
+        XCTAssertNil(state.identities)
+        await newGate.resolve([identity])
+        await newTask.value
+        XCTAssertEqual(state.identities, [identity])
+        await oldGate.resolve([])
+        await oldTask.value
+        XCTAssertEqual(state.identities, [identity])
+    }
+
+    func testFailureAndDismissalNeverPresentStaleMembership() async {
+        enum Failure: Error { case injected }
+        let state = PreviewQueueMembershipState()
+        await state.refresh { [identity] in [identity] }.value
+        XCTAssertEqual(state.identities, [identity])
+        await state.refresh { throw Failure.injected }.value
+        XCTAssertNil(state.identities)
+
+        let gate = SnapshotGate()
+        let task = state.refresh { await gate.load() }
+        state.cancel()
+        await gate.resolve([identity])
+        await task.value
+        XCTAssertNil(state.identities)
+    }
+}
+
+private actor SnapshotGate {
+    private var continuation: CheckedContinuation<Set<CatalogEpisodeIdentity>, Never>?
+    private var pending: Set<CatalogEpisodeIdentity>?
+
+    func load() async -> Set<CatalogEpisodeIdentity> {
+        if let pending { return pending }
+        return await withCheckedContinuation { continuation = $0 }
+    }
+
+    func resolve(_ identities: Set<CatalogEpisodeIdentity>) {
+        if let continuation {
+            self.continuation = nil
+            continuation.resume(returning: identities)
+        } else {
+            pending = identities
+        }
     }
 }
 

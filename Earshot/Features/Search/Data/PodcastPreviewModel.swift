@@ -177,10 +177,11 @@ enum PreviewEpisodeAction: String, Identifiable, Equatable, StableQuickActionPre
 /// Pure presentation policy shared by VoiceOver's Actions rotor and the sighted
 /// long-press menu. Missing/whitespace audio exposes no dead actions.
 enum PreviewEpisodeActions {
-    static func resolved(audioURL: String, isQueued: Bool) -> [PreviewEpisodeAction] {
+    static func resolved(audioURL: String, isQueued: Bool?) -> [PreviewEpisodeAction] {
         guard !audioURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return []
         }
+        guard let isQueued else { return [.playNow, .playNext] }
         return isQueued
             ? [.playNow, .removeFromQueue, .playNext]
             : [.playNow, .addToQueueEnd, .playNext]
