@@ -376,6 +376,11 @@ final class PodcastPreviewModelTests: XCTestCase {
         XCTAssertEqual(PreviewEpisodePaging.nextVisibleCount(current: 50, total: 120), 100)
         XCTAssertEqual(PreviewEpisodePaging.nextVisibleCount(current: 100, total: 120), 120)
         XCTAssertEqual(PreviewEpisodePaging.visible(from: newest, count: 120).count, 120)
+        XCTAssertEqual(
+            PreviewEpisodePaging.requestedCount(current: 120, displayedQuery: "", query: "Ep 105"),
+            50,
+            "A new search must not briefly rebuild every previously expanded row"
+        )
 
         // Episode 105 lies outside the first 50 in oldest-first order. Searching
         // must match the full feed before the display limit is applied.

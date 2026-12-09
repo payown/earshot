@@ -50,6 +50,8 @@ struct PodcastPreviewView: View {
     /// saved-podcast sort preference because auditing a feed is a separate
     /// workflow from browsing the Library.
     @State private var searchText = ""
+    /// A new query must start at one page even on the body pass before onChange.
+    @State private var displayedSearchText = ""
     @State private var sortOrder: PreviewEpisodeSortOrder = .newestFirst
     @State private var visibleEpisodeCount = PreviewEpisodePaging.pageSize
     @AccessibilityFocusState private var loadMoreFocused: Bool
@@ -105,9 +107,14 @@ struct PodcastPreviewView: View {
                             NoSearchMatchesView(query: searchText)
                         }
                     } else {
+                        let requestedCount = PreviewEpisodePaging.requestedCount(
+                            current: visibleEpisodeCount,
+                            displayedQuery: displayedSearchText,
+                            query: searchText
+                        )
                         let displayedEpisodes = PreviewEpisodePaging.visible(
                             from: visibleEpisodes,
-                            count: visibleEpisodeCount
+                            count: requestedCount
                         )
                         Section {
                             ForEach(displayedEpisodes) { episode in
@@ -122,9 +129,10 @@ struct PodcastPreviewView: View {
                                 )
                                 Button {
                                     visibleEpisodeCount = PreviewEpisodePaging.nextVisibleCount(
-                                        current: visibleEpisodeCount,
+                                        current: displayedEpisodes.count,
                                         total: visibleEpisodes.count
                                     )
+                                    displayedSearchText = searchText
                                     Announcer.announce(
                                         "\(nextCount) more episodes loaded, \(visibleEpisodeCount) episodes available"
                                     )
@@ -154,7 +162,8 @@ struct PodcastPreviewView: View {
         .navigationTitle(result.title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "Search available episodes")
-        .onChange(of: searchText) { _, _ in
+        .onChange(of: searchText) { _, newValue in
+            displayedSearchText = newValue
             visibleEpisodeCount = PreviewEpisodePaging.pageSize
         }
         .onSubmit(of: .search) {
@@ -249,6 +258,7 @@ struct PodcastPreviewView: View {
         let target = sortOrder.toggleTarget
         return Button {
             sortOrder = target
+            visibleEpisodeCount = PreviewEpisodePaging.pageSize
             Announcer.announce(target.announcement)
         } label: {
             Label(sortOrder.toggleTitle, systemImage: "arrow.up.arrow.down")
