@@ -265,6 +265,52 @@ final class ApplePodcastCategoryTests: XCTestCase {
         await failedModel.load(categoryID: "1483")
         XCTAssertEqual(failedModel.state, .failed)
     }
+
+    @MainActor
+    func testResultsModelKeepsLoadedPageOnReturnWithoutRefetching() async {
+        let results = (0..<50).map { number in
+            PodcastSearchResult(
+                id: "https://example.com/feed/\(number)", title: "Example \(number)",
+                author: nil, artworkURL: nil, feedURL: "https://example.com/feed/\(number)"
+            )
+        }
+        let service = CountingCategoryService(outcome: .results(results))
+        let model = PodcastCategoryResultsModel(service: service, storefront: "us")
+
+        await model.load(categoryID: "1483")
+        await model.load(categoryID: "1483") // SwiftUI's task can run again after Back.
+
+        XCTAssertEqual(model.state, .loaded(results))
+        let requestCount = await service.requestCount
+        XCTAssertEqual(requestCount, 1)
+
+        await model.load(categoryID: "1484")
+        let newCategoryRequestCount = await service.requestCount
+        XCTAssertEqual(newCategoryRequestCount, 2)
+    }
+
+    @MainActor
+    func testResultsModelRetriesFailure() async {
+        let service = CountingCategoryService(outcome: .failure)
+        let model = PodcastCategoryResultsModel(service: service, storefront: "us")
+        await model.load(categoryID: "1483")
+        await model.load(categoryID: "1483")
+        XCTAssertEqual(model.state, .failed)
+        let requestCount = await service.requestCount
+        XCTAssertEqual(requestCount, 2)
+    }
+}
+
+private actor CountingCategoryService: ApplePodcastCategoryFetching {
+    let outcome: DirectorySearchOutcome
+    private(set) var requestCount = 0
+
+    init(outcome: DirectorySearchOutcome) { self.outcome = outcome }
+
+    func topPodcasts(categoryID: String, storefront: String, limit: Int) async -> DirectorySearchOutcome {
+        requestCount += 1
+        return outcome
+    }
 }
 
 private struct StubApplePodcastCategoryService: ApplePodcastCategoryFetching {
