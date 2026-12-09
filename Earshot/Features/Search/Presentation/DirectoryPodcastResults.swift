@@ -170,17 +170,8 @@ private struct DirectoryPodcastRow: View {
         FollowToggle.actionLabel(subscribed: subscribed)
     }
 
-    private var rotorActions: [QuickActionItem] {
-        var actions = [QuickActionItem(label: toggleLabel, isDestructive: false) {
-            toggleFollow()
-        }]
-        if let description,
-           !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            actions.append(QuickActionItem(label: "Read full description", isDestructive: false) {
-                readFullDescription()
-            })
-        }
-        return actions
+    private var rotorActions: [DirectoryPodcastRowAction] {
+        DirectoryPodcastRowAction.resolved(subscribed: subscribed, description: description)
     }
 
     var body: some View {
@@ -220,7 +211,37 @@ private struct DirectoryPodcastRow: View {
         // Fixed actions still use Earshot's shared rotor-order compensation;
         // declaring raw accessibility actions here would speak them backwards
         // on the iOS releases covered by QuickActionsRotor.
-        .rotorActions(rotorActions)
+        .stableActionsRotor(rotorActions) { action in
+            switch action.id {
+            case .toggleFollow: toggleFollow()
+            case .readFullDescription: readFullDescription()
+            }
+        }
+    }
+}
+
+/// Fixed identities survive description hydration, follow changes, and paging.
+/// Only the labels and availability change; the row's primary action stays open.
+struct DirectoryPodcastRowAction: StableQuickActionPresentation, Equatable {
+    enum ID: Hashable {
+        case toggleFollow
+        case readFullDescription
+    }
+
+    let id: ID
+    let label: String
+    var isDestructive: Bool { false }
+
+    static func resolved(subscribed: Bool, description: String?) -> [Self] {
+        var actions = [Self(
+            id: .toggleFollow,
+            label: FollowToggle.actionLabel(subscribed: subscribed)
+        )]
+        if let description,
+           !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            actions.append(Self(id: .readFullDescription, label: "Read full description"))
+        }
+        return actions
     }
 }
 
