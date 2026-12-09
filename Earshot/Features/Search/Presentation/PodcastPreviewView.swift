@@ -57,6 +57,8 @@ struct PodcastPreviewView: View {
     /// workflow from browsing the Library.
     @State private var searchText = ""
     @State private var sortOrder: PreviewEpisodeSortOrder = .newestFirst
+    @State private var visibleEpisodeCount = PreviewEpisodePaging.pageSize
+    @AccessibilityFocusState private var loadMoreFocused: Bool
 
     /// Screen-scoped, value-only queue state. Refreshed from a single durable
     /// snapshot after committed queue notifications; no row retains SwiftData
@@ -109,12 +111,47 @@ struct PodcastPreviewView: View {
                             NoSearchMatchesView(query: searchText)
                         }
                     } else {
+                        let displayedEpisodes = PreviewEpisodePaging.visible(
+                            from: visibleEpisodes,
+                            count: visibleEpisodeCount
+                        )
                         Section {
-                            ForEach(visibleEpisodes) { episode in
-                                episodeRow(episode)
+                            ForEach(displayedEpisodes) { episode in
+                                DeferredPreviewEpisodeRow {
+                                    episodeRow(episode)
+                                }
+                            }
+                            if displayedEpisodes.count < visibleEpisodes.count {
+                                let nextCount = min(
+                                    PreviewEpisodePaging.pageSize,
+                                    visibleEpisodes.count - displayedEpisodes.count
+                                )
+                                Button {
+                                    visibleEpisodeCount = PreviewEpisodePaging.nextVisibleCount(
+                                        current: visibleEpisodeCount,
+                                        total: visibleEpisodes.count
+                                    )
+                                    Announcer.announce(
+                                        "\(nextCount) more episodes loaded, \(visibleEpisodeCount) episodes available"
+                                    )
+                                    loadMoreFocused = true
+                                } label: {
+                                    Label("Load \(nextCount) more episodes", systemImage: "chevron.down")
+                                        .frame(minHeight: Spacing.minTouchTarget)
+                                }
+                                .accessibilityHint("Adds the next \(nextCount) episodes to this list")
+                                .accessibilityFocused($loadMoreFocused)
+                            } else if visibleEpisodes.count > PreviewEpisodePaging.pageSize {
+                                Text("All available episodes loaded")
+                                    .foregroundStyle(AppColor.secondaryText)
+                                    .accessibilityFocused($loadMoreFocused)
                             }
                         } header: {
-                            Text("^[\(visibleEpisodes.count) available episode](inflect: true)")
+                            if displayedEpisodes.count < visibleEpisodes.count {
+                                Text("\(displayedEpisodes.count) of \(visibleEpisodes.count) available episodes")
+                            } else {
+                                Text("^[\(visibleEpisodes.count) available episode](inflect: true)")
+                            }
                         }
                     }
                 }
@@ -123,6 +160,9 @@ struct PodcastPreviewView: View {
         .navigationTitle(result.title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "Search available episodes")
+        .onChange(of: searchText) { _, _ in
+            visibleEpisodeCount = PreviewEpisodePaging.pageSize
+        }
         .onSubmit(of: .search) {
             guard PreviewEpisodeSearchFilter.isActive(searchText),
                   case let .loaded(_, episodes) = model.state else { return }
@@ -480,6 +520,15 @@ struct PodcastPreviewView: View {
             }
         }
     }
+}
+
+/// Let List request the row's actions and spoken value when it materializes the
+/// cell. Building these inside the parent ForEach eagerly repeats that work for
+/// every episode in a large feed, even when only a few cells are on screen.
+private struct DeferredPreviewEpisodeRow<Content: View>: View {
+    let content: () -> Content
+
+    var body: some View { content() }
 }
 
 /// Only the latest durable membership read may update preview actions. While a

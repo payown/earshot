@@ -361,6 +361,28 @@ final class PodcastPreviewModelTests: XCTestCase {
         XCTAssertEqual(PreviewEpisodeSearchFilter.filter(episodes, query: "  \n"), episodes)
     }
 
+    func testLargePreviewPagesPreserveBothSortOrdersAndSearchFullFeed() {
+        let parsed = (0..<120).map { index in
+            parsedEpisode("\(index)", Date(timeIntervalSince1970: TimeInterval(index)))
+        }
+        let episodes = PodcastPreviewModel.availableEpisodes(from: parsedFeed(parsed))
+        let newest = PreviewEpisodeSortOrder.newestFirst.sorted(episodes)
+        let oldest = PreviewEpisodeSortOrder.oldestFirst.sorted(episodes)
+
+        XCTAssertEqual(PreviewEpisodePaging.visible(from: newest, count: 50).map(\.id),
+                       (70..<120).reversed().map(String.init))
+        XCTAssertEqual(PreviewEpisodePaging.visible(from: oldest, count: 50).map(\.id),
+                       (0..<50).map(String.init))
+        XCTAssertEqual(PreviewEpisodePaging.nextVisibleCount(current: 50, total: 120), 100)
+        XCTAssertEqual(PreviewEpisodePaging.nextVisibleCount(current: 100, total: 120), 120)
+        XCTAssertEqual(PreviewEpisodePaging.visible(from: newest, count: 120).count, 120)
+
+        // Episode 105 lies outside the first 50 in oldest-first order. Searching
+        // must match the full feed before the display limit is applied.
+        let matches = PreviewEpisodeSearchFilter.filter(oldest, query: "Ep 105")
+        XCTAssertEqual(PreviewEpisodePaging.visible(from: matches, count: 50).map(\.id), ["105"])
+    }
+
     // MARK: cleanedDescription (pure)
 
     func testCleanedDescriptionTrimsAndNilsEmpty() {

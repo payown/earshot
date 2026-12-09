@@ -151,6 +151,20 @@ enum PreviewEpisodeSearchFilter {
     }
 }
 
+/// Bounds the number of preview episode cells built in a single List update.
+/// Filtering and sorting still operate on the full feed before this limit.
+enum PreviewEpisodePaging {
+    static let pageSize = 50
+
+    static func visible<E>(from episodes: [E], count: Int) -> [E] {
+        Array(episodes.prefix(max(count, 0)))
+    }
+
+    static func nextVisibleCount(current: Int, total: Int) -> Int {
+        min(max(current, 0) + pageSize, max(total, 0))
+    }
+}
+
 /// Fixed Discovery actions for a playable preview episode. The enum is stable
 /// across SwiftUI body evaluations; queue state changes only replace the one
 /// state-specific middle action and never replace the episode row itself.
