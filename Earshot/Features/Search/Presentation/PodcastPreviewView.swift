@@ -418,8 +418,10 @@ struct PodcastPreviewView: View {
     }
 
     private func refreshQueuedEpisodeIdentities() {
-        let loader = CatalogEpisodeQueueMembershipLoader(modelContainer: context.container)
-        queueMembership.refresh { try await loader.snapshot() }
+        let container = context.container
+        queueMembership.refresh {
+            try await CatalogEpisodeQueueMembershipLoader.backgroundSnapshot(container: container)
+        }
     }
 
     /// Follow when not subscribed, unfollow when subscribed. The `@Query` updates

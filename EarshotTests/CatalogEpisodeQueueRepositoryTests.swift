@@ -4,6 +4,13 @@ import XCTest
 
 @MainActor
 final class CatalogEpisodeQueueRepositoryTests: XCTestCase {
+    func testMembershipSnapshotActorConstructsAwayFromMainThread() async {
+        let onMain = await CatalogEpisodeQueueMembershipLoader.runsOnMainThreadForTesting(
+            container: TestStore.container
+        )
+        XCTAssertFalse(onMain)
+    }
+
     private enum SaveFailure: Error { case injected }
 
     private func preview(
@@ -750,8 +757,9 @@ final class CatalogEpisodeQueueRepositoryTests: XCTestCase {
         }
         try context.save()
 
-        let loader = CatalogEpisodeQueueMembershipLoader(modelContainer: TestStore.container)
-        let first = try await loader.snapshot()
+        let first = try await CatalogEpisodeQueueMembershipLoader.backgroundSnapshot(
+            container: TestStore.container
+        )
         XCTAssertEqual(first.count, 500)
         XCTAssertTrue(first.contains(CatalogEpisodeIdentity(
             feedURL: "https://example.com/large.xml", guid: "episode-499"
@@ -761,7 +769,9 @@ final class CatalogEpisodeQueueRepositoryTests: XCTestCase {
         let removedGUID = try XCTUnwrap(item.episode?.guid)
         context.delete(item)
         try context.save()
-        let second = try await loader.snapshot()
+        let second = try await CatalogEpisodeQueueMembershipLoader.backgroundSnapshot(
+            container: TestStore.container
+        )
         XCTAssertEqual(second.count, 499)
         XCTAssertFalse(second.contains(CatalogEpisodeIdentity(
             feedURL: "https://example.com/large.xml", guid: removedGUID

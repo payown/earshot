@@ -11,6 +11,28 @@ struct CatalogEpisodeIdentity: Hashable, Sendable {
 /// cannot be hidden by a previously fetched relationship graph.
 @ModelActor
 actor CatalogEpisodeQueueMembershipLoader {
+    /// Construct the actor away from the UI executor: SwiftData binds its
+    /// context's queue when the ModelActor is initialized.
+    @concurrent
+    nonisolated static func backgroundSnapshot(
+        container: ModelContainer
+    ) async throws -> Set<CatalogEpisodeIdentity> {
+        let loader = Self(modelContainer: container)
+        return try await loader.snapshot()
+    }
+
+    #if DEBUG
+    func isOnMainThreadForTesting() -> Bool { Thread.isMainThread }
+
+    @concurrent
+    nonisolated static func runsOnMainThreadForTesting(
+        container: ModelContainer
+    ) async -> Bool {
+        let loader = Self(modelContainer: container)
+        return await loader.isOnMainThreadForTesting()
+    }
+    #endif
+
     func snapshot() throws -> Set<CatalogEpisodeIdentity> {
         try Task.checkCancellation()
         let context = ModelContext(modelContainer)
