@@ -61,7 +61,7 @@ struct PodcastPreviewView: View {
     /// Screen-scoped, value-only queue state. Refreshed from a single durable
     /// snapshot after committed queue notifications; no row retains SwiftData
     /// models or performs its own fetch.
-    @State private var queuedEpisodeIdentities: Set<CatalogEpisodeIdentity> = []
+    @State private var queueMembership = PreviewQueueMembershipState()
 
     /// The preview owns at most one queue mutation. Leaving the screen or
     /// activating another preview action cancels a waiter before it can acquire
@@ -152,6 +152,7 @@ struct PodcastPreviewView: View {
             refreshQueuedEpisodeIdentities()
         }
         .onDisappear {
+            queueMembership.cancel()
             queueMutationTask?.cancel()
             queueMutationTask = nil
         }
@@ -225,7 +226,7 @@ struct PodcastPreviewView: View {
     private func episodeRow(_ episode: PreviewEpisode) -> some View {
         let actions = PreviewEpisodeActions.resolved(
             audioURL: episode.audioURL,
-            isQueued: episode.catalogIdentity.map(queuedEpisodeIdentities.contains) ?? false
+            isQueued: episode.catalogIdentity.flatMap { queueMembership.identities?.contains($0) }
         )
         let spokenDescription = voiceOverEnabled ? PreviewEpisodeRowSpeech.value(
             for: episode,
@@ -423,15 +424,8 @@ struct PodcastPreviewView: View {
     }
 
     private func refreshQueuedEpisodeIdentities() {
-        do {
-            queuedEpisodeIdentities = try CatalogEpisodeQueueRepository(
-                container: context.container
-            ).queuedEpisodeIdentities()
-        } catch {
-            AppLog.player.error(
-                "Discovery queue membership refresh failed: \(NetworkDiagnostic.reason(error), privacy: .public)"
-            )
-        }
+        let loader = CatalogEpisodeQueueMembershipLoader(modelContainer: context.container)
+        queueMembership.refresh { try await loader.snapshot() }
     }
 
     /// Follow when not subscribed, unfollow when subscribed. The `@Query` updates
@@ -483,6 +477,47 @@ struct PodcastPreviewView: View {
                 }
             }
         }
+    }
+}
+
+/// Only the latest durable membership read may update preview actions. While a
+/// read is pending or has failed, queue membership is unknown rather than false.
+@MainActor
+@Observable
+final class PreviewQueueMembershipState {
+    private(set) var identities: Set<CatalogEpisodeIdentity>?
+    private var generation = 0
+    private var task: Task<Void, Never>?
+
+    @discardableResult
+    func refresh(
+        load: @escaping @Sendable () async throws -> Set<CatalogEpisodeIdentity>
+    ) -> Task<Void, Never> {
+        generation += 1
+        let request = generation
+        task?.cancel()
+        identities = nil
+        let task = Task {
+            do {
+                let loaded = try await load()
+                guard !Task.isCancelled, generation == request else { return }
+                identities = loaded
+            } catch {
+                guard !Task.isCancelled, generation == request else { return }
+                AppLog.player.error(
+                    "Discovery queue membership refresh failed: \(NetworkDiagnostic.reason(error), privacy: .public)"
+                )
+            }
+        }
+        self.task = task
+        return task
+    }
+
+    func cancel() {
+        generation += 1
+        task?.cancel()
+        task = nil
+        identities = nil
     }
 }
 
