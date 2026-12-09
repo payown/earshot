@@ -156,6 +156,10 @@ enum PreviewEpisodeSearchFilter {
 enum PreviewEpisodePaging {
     static let pageSize = 50
 
+    static func requestedCount(current: Int, displayedQuery: String, query: String) -> Int {
+        displayedQuery == query ? current : pageSize
+    }
+
     static func visible<E>(from episodes: [E], count: Int) -> [E] {
         Array(episodes.prefix(max(count, 0)))
     }
