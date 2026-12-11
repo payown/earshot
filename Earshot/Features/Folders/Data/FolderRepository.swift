@@ -266,31 +266,63 @@ final class FolderRepository {
         // Fetch before mutating. A failed lookup must not turn Move into Add.
         let podcastIDs = Set(podcasts.map(\.persistentModelID))
         let episodeIDs = Set(episodes.map(\.persistentModelID))
-        var selectedPodcasts: [Podcast] = []
         var seenPodcasts = Set<PersistentIdentifier>()
-        for source in podcasts where seenPodcasts.insert(source.persistentModelID).inserted {
-            let id = source.persistentModelID
-            var descriptor = FetchDescriptor<Podcast>(
-                predicate: #Predicate { $0.persistentModelID == id }
-            )
-            descriptor.fetchLimit = 1
-            guard let podcast = try transaction.fetch(descriptor).first else {
-                throw CreationError.missingSelection
-            }
-            selectedPodcasts.append(podcast)
+        let orderedPodcastIDs = podcasts.map(\.persistentModelID).filter {
+            seenPodcasts.insert($0).inserted
         }
-        var selectedEpisodes: [Episode] = []
         var seenEpisodes = Set<PersistentIdentifier>()
-        for source in episodes where seenEpisodes.insert(source.persistentModelID).inserted {
-            let id = source.persistentModelID
-            var descriptor = FetchDescriptor<Episode>(
-                predicate: #Predicate { $0.persistentModelID == id }
-            )
-            descriptor.fetchLimit = 1
-            guard let episode = try transaction.fetch(descriptor).first else {
-                throw CreationError.missingSelection
+        let orderedEpisodeIDs = episodes.map(\.persistentModelID).filter {
+            seenEpisodes.insert($0).inserted
+        }
+        // A large picker selection used to issue one synchronous fetch per ID.
+        // Resolve bounded groups, then restore the selection's original order.
+        // The single-ID fallback handles SwiftData versions that cannot lower
+        // an identifier-array predicate, as in EpisodeRepository.markAllBatch.
+        var podcastsByID: [PersistentIdentifier: Podcast] = [:]
+        for start in stride(from: 0, to: orderedPodcastIDs.count, by: 100) {
+            let batchIDs = Array(orderedPodcastIDs[start..<min(start + 100, orderedPodcastIDs.count)])
+            let batch: [Podcast]
+            do {
+                batch = try transaction.fetch(FetchDescriptor<Podcast>(
+                    predicate: #Predicate { batchIDs.contains($0.persistentModelID) }
+                ))
+            } catch {
+                batch = try batchIDs.compactMap { id in
+                    var single = FetchDescriptor<Podcast>(predicate: #Predicate {
+                        $0.persistentModelID == id
+                    })
+                    single.fetchLimit = 1
+                    return try transaction.fetch(single).first
+                }
             }
-            selectedEpisodes.append(episode)
+            for podcast in batch { podcastsByID[podcast.persistentModelID] = podcast }
+        }
+        let selectedPodcasts = try orderedPodcastIDs.map { id -> Podcast in
+            guard let podcast = podcastsByID[id] else { throw CreationError.missingSelection }
+            return podcast
+        }
+        var episodesByID: [PersistentIdentifier: Episode] = [:]
+        for start in stride(from: 0, to: orderedEpisodeIDs.count, by: 100) {
+            let batchIDs = Array(orderedEpisodeIDs[start..<min(start + 100, orderedEpisodeIDs.count)])
+            let batch: [Episode]
+            do {
+                batch = try transaction.fetch(FetchDescriptor<Episode>(
+                    predicate: #Predicate { batchIDs.contains($0.persistentModelID) }
+                ))
+            } catch {
+                batch = try batchIDs.compactMap { id in
+                    var single = FetchDescriptor<Episode>(predicate: #Predicate {
+                        $0.persistentModelID == id
+                    })
+                    single.fetchLimit = 1
+                    return try transaction.fetch(single).first
+                }
+            }
+            for episode in batch { episodesByID[episode.persistentModelID] = episode }
+        }
+        let selectedEpisodes = try orderedEpisodeIDs.map { id -> Episode in
+            guard let episode = episodesByID[id] else { throw CreationError.missingSelection }
+            return episode
         }
         let existingPodcastMemberships: [FolderMembership] =
             mode == .move && !podcastIDs.isEmpty

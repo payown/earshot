@@ -219,6 +219,13 @@ struct PodcastSettingsView: View {
                     .podcastDownloadPolicy(forFeedURL: podcast.feedURL)
                 requestInitialFocus()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .earshotPodcastDownloadPolicyDidChange)) { notification in
+                guard notification.object as? String == SettingsKey.podcastDownloadPolicy(
+                    feedURL: podcast.feedURL
+                ) else { return }
+                downloadPolicy = AppSettingsStore(context: modelContext)
+                    .podcastDownloadPolicy(forFeedURL: podcast.feedURL)
+            }
         }
     }
 
@@ -256,10 +263,14 @@ struct PodcastSettingsView: View {
         Binding(
             get: { downloadPolicy },
             set: { policy in
-                guard policy != downloadPolicy else { return }
-                AppSettingsStore(context: modelContext)
-                    .setPodcastDownloadPolicy(policy, forFeedURL: podcast.feedURL)
-                downloadPolicy = policy
+                let store = AppSettingsStore(context: modelContext)
+                let saved = store.podcastDownloadPolicy(forFeedURL: podcast.feedURL)
+                guard policy != saved else {
+                    downloadPolicy = saved
+                    return
+                }
+                store.setPodcastDownloadPolicy(policy, forFeedURL: podcast.feedURL)
+                downloadPolicy = store.podcastDownloadPolicy(forFeedURL: podcast.feedURL)
             }
         )
     }

@@ -8,6 +8,9 @@ extension Notification.Name {
     static let earshotSkipSilenceSettingDidChange = Notification.Name(
         "earshotSkipSilenceSettingDidChange"
     )
+    static let earshotPodcastDownloadPolicyDidChange = Notification.Name(
+        "earshotPodcastDownloadPolicyDidChange"
+    )
     static let earshotAudioDynamicsSettingDidChange = Notification.Name(
         "earshotAudioDynamicsSettingDidChange"
     )
@@ -522,7 +525,9 @@ final class AppSettingsStore {
     }
 
     func setPodcastDownloadPolicy(_ policy: PodcastDownloadPolicy, forFeedURL feedURL: String) {
-        setRawValue(policy.rawValue, for: SettingsKey.podcastDownloadPolicy(feedURL: feedURL))
+        let key = SettingsKey.podcastDownloadPolicy(feedURL: feedURL)
+        setRawValue(policy.rawValue, for: key)
+        NotificationCenter.default.post(name: .earshotPodcastDownloadPolicyDidChange, object: key)
     }
 
     func effectiveAutoDownloadCount(forFeedURL feedURL: String) -> Int {
