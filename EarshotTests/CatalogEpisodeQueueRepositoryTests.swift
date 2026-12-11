@@ -4,6 +4,13 @@ import XCTest
 
 @MainActor
 final class CatalogEpisodeQueueRepositoryTests: XCTestCase {
+    func testMembershipSnapshotActorConstructsAwayFromMainThread() async {
+        let onMain = await CatalogEpisodeQueueMembershipLoader.runsOnMainThreadForTesting(
+            container: TestStore.container
+        )
+        XCTAssertFalse(onMain)
+    }
+
     private enum SaveFailure: Error { case injected }
 
     private func preview(
@@ -733,6 +740,42 @@ final class CatalogEpisodeQueueRepositoryTests: XCTestCase {
             try repository.queuedEpisodeIdentities(),
             [try XCTUnwrap(second.catalogIdentity)]
         )
+    }
+
+    func testBackgroundMembershipReadsLargeCommittedQueueAndLaterRemoval() async throws {
+        let context = TestStore.freshContext()
+        let podcast = Podcast(feedURL: "https://example.com/large.xml", title: "Large Show")
+        context.insert(podcast)
+        for number in 0..<500 {
+            let episode = Episode(
+                guid: "episode-\(number)", title: "Episode \(number)",
+                audioURL: "https://example.com/\(number).mp3"
+            )
+            episode.podcast = podcast
+            context.insert(episode)
+            context.insert(QueueItem(episode: episode, position: number))
+        }
+        try context.save()
+
+        let first = try await CatalogEpisodeQueueMembershipLoader.backgroundSnapshot(
+            container: TestStore.container
+        )
+        XCTAssertEqual(first.count, 500)
+        XCTAssertTrue(first.contains(CatalogEpisodeIdentity(
+            feedURL: "https://example.com/large.xml", guid: "episode-499"
+        )))
+
+        let item = try XCTUnwrap(context.fetch(FetchDescriptor<QueueItem>()).first)
+        let removedGUID = try XCTUnwrap(item.episode?.guid)
+        context.delete(item)
+        try context.save()
+        let second = try await CatalogEpisodeQueueMembershipLoader.backgroundSnapshot(
+            container: TestStore.container
+        )
+        XCTAssertEqual(second.count, 499)
+        XCTAssertFalse(second.contains(CatalogEpisodeIdentity(
+            feedURL: "https://example.com/large.xml", guid: removedGUID
+        )))
     }
 
     func testInvalidMaterializationInputsNeverWriteOrNotify() async throws {

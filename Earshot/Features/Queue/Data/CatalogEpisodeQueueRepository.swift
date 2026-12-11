@@ -6,6 +6,52 @@ struct CatalogEpisodeIdentity: Hashable, Sendable {
     let guid: String
 }
 
+/// Reads durable queue membership on a SwiftData actor, returning only values
+/// to the preview. Each refresh uses a fresh context so a committed queue change
+/// cannot be hidden by a previously fetched relationship graph.
+@ModelActor
+actor CatalogEpisodeQueueMembershipLoader {
+    /// Construct the actor away from the UI executor: SwiftData binds its
+    /// context's queue when the ModelActor is initialized.
+    @concurrent
+    nonisolated static func backgroundSnapshot(
+        container: ModelContainer
+    ) async throws -> Set<CatalogEpisodeIdentity> {
+        let loader = Self(modelContainer: container)
+        return try await loader.snapshot()
+    }
+
+    #if DEBUG
+    func isOnMainThreadForTesting() -> Bool { Thread.isMainThread }
+
+    @concurrent
+    nonisolated static func runsOnMainThreadForTesting(
+        container: ModelContainer
+    ) async -> Bool {
+        let loader = Self(modelContainer: container)
+        return await loader.isOnMainThreadForTesting()
+    }
+    #endif
+
+    func snapshot() throws -> Set<CatalogEpisodeIdentity> {
+        try Task.checkCancellation()
+        let context = ModelContext(modelContainer)
+        context.autosaveEnabled = false
+        let items = try context.fetch(FetchDescriptor<QueueItem>())
+        var identities: Set<CatalogEpisodeIdentity> = []
+        for item in items {
+            try Task.checkCancellation()
+            guard let episode = item.episode,
+                  let podcast = episode.podcast else { continue }
+            let feedURL = FeedURLIdentity.canonical(podcast.feedURL)
+            let guid = episode.guid.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !feedURL.isEmpty, !guid.isEmpty else { continue }
+            identities.insert(CatalogEpisodeIdentity(feedURL: feedURL, guid: guid))
+        }
+        return identities
+    }
+}
+
 enum CatalogEpisodeQueueOutcome: Equatable, Sendable {
     case added
     case alreadyQueued

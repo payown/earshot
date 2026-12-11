@@ -97,6 +97,36 @@ final class DirectoryPodcastDescriptionServiceTests: XCTestCase {
         XCTAssertEqual(maximum, 2)
     }
 
+    func testPageExtensionKeepsExistingSpokenDescriptionsUntilNewPageCompletes() {
+        let firstPage = (1...25).map { "https://\($0).example/feed" }
+        let secondPage = firstPage + (26...50).map { "https://\($0).example/feed" }
+        let existing = Dictionary(uniqueKeysWithValues: firstPage.map { ($0, "Description \($0)") })
+        let prioritized = [firstPage[0]: "Updated first description"]
+
+        let partial = DirectoryPodcastDescriptionSnapshot.merging(
+            existing: existing, incoming: prioritized, visibleFeedURLs: secondPage
+        )
+        XCTAssertEqual(partial.count, 25)
+        XCTAssertEqual(partial[firstPage[0]], "Updated first description")
+        XCTAssertEqual(partial[firstPage[24]], existing[firstPage[24]])
+
+        let newPage = Dictionary(uniqueKeysWithValues: secondPage.map { ($0, "New \($0)") })
+        let complete = DirectoryPodcastDescriptionSnapshot.merging(
+            existing: partial, incoming: newPage, visibleFeedURLs: secondPage
+        )
+        XCTAssertEqual(complete.count, 50)
+        XCTAssertEqual(complete[firstPage[24]], newPage[firstPage[24]])
+    }
+
+    func testNewResultsPruneDescriptionsForRowsNoLongerVisible() {
+        let snapshot = DirectoryPodcastDescriptionSnapshot.merging(
+            existing: ["https://old.example/feed": "Old", "https://new.example/feed": "Saved"],
+            incoming: ["https://new.example/feed": "Current"],
+            visibleFeedURLs: ["HTTPS://NEW.EXAMPLE:443/feed#top"]
+        )
+        XCTAssertEqual(snapshot, ["https://new.example/feed": "Current"])
+    }
+
 }
 
 private actor DirectoryDescriptionFeedStub: FeedFetching {

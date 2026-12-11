@@ -55,6 +55,7 @@ final class PodcastCategoryResultsModel {
     }
 
     private(set) var state: State = .loading
+    private var loadedCategoryID: String?
     private let service: any ApplePodcastCategoryFetching
     private let storefront: String
 
@@ -67,6 +68,10 @@ final class PodcastCategoryResultsModel {
     }
 
     func load(categoryID: String) async {
+        // A NavigationStack may run the view's task again after returning from
+        // a show. Keep the existing rows and focus anchor instead of replacing
+        // the entire result section with a loading row and fetching again.
+        if loadedCategoryID == categoryID, case .loaded = state { return }
         state = .loading
         let outcome = await service.topPodcasts(
             categoryID: categoryID,
@@ -75,7 +80,9 @@ final class PodcastCategoryResultsModel {
         )
         guard !Task.isCancelled else { return }
         switch outcome {
-        case let .results(results): state = .loaded(results)
+        case let .results(results):
+            loadedCategoryID = categoryID
+            state = .loaded(results)
         case .failure: state = .failed
         }
     }

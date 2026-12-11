@@ -385,7 +385,8 @@ enum SettingsDefault {
     static let chapterNavButtonsVisible = true
     static let hapticFeedbackEnabled = true
     static let inboxOptInOnly = false
-    static let askWhereToFileNewPodcasts = true
+    /// A folder picker after Follow interrupts browsing, so it requires opt-in.
+    static let askWhereToFileNewPodcasts = false
     /// The Queue starts ungrouped (a flat play-order list) until the user picks a
     /// grouping mode (#762). Replaces the old `groupQueueEpisodes = false` bool;
     /// the legacy stored value is migrated in ``AppSettingsStore/queueGrouping()``.

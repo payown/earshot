@@ -1061,6 +1061,11 @@ final class EarshotUITests: XCTestCase {
         let inbox = app.buttons.matching(NSPredicate(
             format: "label BEGINSWITH %@", "In Inbox, #169 – Apple's Price Hikes"
         )).firstMatch
+        // The explicit show playback action adds a row above the lazy episode
+        // list. Bring the episode into view before checking its spoken label.
+        for _ in 0..<4 where !inbox.exists {
+            app.collectionViews.firstMatch.swipeUp()
+        }
         XCTAssertTrue(inbox.waitForExistence(timeout: 15), app.debugDescription)
         let queued = app.buttons.matching(NSPredicate(
             format: "label BEGINSWITH %@", "Queued, #166 – If You Used a Passkey"
@@ -1345,6 +1350,32 @@ final class EarshotUITests: XCTestCase {
         app.navigationBars.buttons["Library"].tap()
         openPodcast("Technically Working")
         XCTAssertTrue(newest.waitForExistence(timeout: 5), "Returning must restore this podcast's oldest-first choice")
+    }
+
+    func testShowPlayInThisOrderIsSeparateFromSorting() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "episodeList"]
+        app.launch()
+        let playOrder = app.buttons["show.playInThisOrder"]
+        XCTAssertTrue(playOrder.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(playOrder.label.contains("Play in this order"))
+        let oldest = app.buttons["Sort oldest to newest"]
+        XCTAssertTrue(oldest.exists)
+        oldest.tap()
+        XCTAssertTrue(app.buttons["Sort newest to oldest"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Mini player, "
+        )).firstMatch.exists, "Sorting alone must not start playback")
+        XCTAssertTrue(playOrder.exists, "The explicit action remains available after sorting")
+        let filter = app.segmentedControls["Filter episodes"]
+        XCTAssertTrue(filter.exists)
+        filter.buttons["All"].tap()
+        XCTAssertTrue(playOrder.exists, "The action also supports the full All list")
+        playOrder.tap()
+        let miniPlayer = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Mini player, "
+        )).firstMatch
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10), app.debugDescription)
     }
 
     func testKeepFinishedQueuePreference() {
@@ -2439,6 +2470,50 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Comedy Fiction"].firstMatch.exists)
         XCTAssertTrue(app.buttons["Drama"].firstMatch.exists)
         XCTAssertTrue(app.buttons["Science Fiction"].firstMatch.exists)
+    }
+
+    func testUnfollowedPreviewPageExpansionKeepsBackAvailable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library"]
+        app.launch()
+        app.buttons["Discover podcasts"].firstMatch.tap()
+        app.buttons["Browse categories"].firstMatch.tap()
+        app.buttons["Fiction"].firstMatch.tap()
+        app.buttons["Top Fiction shows"].firstMatch.tap()
+        let loadMore = app.buttons["Load 25 more results"].firstMatch
+        for _ in 0..<5 where !loadMore.exists { app.swipeUp() }
+        XCTAssertTrue(loadMore.waitForExistence(timeout: 30), app.debugDescription)
+        loadMore.tap()
+        app.swipeUp()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", ", ")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        let rowLabel = row.label
+
+        row.tap()
+        let back = app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(back.isHittable, app.debugDescription)
+        let loadEpisodes = app.buttons["Load 50 more episodes"].firstMatch
+        for _ in 0..<20 {
+            if loadEpisodes.exists { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(loadEpisodes.exists, app.debugDescription)
+        loadEpisodes.tap()
+        XCTAssertTrue(back.isHittable, app.debugDescription)
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Fiction"].waitForExistence(timeout: 10))
+
+        let sameRow = app.buttons.matching(NSPredicate(format: "label == %@", rowLabel)).firstMatch
+        XCTAssertTrue(sameRow.waitForExistence(timeout: 10), app.debugDescription)
+        sameRow.tap()
+        XCTAssertTrue(app.buttons["Follow"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Sort oldest to newest"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+        app.swipeUp()
+        app.swipeDown()
+        XCTAssertTrue(back.isHittable, app.debugDescription)
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Fiction"].waitForExistence(timeout: 10))
     }
     func testPlayerQueueActionsRemainAvailableInVisibleMenu() {
         let app = XCUIApplication()

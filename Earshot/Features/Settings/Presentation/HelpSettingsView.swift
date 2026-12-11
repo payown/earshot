@@ -46,7 +46,7 @@ private struct FollowingPodcastsHelpView: View {
     var body: some View {
         Form {
             Section {
-                Text("To follow several shows without stopping to choose a folder each time, turn off Ask where to file newly followed podcasts in Settings. New shows remain unfiled in your Library.")
+                Text("By default, following a show keeps you on the current screen and leaves it unfiled in your Library. To choose a folder after each Follow, turn on Ask where to file newly followed podcasts in Settings.")
                 Text("When you are ready to organize them, select multiple podcasts in Library. Choose Add to another folder to keep existing memberships, or Move to one folder to replace them.")
             }
         }
