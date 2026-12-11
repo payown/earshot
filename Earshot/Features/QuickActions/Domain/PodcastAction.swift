@@ -110,3 +110,13 @@ func visiblePodcastRowActions(
         return true
     }
 }
+
+/// Feed-check failures do not host the Download all confirmation sheet. Never
+/// expose an action there that would be silent on double-tap or rotor activate.
+func visibleFeedRefreshPodcastActions(
+    _ configuredActions: [PodcastAction],
+    inboxOptInOnly: Bool
+) -> [PodcastAction] {
+    visiblePodcastRowActions(configuredActions, inboxOptInOnly: inboxOptInOnly)
+        .filter { $0 != .downloadAll }
+}

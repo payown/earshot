@@ -31,9 +31,12 @@ struct PodcastDownloadStorageBudget {
     static let unknownEpisodeBytes: Int64 = 512 * 1024 * 1024
 
     static func allowance(availableBytes: Int64, activeCount: Int, durations: [Int?]) -> Int {
-        let activeReservation = Int64(min(activeCount, Int(Int64.max / unknownEpisodeBytes)))
+        let activeReservation = Int64(min(max(0, activeCount), Int(Int64.max / unknownEpisodeBytes)))
             * unknownEpisodeBytes
-        var remaining = max(0, availableBytes - reserveBytes - activeReservation)
+        guard availableBytes > reserveBytes else { return 0 }
+        let afterReserve = availableBytes - reserveBytes
+        guard afterReserve > activeReservation else { return 0 }
+        var remaining = afterReserve - activeReservation
         var accepted = 0
         for duration in durations {
             let cost: Int64
@@ -48,6 +51,28 @@ struct PodcastDownloadStorageBudget {
             accepted += 1
         }
         return accepted
+    }
+}
+
+enum PodcastDownloadDurationTotal {
+    static func adding(_ seconds: Int, to total: Int64) -> Int64 {
+        guard seconds > 0 else { return total }
+        let (sum, overflow) = total.addingReportingOverflow(Int64(seconds))
+        return overflow ? .max : sum
+    }
+}
+
+struct PodcastDownloadBatchProgress: Equatable {
+    let completed: Int
+    let failed: Int
+
+    static func current(
+        statuses: [DownloadStatus], completedBeforeBatch: Int, failedBeforeBatch: Int
+    ) -> Self {
+        Self(
+            completed: completedBeforeBatch + statuses.filter { $0 == .downloaded }.count,
+            failed: failedBeforeBatch + statuses.filter { $0 == .failed || $0 == .none }.count
+        )
     }
 }
 
@@ -197,7 +222,7 @@ struct PodcastDownloadAllView: View {
                 case .none, .failed:
                     eligible.append(id)
                     if let seconds = episode.durationSeconds, seconds > 0 {
-                        duration += Int64(seconds)
+                        duration = PodcastDownloadDurationTotal.adding(seconds, to: duration)
                         durationCount += 1
                     }
                 }
@@ -280,7 +305,12 @@ struct PodcastDownloadAllView: View {
                 return
             }
 
-            guard let snapshot = await downloads.storageSnapshot() else {
+            let storage = await downloads.storageSnapshot()
+            if Task.isCancelled {
+                outcome = "Stopped after requesting \(requested) episodes. Active transfers continue."
+                return
+            }
+            guard let snapshot = storage else {
                 outcome = "Could not check active downloads. No further requests were made."
                 return
             }
@@ -307,10 +337,18 @@ struct PodcastDownloadAllView: View {
                 .filter { !$0.isDeleted && !$0.audioURL.isEmpty }
             index = next
             if keep && !protect(batch) { return }
+            if Task.isCancelled {
+                outcome = "Stopped after requesting \(requested) episodes. Active transfers continue."
+                return
+            }
 
             let report = await downloads.downloadAll(batch)
             requested += report.accepted + report.failed
             waitingForWifi += report.waitingForWifi
+            if report.wasCancelled || Task.isCancelled {
+                outcome = "Stopped after requesting \(requested) episodes. Active transfers continue."
+                return
+            }
             if report.waitingForWifi > 0 {
                 outcome = "Waiting for Wi-Fi: \(waitingForWifi) requests; \(ids.count - index) episodes have not been requested yet."
                 return
@@ -318,7 +356,19 @@ struct PodcastDownloadAllView: View {
 
             // Wait for this bounded group before asking for another. A healthy
             // slow transfer is not a stall; cancellation remains explicit.
+            let completedBeforeBatch = completed
+            let failedBeforeBatch = failed
+            func updateBatchProgress() {
+                let progress = PodcastDownloadBatchProgress.current(
+                    statuses: batch.map(\.downloadStatus),
+                    completedBeforeBatch: completedBeforeBatch,
+                    failedBeforeBatch: failedBeforeBatch
+                )
+                completed = progress.completed
+                failed = progress.failed
+            }
             while batch.contains(where: { $0.downloadStatus == .downloading }) {
+                updateBatchProgress()
                 if Task.isCancelled {
                     outcome = "Stopped after requesting \(requested) episodes. Active transfers continue."
                     return
@@ -343,8 +393,7 @@ struct PodcastDownloadAllView: View {
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
-            completed += batch.filter { $0.downloadStatus == .downloaded }.count
-            failed += batch.filter { $0.downloadStatus == .failed || $0.downloadStatus == .none }.count
+            updateBatchProgress()
             await Task.yield()
         }
         outcome = "Requested all known eligible episodes. \(completed) available offline; \(failed) failed. Open Download activity to retry failures."
