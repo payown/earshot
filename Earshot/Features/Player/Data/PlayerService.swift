@@ -199,9 +199,11 @@ final class PlayerService {
     /// Mark as Unplayed also uses this guard while resetting a loaded item.
     @ObservationIgnored private var userSeekGeneration = 0
     @ObservationIgnored private var pendingUserSeekTarget: Double?
+    @ObservationIgnored private var pendingMarkUnplayedZeroReset = false
     #if DEBUG
     /// Holds the AVPlayer seek in the race regression; normal builds use AVPlayer.
     @ObservationIgnored var markUnplayedResetSeekForTesting: ((@escaping (Bool) -> Void) -> Void)?
+    @ObservationIgnored var markUnplayedResetSeekActualForTesting: Double?
     func deliverPlaybackTickForTesting(_ seconds: Double) {
         handleTick(currentSeconds: seconds)
     }
@@ -1425,6 +1427,10 @@ final class PlayerService {
     }
 
     func resume() {
+        // An explicit remote Play or VoiceOver Magic Tap supersedes a pending
+        // show-order start, while an established show run survives ordinary
+        // pause/resume and internal automatic transitions.
+        userMediaAttemptGeneration &+= 1
         automaticPlaybackStoppedByTimer = false
         resume(providesStartHaptic: true)
     }
@@ -1484,6 +1490,9 @@ final class PlayerService {
     private func resumeImmediately(providesStartHaptic: Bool) {
         recordPlaybackDiagnostic("resume.begin")
         guard hasLoadedContent else { return }
+        if retryPendingMarkUnplayedZeroBeforeResume(providesStartHaptic: providesStartHaptic) {
+            return
+        }
         if let episode = currentEpisode,
            rewindOnFirstRestoredResumeID == episode.persistentModelID {
             rewindOnFirstRestoredResumeID = nil
@@ -1524,6 +1533,10 @@ final class PlayerService {
     }
 
     private func installResolvedURLForLoadedEpisode(_ url: URL) {
+        // The old item's pending zero-seek completion cannot acknowledge the
+        // resolved replacement. Its generation and tick suppression belong to
+        // the old item only.
+        invalidatePendingUserSeek()
         let item = makePlayerItem(url: url)
         player.replaceCurrentItem(with: item)
         observeCurrentItem(item)
@@ -1535,6 +1548,12 @@ final class PlayerService {
         currentPlaybackURL = url
         currentMediaResolutionComplete = true
     }
+
+    #if DEBUG
+    func installResolvedURLForLoadedEpisodeForTesting(_ url: URL) {
+        installResolvedURLForLoadedEpisode(url)
+    }
+    #endif
 
     func pause() {
         userMediaAttemptGeneration &+= 1
@@ -1759,6 +1778,7 @@ final class PlayerService {
 
         userSeekGeneration &+= 1
         let generation = userSeekGeneration
+        pendingMarkUnplayedZeroReset = false
         pendingUserSeekTarget = clamped
         player.currentItem?.cancelPendingSeeks()
 
@@ -1821,6 +1841,7 @@ final class PlayerService {
     ) {
         guard generation == userSeekGeneration else { return }
         pendingUserSeekTarget = nil
+        pendingMarkUnplayedZeroReset = false
 
         let playerPosition = player.currentTime().seconds
         let settledPosition: Double
@@ -1850,7 +1871,62 @@ final class PlayerService {
         guard pendingUserSeekTarget != nil else { return }
         userSeekGeneration &+= 1
         pendingUserSeekTarget = nil
+        pendingMarkUnplayedZeroReset = false
         player.currentItem?.cancelPendingSeeks()
+    }
+
+    /// A failed or imprecise mark-unplayed reset must not leave playback running
+    /// with ticks suppressed forever. A genuine resume retries the zero seek and
+    /// starts audio only after that same item acknowledges a near-zero landing.
+    /// This seek is transport reconciliation: it does not publish a new local
+    /// listening position or Cloud handoff.
+    private func retryPendingMarkUnplayedZeroBeforeResume(providesStartHaptic: Bool) -> Bool {
+        guard pendingMarkUnplayedZeroReset, pendingUserSeekTarget == 0,
+              let item = player.currentItem,
+              let episodeID = currentEpisode?.persistentModelID else { return false }
+        userSeekGeneration &+= 1
+        let generation = userSeekGeneration
+        item.cancelPendingSeeks()
+        let completion: (Bool) -> Void = { [weak self, weak item] finished in
+            Task { @MainActor [weak self, weak item] in
+                guard let self, let item,
+                      self.userSeekGeneration == generation,
+                      self.currentEpisode?.persistentModelID == episodeID,
+                      self.player.currentItem === item,
+                      self.pendingUserSeekTarget == 0 else { return }
+                let actual = self.markUnplayedResetActualSeconds()
+                guard Self.markUnplayedZeroSeekSettled(finished: finished, actual: actual) else {
+                    Announcer.announce("Could not restart at the beginning. Try Play again.")
+                    return
+                }
+                self.pendingUserSeekTarget = nil
+                self.pendingMarkUnplayedZeroReset = false
+                self.resumeImmediately(providesStartHaptic: providesStartHaptic)
+            }
+        }
+        #if DEBUG
+        if let markUnplayedResetSeekForTesting {
+            markUnplayedResetSeekForTesting(completion)
+        } else {
+            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero,
+                        completionHandler: completion)
+        }
+        #else
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero,
+                    completionHandler: completion)
+        #endif
+        return true
+    }
+
+    static func markUnplayedZeroSeekSettled(finished: Bool, actual: Double) -> Bool {
+        finished && actual.isFinite && abs(actual) < 1
+    }
+
+    private func markUnplayedResetActualSeconds() -> Double {
+        #if DEBUG
+        if let markUnplayedResetSeekActualForTesting { return markUnplayedResetSeekActualForTesting }
+        #endif
+        return player.currentTime().seconds
     }
 
     // MARK: Private — rate
@@ -2983,6 +3059,7 @@ final class PlayerService {
         userSeekGeneration &+= 1
         let generation = userSeekGeneration
         pendingUserSeekTarget = 0
+        pendingMarkUnplayedZeroReset = true
         guard let item = player.currentItem else { return }
         item.cancelPendingSeeks()
         currentPositionSeconds = 0
@@ -2999,11 +3076,12 @@ final class PlayerService {
                       self.userSeekGeneration == generation,
                       self.currentEpisode?.persistentModelID == id,
                       self.player.currentItem === item else { return }
-                let actual = self.player.currentTime().seconds
+                let actual = self.markUnplayedResetActualSeconds()
                 // An interrupted or implausible seek stays suppressed until a
                 // new deliberate seek or item replacement supersedes it.
-                guard finished, actual.isFinite, abs(actual) < 1 else { return }
+                guard Self.markUnplayedZeroSeekSettled(finished: finished, actual: actual) else { return }
                 self.pendingUserSeekTarget = nil
+                self.pendingMarkUnplayedZeroReset = false
             }
         }
         #if DEBUG
@@ -3217,6 +3295,10 @@ final class PlayerService {
         to episode: Episode
     ) {
         guard let snapshot = eligibleFetchedHandoff(fetched, for: episode) else { return }
+        // An eligible newer peer place supersedes any old item's in-flight
+        // local seek, including an explicit Mark Unplayed zero reset. Without
+        // this, resume would retry that stale zero after accepting the peer.
+        invalidatePendingUserSeek()
         let position = snapshot.positionSeconds
         let wasRewind = position < episode.positionSeconds
         automaticResumeRewind = nil
@@ -3232,6 +3314,12 @@ final class PlayerService {
         _ = saveContext(peerPlaceEvent: handoffPlaceEvent(snapshot, for: episode, isReset: wasRewind))
         applyRate()
     }
+
+    #if DEBUG
+    func applyFetchedHandoffForTesting(_ snapshot: PlaybackHandoffSnapshot, to episode: Episode) {
+        applyFetchedHandoff(snapshot, to: episode)
+    }
+    #endif
 
     private func handoffPlaceEvent(
         _ snapshot: PlaybackHandoffSnapshot, for episode: Episode, isReset: Bool

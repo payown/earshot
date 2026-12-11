@@ -115,6 +115,37 @@ final class FolderRepositoryTests: XCTestCase {
         XCTAssertEqual(created.path, "Parent › New")
     }
 
+    func testCreateAndFileResolvesLargeSelectionInBatchesWithoutChangingOrder() throws {
+        let ctx = TestStore.freshContext()
+        let repo = FolderRepository(context: ctx)
+        let podcasts = (0..<215).map { makePodcast(ctx, "Bulk \($0)") }
+        let episodes = podcasts.enumerated().map { index, podcast in
+            makeEpisode(ctx, podcast, guid: "bulk-\(index)", pubDate: now)
+        }
+        try ctx.save()
+
+        let chosenPodcasts = Array(podcasts.reversed()) + [podcasts[214]]
+        let chosenEpisodes = Array(episodes.reversed()) + [episodes[214]]
+        let created = try repo.createAndFile(
+            named: "Bulk selection", under: nil, mode: .add,
+            podcasts: chosenPodcasts, episodes: chosenEpisodes
+        )
+
+        let reloaded = ModelContext(TestStore.container)
+        let folders = try reloaded.fetch(FetchDescriptor<PodcastFolder>())
+        let folder = try XCTUnwrap(folders.first { $0.persistentModelID == created.id })
+        let podcastMemberships = try reloaded.fetch(FetchDescriptor<FolderMembership>())
+            .filter { $0.folder?.persistentModelID == folder.persistentModelID }
+            .sorted { $0.sortOrder < $1.sortOrder }
+        let episodeMemberships = try reloaded.fetch(FetchDescriptor<EpisodeFolderMembership>())
+            .filter { $0.folder?.persistentModelID == folder.persistentModelID }
+            .sorted { $0.sortOrder < $1.sortOrder }
+        XCTAssertEqual(podcastMemberships.map { $0.podcast?.title },
+                       podcasts.reversed().map(\.title))
+        XCTAssertEqual(episodeMemberships.map { $0.episode?.guid },
+                       episodes.reversed().map(\.guid))
+    }
+
     func testCreateAndFileRejectsDeletedParentWithoutRootFallback() throws {
         let ctx = TestStore.freshContext()
         let repo = FolderRepository(context: ctx)

@@ -12,6 +12,33 @@ import UserNotifications
 @MainActor
 final class DownloadManagerTests: XCTestCase {
 
+    func testDownloadAllDurationTotalSaturatesWithoutTrapping() {
+        XCTAssertEqual(PodcastDownloadDurationTotal.adding(Int.max, to: 0), Int64.max)
+        XCTAssertEqual(PodcastDownloadDurationTotal.adding(1, to: Int64.max), Int64.max)
+        XCTAssertEqual(PodcastDownloadDurationTotal.adding(-1, to: 7), 7)
+    }
+
+    func testDownloadBudgetHandlesExtremeReservationsWithoutUnderflow() {
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: 0, activeCount: Int.max, durations: [3600]
+        ), 0)
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: Int64.max, activeCount: Int.max, durations: [3600]
+        ), 0)
+    }
+
+    func testDownloadAllProgressShowsCompletedItemsWhileOneTransferRemainsSlow() {
+        let statuses = Array(repeating: DownloadStatus.downloaded, count: 49)
+            + [.downloading]
+        XCTAssertEqual(PodcastDownloadBatchProgress.current(
+            statuses: statuses, completedBeforeBatch: 3, failedBeforeBatch: 1
+        ), PodcastDownloadBatchProgress(completed: 52, failed: 1))
+        XCTAssertEqual(PodcastDownloadBatchProgress.current(
+            statuses: Array(repeating: .downloaded, count: 50),
+            completedBeforeBatch: 3, failedBeforeBatch: 1
+        ), PodcastDownloadBatchProgress(completed: 53, failed: 1))
+    }
+
     func testPodcastDownloadBudgetReservesSpaceForBatchAndExistingTransfers() {
         let mib: Int64 = 1024 * 1024
         XCTAssertEqual(PodcastDownloadStorageBudget.allowance(

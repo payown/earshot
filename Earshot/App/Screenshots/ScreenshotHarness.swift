@@ -26,6 +26,10 @@ enum ScreenshotScreen: String {
 enum ScreenshotHarness {
     static let feedRetryFetcher = FeedRetryScreenshotFeed()
 
+    static var isPreviewPagingTest: Bool {
+        isSeeding && CommandLine.arguments.contains("-previewPagingTest")
+    }
+
     static var isFolderRunTest: Bool { isSeeding && CommandLine.arguments.contains("-folderRunTest") }
 
     static var isSeeding: Bool {
@@ -206,6 +210,43 @@ enum ScreenshotHarness {
         var descriptor = FetchDescriptor<Episode>(predicate: #Predicate { $0.guid == guid })
         descriptor.fetchLimit = 1
         return (try? context.fetch(descriptor))?.first
+    }
+}
+
+/// A stable 100-result category and a 120-episode preview for the real
+/// Discover → category → preview pagination UI path. Neither request uses
+/// Apple's changing charts or a publisher's live feed.
+struct PreviewPagingCategoryFetcher: ApplePodcastCategoryFetching {
+    func topPodcasts(categoryID: String, storefront: String, limit: Int) async -> DirectorySearchOutcome {
+        .results((0..<100).map { index in
+            let title = index == 49 ? "Preview paging show" : "Fixture show \(index)"
+            return PodcastSearchResult(
+                id: "https://preview-paging.test/\(index)",
+                title: title,
+                author: nil,
+                artworkURL: nil,
+                feedURL: "https://preview-paging.test/\(index)"
+            )
+        })
+    }
+}
+
+struct PreviewPagingFeedFetcher: FeedFetching {
+    func fetch(_ urlString: String) async throws -> ParsedFeed {
+        ParsedFeed(
+            title: "Preview paging show", artworkURL: nil, description: nil,
+            author: nil, websiteURL: nil, language: nil, category: nil,
+            episodes: (0..<120).map { index in
+                ParsedEpisode(
+                    guid: "preview-\(index)", title: "Preview episode \(index)",
+                    audioURL: "https://preview-paging.test/audio/\(index).mp3",
+                    description: nil,
+                    pubDate: Date(timeIntervalSince1970: Double(1_700_000_000 + index)),
+                    durationSeconds: 60, artworkURL: nil, episodeNumber: nil,
+                    seasonNumber: nil, chapterURL: nil, transcriptURL: nil
+                )
+            }
+        )
     }
 }
 

@@ -1,9 +1,41 @@
 import XCTest
 import SwiftData
+import Synchronization
 @testable import Earshot
 
 @MainActor
 final class AppSettingsStoreTests: XCTestCase {
+    func testPodcastDownloadPolicyChangeNotifiesExactShowForOtherWindow() throws {
+        let context = TestStore.freshContext()
+        let store = AppSettingsStore(context: context)
+        let drama = "https://example.com/drama.xml"
+        let news = "https://example.com/news.xml"
+        store.setPodcastDownloadPolicy(.useGlobal, forFeedURL: drama)
+        let otherWindow = AppSettingsStore(context: ModelContext(context.container))
+        XCTAssertEqual(otherWindow.podcastDownloadPolicy(forFeedURL: drama), .useGlobal)
+        let observedKeys = Mutex<[String]>([])
+        let token = NotificationCenter.default.addObserver(
+            forName: .earshotPodcastDownloadPolicyDidChange,
+            object: nil,
+            queue: nil
+        ) { notification in
+            if let key = notification.object as? String {
+                observedKeys.withLock { $0.append(key) }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        store.setPodcastDownloadPolicy(.streamOnDemand, forFeedURL: drama)
+        store.setPodcastDownloadPolicy(.useGlobal, forFeedURL: news)
+
+        XCTAssertEqual(observedKeys.withLock { $0 }, [
+            SettingsKey.podcastDownloadPolicy(feedURL: drama),
+            SettingsKey.podcastDownloadPolicy(feedURL: news),
+        ])
+        XCTAssertEqual(otherWindow.podcastDownloadPolicy(forFeedURL: drama), .streamOnDemand)
+        XCTAssertEqual(otherWindow.podcastDownloadPolicy(forFeedURL: news), .useGlobal)
+    }
+
     func testCountControlOffPreservesPreferredCountForGlobalPolicy() throws {
         let context = TestStore.freshContext()
         let settings = SettingsStore()

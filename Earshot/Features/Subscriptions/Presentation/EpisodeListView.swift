@@ -77,6 +77,8 @@ struct EpisodeListView: View {
     /// touches the potentially 45,000-row `podcast.episodes` inverse.
     @State private var episodeList: EpisodeListDataSource?
     @State private var isStartingShowPlayback = false
+    @State private var showPlaybackStartTask: Task<Void, Never>?
+    @State private var showPlaybackStartID = UUID()
     @State private var queuedEpisodeIDs: Set<PersistentIdentifier> = []
     @State private var queueMembershipTask: Task<Void, Never>?
     @State private var queueMembershipRequest = UUID()
@@ -350,6 +352,10 @@ struct EpisodeListView: View {
         }
         .onDisappear {
             isEpisodeListVisible = false
+            showPlaybackStartTask?.cancel()
+            showPlaybackStartTask = nil
+            showPlaybackStartID = UUID()
+            isStartingShowPlayback = false
             queueMembershipTask?.cancel()
             partialCompletionTask?.cancel()
             episodeList?.cancelPendingLoad()
@@ -978,14 +984,23 @@ struct EpisodeListView: View {
         let capturedSearch = searchText
         let mediaGeneration = player.userMediaAttemptGeneration
         let source = ensureEpisodeList()
+        let startID = UUID()
+        showPlaybackStartID = startID
         isStartingShowPlayback = true
-        Task { @MainActor in
-            defer { isStartingShowPlayback = false }
+        showPlaybackStartTask = Task { @MainActor in
+            defer {
+                if showPlaybackStartID == startID {
+                    isStartingShowPlayback = false
+                    showPlaybackStartTask = nil
+                }
+            }
             do {
                 let ids = try await source.orderedMatchingEpisodeIDs(
                     filter: capturedFilter, sort: capturedSort, searchText: capturedSearch
                 )
-                guard !podcast.isDeleted, filter == capturedFilter,
+                guard !Task.isCancelled, isEpisodeListVisible,
+                      showPlaybackStartID == startID,
+                      !podcast.isDeleted, filter == capturedFilter,
                       sortOrder == capturedSort, searchText == capturedSearch,
                       episodeList === source,
                       player.userMediaAttemptGeneration == mediaGeneration else { return }
@@ -996,8 +1011,13 @@ struct EpisodeListView: View {
                 if player.playInShowOrder(ids) {
                     Announcer.announce("Playing \(ids.count) episodes in this order")
                 }
+            } catch is CancellationError {
+                return
             } catch {
-                Announcer.announce("Could not load the show playback order")
+                if !Task.isCancelled, isEpisodeListVisible,
+                   showPlaybackStartID == startID {
+                    Announcer.announce("Could not load the show playback order")
+                }
             }
         }
     }

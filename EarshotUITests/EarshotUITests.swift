@@ -612,9 +612,15 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Technically Working"].waitForExistence(timeout: 5),
                       "Ordinary touch must still open the podcast")
         app.buttons["Podcast settings"].firstMatch.tap()
-        // The first two switches are Auto Queue and Inbox, then notifications.
-        // On this iOS build SwiftUI exposes the latter switch without its Text label.
-        XCTAssertEqual(app.switches.element(boundBy: 2).value as? String, "1")
+        XCTAssertTrue(app.navigationBars["Podcast Settings"].waitForExistence(timeout: 5))
+        // The Form virtualizes distant rows. A fixed switch index can be absent
+        // until the notifications section scrolls into the accessibility tree.
+        let notifications = app.staticTexts["New Episode Notifications"].firstMatch
+        for _ in 0..<16 where !notifications.isHittable { app.swipeUp() }
+        XCTAssertTrue(notifications.isHittable, app.debugDescription)
+        let notificationToggle = app.switches.firstMatch
+        XCTAssertTrue(notificationToggle.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(notificationToggle.value as? String, "1")
     }
 
     func testPodcastPartiallyPlayedFilterKeepsOneRowStopAndCanShowAll() {
@@ -1376,6 +1382,27 @@ final class EarshotUITests: XCTestCase {
             format: "label BEGINSWITH %@", "Mini player, "
         )).firstMatch
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    func testLeavingShowCancelsPendingPlayInThisOrder() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshotSeed", "-screenshotScreen", "episodeList", "-heldShowOrderUITest"
+        ]
+        app.launch()
+        let playOrder = app.buttons["show.playInThisOrder"]
+        XCTAssertTrue(playOrder.waitForExistence(timeout: 15), app.debugDescription)
+        playOrder.tap()
+        let back = app.navigationBars.buttons["Library"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 5))
+        // The controlled membership read would finish after the navigation.
+        // No show run may start once this screen has left the navigation stack.
+        let miniPlayer = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Mini player, "
+        )).firstMatch
+        XCTAssertFalse(miniPlayer.waitForExistence(timeout: 4), app.debugDescription)
     }
 
     func testKeepFinishedQueuePreference() {
@@ -2474,7 +2501,7 @@ final class EarshotUITests: XCTestCase {
 
     func testUnfollowedPreviewPageExpansionKeepsBackAvailable() {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library"]
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-previewPagingTest"]
         app.launch()
         app.buttons["Discover podcasts"].firstMatch.tap()
         app.buttons["Browse categories"].firstMatch.tap()
@@ -2484,12 +2511,13 @@ final class EarshotUITests: XCTestCase {
         for _ in 0..<5 where !loadMore.exists { app.swipeUp() }
         XCTAssertTrue(loadMore.waitForExistence(timeout: 30), app.debugDescription)
         loadMore.tap()
-        app.swipeUp()
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", ", ")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Preview paging show")).firstMatch
+        for _ in 0..<12 where !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.isHittable, app.debugDescription)
         let rowLabel = row.label
 
         row.tap()
+        XCTAssertTrue(app.navigationBars["Preview paging show"].waitForExistence(timeout: 10), app.debugDescription)
         let back = app.buttons["BackButton"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(back.isHittable, app.debugDescription)
