@@ -217,6 +217,164 @@ final class FolderRepository {
         return folder
     }
 
+    enum CreationError: LocalizedError, Equatable {
+        case emptyName
+        case missingParent
+        case missingSelection
+
+        var errorDescription: String? {
+            switch self {
+            case .emptyName: "Enter a folder name before creating it."
+            case .missingParent: "The selected parent folder is no longer available. Choose another destination."
+            case .missingSelection: "An item in the selection is no longer available. Reopen the picker and try again."
+            }
+        }
+    }
+
+    struct CreatedFolder {
+        let id: PersistentIdentifier
+        let path: String
+        let spokenPath: String
+        let ancestorIDs: [PersistentIdentifier]
+    }
+
+    /// Creates a folder and, when requested, files the selection in one save.
+    /// A dedicated context isolates this transaction from unrelated unsaved UI
+    /// edits. Resolve every selected model and the parent from durable IDs before
+    /// mutating; a deleted destination never silently becomes a top-level folder.
+    @discardableResult
+    func createAndFile(
+        named name: String,
+        under parentID: PersistentIdentifier?,
+        mode: FolderPickMode?,
+        podcasts: [Podcast] = [],
+        episodes: [Episode] = [],
+        saveOperation: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws -> CreatedFolder {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw CreationError.emptyName }
+
+        let transaction = ModelContext(context.container)
+        transaction.autosaveEnabled = false
+
+        let allFolders = try transaction.fetch(FetchDescriptor<PodcastFolder>())
+        let parent = parentID.flatMap { id in
+            allFolders.first { $0.persistentModelID == id }
+        }
+        if parentID != nil && parent == nil { throw CreationError.missingParent }
+
+        // Fetch before mutating. A failed lookup must not turn Move into Add.
+        let podcastIDs = Set(podcasts.map(\.persistentModelID))
+        let episodeIDs = Set(episodes.map(\.persistentModelID))
+        var seenPodcasts = Set<PersistentIdentifier>()
+        let orderedPodcastIDs = podcasts.map(\.persistentModelID).filter {
+            seenPodcasts.insert($0).inserted
+        }
+        var seenEpisodes = Set<PersistentIdentifier>()
+        let orderedEpisodeIDs = episodes.map(\.persistentModelID).filter {
+            seenEpisodes.insert($0).inserted
+        }
+        // A large picker selection used to issue one synchronous fetch per ID.
+        // Resolve bounded groups, then restore the selection's original order.
+        // The single-ID fallback handles SwiftData versions that cannot lower
+        // an identifier-array predicate, as in EpisodeRepository.markAllBatch.
+        var podcastsByID: [PersistentIdentifier: Podcast] = [:]
+        for start in stride(from: 0, to: orderedPodcastIDs.count, by: 100) {
+            let batchIDs = Array(orderedPodcastIDs[start..<min(start + 100, orderedPodcastIDs.count)])
+            let batch: [Podcast]
+            do {
+                batch = try transaction.fetch(FetchDescriptor<Podcast>(
+                    predicate: #Predicate { batchIDs.contains($0.persistentModelID) }
+                ))
+            } catch {
+                batch = try batchIDs.compactMap { id in
+                    var single = FetchDescriptor<Podcast>(predicate: #Predicate {
+                        $0.persistentModelID == id
+                    })
+                    single.fetchLimit = 1
+                    return try transaction.fetch(single).first
+                }
+            }
+            for podcast in batch { podcastsByID[podcast.persistentModelID] = podcast }
+        }
+        let selectedPodcasts = try orderedPodcastIDs.map { id -> Podcast in
+            guard let podcast = podcastsByID[id] else { throw CreationError.missingSelection }
+            return podcast
+        }
+        var episodesByID: [PersistentIdentifier: Episode] = [:]
+        for start in stride(from: 0, to: orderedEpisodeIDs.count, by: 100) {
+            let batchIDs = Array(orderedEpisodeIDs[start..<min(start + 100, orderedEpisodeIDs.count)])
+            let batch: [Episode]
+            do {
+                batch = try transaction.fetch(FetchDescriptor<Episode>(
+                    predicate: #Predicate { batchIDs.contains($0.persistentModelID) }
+                ))
+            } catch {
+                batch = try batchIDs.compactMap { id in
+                    var single = FetchDescriptor<Episode>(predicate: #Predicate {
+                        $0.persistentModelID == id
+                    })
+                    single.fetchLimit = 1
+                    return try transaction.fetch(single).first
+                }
+            }
+            for episode in batch { episodesByID[episode.persistentModelID] = episode }
+        }
+        let selectedEpisodes = try orderedEpisodeIDs.map { id -> Episode in
+            guard let episode = episodesByID[id] else { throw CreationError.missingSelection }
+            return episode
+        }
+        let existingPodcastMemberships: [FolderMembership] =
+            mode == .move && !podcastIDs.isEmpty
+            ? try transaction.fetch(FetchDescriptor<FolderMembership>()) : []
+        let existingEpisodeMemberships: [EpisodeFolderMembership] =
+            mode == .move && !episodeIDs.isEmpty
+            ? try transaction.fetch(FetchDescriptor<EpisodeFolderMembership>()) : []
+
+        let siblings = allFolders.filter {
+            $0.parent?.persistentModelID == parentID
+        }
+        let folder = PodcastFolder(
+            name: trimmed,
+            sortOrder: (siblings.map(\.sortOrder).max() ?? -1) + 1
+        )
+        folder.parent = parent
+        transaction.insert(folder)
+
+        if mode == .move {
+            for membership in existingPodcastMemberships
+            where membership.podcast.map({ podcastIDs.contains($0.persistentModelID) }) == true {
+                transaction.delete(membership)
+            }
+            for membership in existingEpisodeMemberships
+            where membership.episode.map({ episodeIDs.contains($0.persistentModelID) }) == true {
+                transaction.delete(membership)
+            }
+        }
+        if mode != nil {
+            for (index, podcast) in selectedPodcasts.enumerated() where podcast.isFollowed {
+                transaction.insert(FolderMembership(folder: folder, podcast: podcast, sortOrder: index))
+            }
+            for (index, episode) in selectedEpisodes.enumerated() {
+                transaction.insert(EpisodeFolderMembership(folder: folder, episode: episode, sortOrder: index))
+            }
+        }
+
+        do {
+            try saveOperation(transaction)
+            NotificationCenter.default.post(name: .earshotFoldersDidChange, object: nil)
+            return CreatedFolder(
+                id: folder.persistentModelID,
+                path: FolderLogic.pathString(folder),
+                spokenPath: FolderLogic.pathString(folder, separator: ", "),
+                ancestorIDs: FolderLogic.folderPath(folder).dropLast().map(\.persistentModelID)
+            )
+        } catch {
+            transaction.rollback()
+            throw error
+        }
+    }
+
     func rename(_ folder: PodcastFolder, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

@@ -66,6 +66,160 @@ final class FolderRepositoryTests: XCTestCase {
         XCTAssertEqual(folder.name, "Tech")
     }
 
+    func testCreateAndFileNestedAddPreservesOtherMemberships() throws {
+        let ctx = TestStore.freshContext()
+        let repo = FolderRepository(context: ctx)
+        let technology = repo.createFolder(name: "Technology")
+        let accessibility = repo.createSubfolder(named: "Accessibility", under: technology)
+        let other = repo.createFolder(name: "Other")
+        let podcast = makePodcast(ctx, "Show")
+        repo.add(podcast, to: other)
+
+        let created = try repo.createAndFile(
+            named: " Screen Readers ", under: accessibility.persistentModelID,
+            mode: .add, podcasts: [podcast]
+        )
+
+        XCTAssertEqual(created.path,
+                       "Technology › Accessibility › Screen Readers")
+        XCTAssertEqual(Set(repo.folders(containing: podcast).map(\.name)),
+                       ["Other", "Screen Readers"])
+        XCTAssertFalse(ctx.hasChanges)
+
+        let reloaded = ModelContext(TestStore.container)
+        let savedFolders = try reloaded.fetch(FetchDescriptor<PodcastFolder>())
+        let saved = try XCTUnwrap(savedFolders.first { $0.name == "Screen Readers" })
+        XCTAssertEqual(FolderLogic.pathString(saved),
+                       "Technology › Accessibility › Screen Readers")
+    }
+
+    func testCreateAndFileMoveRemovesOtherPodcastAndEpisodeMemberships() throws {
+        let ctx = TestStore.freshContext()
+        let repo = FolderRepository(context: ctx)
+        let old = repo.createFolder(name: "Old")
+        let parent = repo.createFolder(name: "Parent")
+        let podcast = makePodcast(ctx, "Show")
+        let episode = makeEpisode(ctx, podcast, guid: "one", pubDate: now)
+        repo.add(podcast, to: old)
+        repo.addEpisodes([episode], to: old)
+
+        let created = try repo.createAndFile(
+            named: "New", under: parent.persistentModelID,
+            mode: .move, podcasts: [podcast], episodes: [episode]
+        )
+
+        XCTAssertEqual(repo.folders(containing: podcast).map(\.name), ["New"])
+        XCTAssertTrue(repo.episodes(in: old).isEmpty)
+        let newFolder = try XCTUnwrap(repo.folders().first { $0.persistentModelID == created.id })
+        XCTAssertEqual(repo.episodes(in: newFolder).map(\.guid), ["one"])
+        XCTAssertEqual(created.path, "Parent › New")
+    }
+
+    func testCreateAndFileResolvesLargeSelectionInBatchesWithoutChangingOrder() throws {
+        let ctx = TestStore.freshContext()
+        let repo = FolderRepository(context: ctx)
+        let podcasts = (0..<215).map { makePodcast(ctx, "Bulk \($0)") }
+        let episodes = podcasts.enumerated().map { index, podcast in
+            makeEpisode(ctx, podcast, guid: "bulk-\(index)", pubDate: now)
+        }
+        try ctx.save()
+
+        let chosenPodcasts = Array(podcasts.reversed()) + [podcasts[214]]
+        let chosenEpisodes = Array(episodes.reversed()) + [episodes[214]]
+        let created = try repo.createAndFile(
+            named: "Bulk selection", under: nil, mode: .add,
+            podcasts: chosenPodcasts, episodes: chosenEpisodes
+        )
+
+        let reloaded = ModelContext(TestStore.container)
+        let folders = try reloaded.fetch(FetchDescriptor<PodcastFolder>())
+        let folder = try XCTUnwrap(folders.first { $0.persistentModelID == created.id })
+        let podcastMemberships = try reloaded.fetch(FetchDescriptor<FolderMembership>())
+            .filter { $0.folder?.persistentModelID == folder.persistentModelID }
+            .sorted { $0.sortOrder < $1.sortOrder }
+        let episodeMemberships = try reloaded.fetch(FetchDescriptor<EpisodeFolderMembership>())
+            .filter { $0.folder?.persistentModelID == folder.persistentModelID }
+            .sorted { $0.sortOrder < $1.sortOrder }
+        XCTAssertEqual(podcastMemberships.map { $0.podcast?.title },
+                       podcasts.reversed().map(\.title))
+        XCTAssertEqual(episodeMemberships.map { $0.episode?.guid },
+                       episodes.reversed().map(\.guid))
+    }
+
+    func testCreateAndFileRejectsDeletedParentWithoutRootFallback() throws {
+        let ctx = TestStore.freshContext()
+        let repo = FolderRepository(context: ctx)
+        let parent = repo.createFolder(name: "Parent")
+        let staleID = parent.persistentModelID
+        let podcast = makePodcast(ctx, "Show")
+        repo.delete(parent)
+        let before = repo.folders().count
+
+        XCTAssertThrowsError(try repo.createAndFile(
+            named: "Child", under: staleID, mode: .add, podcasts: [podcast]
+        )) { error in
+            XCTAssertEqual(error as? FolderRepository.CreationError, .missingParent)
+        }
+        XCTAssertEqual(repo.folders().count, before)
+        XCTAssertTrue(repo.folders(containing: podcast).isEmpty)
+    }
+
+    func testCreateAndFileAllowsEmptyRootFolderAndRejectsBlankName() throws {
+        let ctx = TestStore.freshContext()
+        let repo = FolderRepository(context: ctx)
+        XCTAssertThrowsError(try repo.createAndFile(
+            named: "  ", under: nil, mode: nil
+        ))
+        XCTAssertTrue(repo.folders().isEmpty)
+
+        let created = try repo.createAndFile(named: "Root", under: nil, mode: nil)
+        XCTAssertEqual(created.ancestorIDs.count, 0)
+        XCTAssertEqual(repo.folders().map(\.name), ["Root"])
+        let root = try XCTUnwrap(repo.folders().first { $0.persistentModelID == created.id })
+        XCTAssertTrue(repo.podcasts(in: root).isEmpty)
+    }
+
+    func testCreateAndFileSaveFailurePreservesUnrelatedEditsAndMoveMemberships() throws {
+        enum ForcedSaveFailure: Error { case rejected }
+        let ctx = TestStore.freshContext()
+        ctx.autosaveEnabled = false
+        let repo = FolderRepository(context: ctx)
+        let old = repo.createFolder(name: "Old")
+        let parent = repo.createFolder(name: "Parent")
+        let podcast = makePodcast(ctx, "Show")
+        let episode = makeEpisode(ctx, podcast, guid: "one", pubDate: now)
+        repo.add(podcast, to: old)
+        repo.addEpisodes([episode], to: old)
+        try ctx.save()
+
+        let unrelated = makePodcast(ctx, "Unrelated")
+        try ctx.save()
+        unrelated.title = "Unsaved edit"
+        XCTAssertTrue(ctx.hasChanges)
+
+        XCTAssertThrowsError(try repo.createAndFile(
+            named: "New", under: parent.persistentModelID,
+            mode: .move, podcasts: [podcast], episodes: [episode],
+            saveOperation: { _ in throw ForcedSaveFailure.rejected }
+        )) { error in
+            XCTAssertTrue(error is ForcedSaveFailure)
+        }
+        XCTAssertEqual(unrelated.title, "Unsaved edit")
+        XCTAssertTrue(ctx.hasChanges)
+        XCTAssertFalse(repo.folders().contains { $0.name == "New" })
+        XCTAssertEqual(repo.folders(containing: podcast).map(\.name), ["Old"])
+        XCTAssertEqual(repo.episodes(in: old).map(\.guid), ["one"])
+
+        let reloaded = ModelContext(TestStore.container)
+        let folders = try reloaded.fetch(FetchDescriptor<PodcastFolder>())
+        XCTAssertFalse(folders.contains { $0.name == "New" })
+        let savedOld = try XCTUnwrap(folders.first { $0.name == "Old" })
+        let memberships = try reloaded.fetch(FetchDescriptor<FolderMembership>())
+        let episodeMemberships = try reloaded.fetch(FetchDescriptor<EpisodeFolderMembership>())
+        XCTAssertEqual(memberships.filter { $0.folder?.persistentModelID == savedOld.persistentModelID }.count, 1)
+        XCTAssertEqual(episodeMemberships.filter { $0.folder?.persistentModelID == savedOld.persistentModelID }.count, 1)
+    }
+
     func testRenameAndDelete() {
         let ctx = TestStore.freshContext()
         let repo = FolderRepository(context: ctx)

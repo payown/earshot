@@ -46,6 +46,7 @@ struct PodcastSettingsView: View {
     /// dismissing it re-evaluates this view's body and the Folders section below
     /// reads back the podcast's current memberships.
     @State private var showingFolderPicker = false
+    @State private var downloadPolicy: PodcastDownloadPolicy = .useGlobal
     @AccessibilityFocusState private var focusedSetting: PodcastSettingsFocus?
 
     init(podcast: Podcast, initialFocus: PodcastSettingsFocus? = nil) {
@@ -164,6 +165,7 @@ struct PodcastSettingsView: View {
                         }
                     }
                     playbackSection
+                    downloadSection
                     queueSection
                     inboxSection
                     episodeFiltersSection
@@ -212,7 +214,18 @@ struct PodcastSettingsView: View {
             .sheet(isPresented: $showingFolderPicker) {
                 PodcastFolderPickerView(podcast: podcast)
             }
-            .onAppear { requestInitialFocus() }
+            .onAppear {
+                downloadPolicy = AppSettingsStore(context: modelContext)
+                    .podcastDownloadPolicy(forFeedURL: podcast.feedURL)
+                requestInitialFocus()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .earshotPodcastDownloadPolicyDidChange)) { notification in
+                guard notification.object as? String == SettingsKey.podcastDownloadPolicy(
+                    feedURL: podcast.feedURL
+                ) else { return }
+                downloadPolicy = AppSettingsStore(context: modelContext)
+                    .podcastDownloadPolicy(forFeedURL: podcast.feedURL)
+            }
         }
     }
 
@@ -245,6 +258,44 @@ struct PodcastSettingsView: View {
     }
 
     // MARK: Sections
+
+    private var downloadPolicyBinding: Binding<PodcastDownloadPolicy> {
+        Binding(
+            get: { downloadPolicy },
+            set: { policy in
+                let store = AppSettingsStore(context: modelContext)
+                let saved = store.podcastDownloadPolicy(forFeedURL: podcast.feedURL)
+                guard policy != saved else {
+                    downloadPolicy = saved
+                    return
+                }
+                store.setPodcastDownloadPolicy(policy, forFeedURL: podcast.feedURL)
+                downloadPolicy = store.podcastDownloadPolicy(forFeedURL: podcast.feedURL)
+            }
+        )
+    }
+
+    private var downloadSection: some View {
+        let effective = downloadPolicy.effectiveLabel(globalCount: settings.autoDownloadCount)
+        return Section {
+            Picker("New episode downloads", selection: downloadPolicyBinding) {
+                Text("Use global setting").tag(PodcastDownloadPolicy.useGlobal)
+                Text("Stream on demand").tag(PodcastDownloadPolicy.streamOnDemand)
+                Text("Automatically download new episodes")
+                    .tag(PodcastDownloadPolicy.automaticallyDownload)
+            }
+            .accessibilityValue(
+                downloadPolicy == .useGlobal
+                    ? "Use global setting. Currently: \(effective)"
+                    : effective
+            )
+            Text("Effective setting: \(effective)")
+        } header: {
+            Text("Downloads").accessibilityAddTraits(.isHeader)
+        } footer: {
+            Text("This device uses this setting for new episodes found during feed refresh. Changing it does not download the back catalog or remove saved audio. Auto-download queued episodes in global Downloads settings is separate and may still save queued episodes from this show. Wi-Fi-only still applies.")
+        }
+    }
 
     private var playbackSection: some View {
         return Section {

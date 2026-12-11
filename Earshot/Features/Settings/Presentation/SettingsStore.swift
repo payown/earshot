@@ -67,6 +67,7 @@ final class SettingsStore {
 
     // Inbox
     var inboxOptInOnly: Bool = SettingsDefault.inboxOptInOnly { didSet { persist { $0.setBool(inboxOptInOnly, for: SettingsKey.inboxOptInOnly) } } }
+    var askWhereToFileNewPodcasts: Bool = SettingsDefault.askWhereToFileNewPodcasts { didSet { persist { $0.setBool(askWhereToFileNewPodcasts, for: SettingsKey.askWhereToFileNewPodcasts) } } }
     /// Number of most-recent episodes seeded into the inbox when a new podcast is
     /// added. 0 = none; ``SettingsDefault/inboxDefaultCountAll`` (-1) = all.
     var inboxDefaultCount: Int = SettingsDefault.inboxDefaultCount { didSet { persist { $0.setInt(inboxDefaultCount, for: SettingsKey.inboxDefaultCount) } } }
@@ -76,7 +77,17 @@ final class SettingsStore {
     var downloadCompletionNotifications: Bool = SettingsDefault.downloadCompletionNotifications { didSet { persist { $0.setBool(downloadCompletionNotifications, for: SettingsKey.downloadCompletionNotifications) } } }
     var deleteDownloadAfterPlayed: Bool = SettingsDefault.deleteDownloadAfterPlayed { didSet { persist { $0.setBool(deleteDownloadAfterPlayed, for: SettingsKey.deleteDownloadAfterPlayed) } } }
     var autoDownloadQueued: Bool = SettingsDefault.autoDownloadQueued { didSet { persist { $0.setBool(autoDownloadQueued, for: SettingsKey.autoDownloadQueued) } } }
-    var autoDownloadCount: Int = SettingsDefault.autoDownloadCount { didSet { persist { $0.setInt(autoDownloadCount, for: SettingsKey.autoDownloadCount) } } }
+    var autoDownloadCount: Int = SettingsDefault.autoDownloadCount {
+        didSet {
+            persist { store in
+                store.setInt(autoDownloadCount, for: SettingsKey.autoDownloadCount)
+                let preferred = autoDownloadCount > 0 ? autoDownloadCount : oldValue
+                if preferred > 0 {
+                    store.setInt(preferred, for: SettingsKey.preferredAutoDownloadCount)
+                }
+            }
+        }
+    }
     var historyRetentionDays: Int = SettingsDefault.historyRetentionDays { didSet { persist { $0.setInt(historyRetentionDays, for: SettingsKey.historyRetentionDays) } } }
 
     // Stats
@@ -162,6 +173,10 @@ final class SettingsStore {
         assignIfChanged(\.accentColor, store.accentChoice())
         assignIfChanged(\.layoutDensity, store.layoutDensity())
         assignIfChanged(\.inboxOptInOnly, store.bool(SettingsKey.inboxOptInOnly, default: SettingsDefault.inboxOptInOnly))
+        assignIfChanged(\.askWhereToFileNewPodcasts, store.bool(
+            SettingsKey.askWhereToFileNewPodcasts,
+            default: SettingsDefault.askWhereToFileNewPodcasts
+        ))
         assignIfChanged(\.inboxDefaultCount, store.inboxDefaultCount())
         assignIfChanged(\.wifiOnlyDownloads, store.bool(SettingsKey.wifiOnlyDownloads, default: SettingsDefault.wifiOnlyDownloads))
         assignIfChanged(\.downloadCompletionNotifications, store.bool(

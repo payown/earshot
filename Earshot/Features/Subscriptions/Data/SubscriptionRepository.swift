@@ -253,7 +253,8 @@ final class SubscriptionRepository {
     /// recent episodes without flooding the inbox.
     ///
     /// If a `downloader` was provided at init, auto-downloads the N most recent
-    /// episodes where N = the global `autoDownloadCount` setting (default 3).
+    /// episodes according to this show's effective download policy. The global
+    /// default is stream on demand (count 0); saved nonzero counts are kept.
     /// Download failures are logged and do not roll back the subscription.
     ///
     /// The feed fetch, RSS parse, per-episode inserts, and save all run on
@@ -396,17 +397,15 @@ final class SubscriptionRepository {
         // No read-only check needed here (#635): the cap gate above already threw
         // before this point when a non-entitled user was at/over the limit, so a
         // freshly-created podcast can never itself be read-only at creation time.
-        // Auto-download the N most recent episodes (global setting; 0 = off). The
+        // Auto-download the N most recent episodes (effective show policy; 0 = off). The
         // downloader is @MainActor and needs main-context `Episode`s, so re-fetch
         // the inserted episodes by ID HERE (never inside the actor), sort newest
         // first, and enqueue the top N. Errors from individual downloads are
         // swallowed -- the download manager already logs and marks the episode
         // .failed -- and never roll back the subscription.
         if let downloader, !result.episodeIDs.isEmpty {
-            let count = AppSettingsStore(context: context).int(
-                SettingsKey.autoDownloadCount,
-                default: SettingsDefault.autoDownloadCount
-            )
+            let count = AppSettingsStore(context: context)
+                .effectiveAutoDownloadCount(forFeedURL: podcast.feedURL)
             if count > 0 {
                 let toDownload = result.episodeIDs
                     .compactMap { episode(forPersistentID: $0) }
@@ -1083,8 +1082,8 @@ extension SubscriptionRepository {
         }
     }
 
-    /// Auto-downloads the N most recent episodes (global `autoDownloadCount`; 0 =
-    /// off) for each episode-ID set, re-fetching them on the MAIN context (the
+    /// Auto-downloads the N most recent episodes according to each show's
+    /// effective policy for each episode-ID set, re-fetching on MAIN (the
     /// downloader is @MainActor and needs main-context `Episode`s). Used by the bulk
     /// OPML path to run auto-download ONCE at the end rather than per feed. No-op
     /// when no downloader was injected — preserving the OPML path's existing
@@ -1096,11 +1095,7 @@ extension SubscriptionRepository {
     /// nil` (the default) means the cap isn't enforced at this call site.
     func autoDownloadRecent(episodeIDsPerPodcast: [[PersistentIdentifier]]) async {
         guard let downloader, !episodeIDsPerPodcast.isEmpty else { return }
-        let count = AppSettingsStore(context: context).int(
-            SettingsKey.autoDownloadCount,
-            default: SettingsDefault.autoDownloadCount
-        )
-        guard count > 0 else { return }
+        let settings = AppSettingsStore(context: context)
 
         var readOnlyIDs: Set<PersistentIdentifier> = []
         if let isEntitled, !isEntitled {
@@ -1110,8 +1105,21 @@ extension SubscriptionRepository {
         }
 
         for episodeIDs in episodeIDsPerPodcast where !episodeIDs.isEmpty {
-            let toDownload = episodeIDs
-                .compactMap { episode(forPersistentID: $0) }
+            // A stream-only show needs only one episode to identify its feed.
+            // Defer materializing the remaining main-context rows until policy
+            // actually permits a download.
+            var firstEpisode: Episode?
+            for id in episodeIDs {
+                if let episode = episode(forPersistentID: id) {
+                    firstEpisode = episode
+                    break
+                }
+            }
+            guard let feedURL = firstEpisode?.podcast?.feedURL else { continue }
+            let count = settings.effectiveAutoDownloadCount(forFeedURL: feedURL)
+            guard count > 0 else { continue }
+            let episodes = episodeIDs.compactMap { episode(forPersistentID: $0) }
+            let toDownload = episodes
                 .filter { episode in
                     guard let podcastID = episode.podcast?.persistentModelID else { return true }
                     return !readOnlyIDs.contains(podcastID)

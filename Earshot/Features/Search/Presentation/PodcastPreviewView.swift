@@ -452,9 +452,14 @@ struct PodcastPreviewView: View {
                     // .screenChanged utterance would otherwise preempt it — the
                     // presentation-side mirror of the picker's own 0.5s post-dismiss
                     // deferral. The picker announces its own outcome.
-                    if FolderLogic.shouldOfferSubscribeToFolder(existingFolderCount: folders.count) {
+                    if FolderLogic.shouldOfferSubscribeToFolder(
+                        existingFolderCount: folders.count,
+                        askWhereToFile: settings.askWhereToFileNewPodcasts
+                    ) {
                         try? await Task.sleep(for: .milliseconds(600))
-                        subscribeFolderPick = .podcast(podcast, mode: .add)
+                        if !Task.isCancelled && settings.askWhereToFileNewPodcasts {
+                            subscribeFolderPick = .podcast(podcast, mode: .add)
+                        }
                     }
                 } catch {
                     AppLog.networking.error(
