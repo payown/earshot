@@ -200,6 +200,8 @@ final class PlayerService {
     @ObservationIgnored private var userSeekGeneration = 0
     @ObservationIgnored private var pendingUserSeekTarget: Double?
     @ObservationIgnored private var pendingMarkUnplayedZeroReset = false
+    /// A pause supersedes a pending Play that is waiting for a zero-seek retry.
+    @ObservationIgnored private var resumeIntentGeneration = 0
     #if DEBUG
     /// Holds the AVPlayer seek in the race regression; normal builds use AVPlayer.
     @ObservationIgnored var markUnplayedResetSeekForTesting: ((@escaping (Bool) -> Void) -> Void)?
@@ -1564,6 +1566,7 @@ final class PlayerService {
     }
 
     private func pause(providesPauseHaptic: Bool, folderRunInternal: Bool = false) {
+        resumeIntentGeneration &+= 1
         recordPlaybackDiagnostic("pause.begin")
         if !folderRunInternal { folderRuns.pauseForTransport() }
         // A start may still be fetching a handoff before any item is installed.
@@ -1884,12 +1887,14 @@ final class PlayerService {
         guard pendingMarkUnplayedZeroReset, pendingUserSeekTarget == 0,
               let item = player.currentItem,
               let episodeID = currentEpisode?.persistentModelID else { return false }
+        let resumeGeneration = resumeIntentGeneration
         userSeekGeneration &+= 1
         let generation = userSeekGeneration
         item.cancelPendingSeeks()
         let completion: (Bool) -> Void = { [weak self, weak item] finished in
             Task { @MainActor [weak self, weak item] in
                 guard let self, let item,
+                      self.resumeIntentGeneration == resumeGeneration,
                       self.userSeekGeneration == generation,
                       self.currentEpisode?.persistentModelID == episodeID,
                       self.player.currentItem === item,

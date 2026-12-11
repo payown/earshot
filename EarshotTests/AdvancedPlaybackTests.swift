@@ -21,6 +21,16 @@ private enum ReplaySaveFailureForTest: Error { case injected }
 @MainActor
 final class AdvancedPlaybackTests: XCTestCase {
 
+    private func showRunAudioFixture() throws -> URL {
+        let audio = FileManager.default.temporaryDirectory.appendingPathComponent("show-run-\(UUID().uuidString).wav")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000 * 4))
+        buffer.frameLength = buffer.frameCapacity
+        buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
+        try AVAudioFile(forWriting: audio, settings: format.settings).write(from: buffer)
+        return audio
+    }
+
     func testCustomSpeedsPersistForPodcastAndGlobalScopes() throws {
         let context = TestStore.freshContext()
         let player = PlayerService()
@@ -943,6 +953,60 @@ final class AdvancedPlaybackTests: XCTestCase {
         XCTAssertEqual(try ListeningPlacesEventJournal.read(for: episode, in: context), journal)
         // A fresh tick proves the confirmed retry released suppression while
         // the transport resumes against locally available audio.
+        player.deliverPlaybackTickForTesting(2)
+        XCTAssertEqual(player.currentPositionSeconds, 2)
+    }
+
+    func test_pauseWinsOverDelayedMarkUnplayedZeroRetry() async throws {
+        let context = TestStore.freshContext()
+        let player = PlayerService()
+        var completions: [(Bool) -> Void] = []
+        player.markUnplayedResetSeekForTesting = { completions.append($0) }
+        player.markUnplayedResetSeekActualForTesting = 0
+        player.configure(context: context)
+        let episode = makeEpisode(context, guid: "pause-during-zero-retry")
+        let audio = try showRunAudioFixture()
+        episode.audioURL = audio.absoluteString
+        let podcast = try XCTUnwrap(episode.podcast)
+        episode.isPlayed = true
+        episode.playedAt = Date.now.addingTimeInterval(-120)
+        try context.save()
+        let defaults = UserDefaults.standard
+        let key = DownloadTaskKey.key(feedURL: podcast.feedURL, guid: episode.guid)
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(3, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(Date.now.addingTimeInterval(-60), forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            player.stopAndUnload()
+            try? FileManager.default.removeItem(at: audio)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+
+        player.load(episode)
+        let changed = await EpisodeRepository(context: context).markSelectedUnplayed(
+            in: podcast, ids: [episode.persistentModelID]
+        )
+        XCTAssertEqual(changed, 1)
+        XCTAssertEqual(completions.count, 1)
+        player.resume()
+        XCTAssertEqual(completions.count, 2)
+        player.pause()
+        let journalAfterPause = try ListeningPlacesEventJournal.read(for: episode, in: context)
+        completions[1](true)
+        await Task.yield()
+        XCTAssertFalse(player.isPlaying, "Pause must win over a delayed reset acknowledgement")
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: episode, in: context), journalAfterPause)
+
+        player.resume()
+        XCTAssertEqual(completions.count, 3, "A later deliberate Play retries the pending zero")
+        guard completions.count == 3 else { return }
+        completions[2](true)
+        await Task.yield()
+        XCTAssertTrue(player.isPlaying)
         player.deliverPlaybackTickForTesting(2)
         XCTAssertEqual(player.currentPositionSeconds, 2)
     }
@@ -2018,16 +2082,6 @@ final class AdvancedPlaybackTests: XCTestCase {
         XCTAssertTrue(player.sleepTimer.isActive)
         XCTAssertTrue(episodes.y2.isPlayed)
         XCTAssertFalse(QueueRepository(context: ctx).queue().contains { $0.persistentModelID == episodes.y2.persistentModelID })
-    }
-
-    private func showRunAudioFixture() throws -> URL {
-        let audio = FileManager.default.temporaryDirectory.appendingPathComponent("show-run-\(UUID().uuidString).wav")
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000 * 4))
-        buffer.frameLength = buffer.frameCapacity
-        buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
-        try AVAudioFile(forWriting: audio, settings: format.settings).write(from: buffer)
-        return audio
     }
 
     private func awaitEpisode(_ id: PersistentIdentifier?, in player: PlayerService) async {
