@@ -618,7 +618,14 @@ final class EarshotUITests: XCTestCase {
         let notifications = app.staticTexts["New Episode Notifications"].firstMatch
         for _ in 0..<16 where !notifications.isHittable { app.swipeUp() }
         XCTAssertTrue(notifications.isHittable, app.debugDescription)
-        let notificationToggle = app.switches.firstMatch
+        // The iOS Form exposes a labeled row switch plus an unlabeled nested
+        // switch. Scope to this row so Queue or Inbox toggles cannot satisfy
+        // the assertion if they remain in the virtualized tree.
+        let notificationRow = app.cells.containing(
+            .staticText, identifier: "Notify on new episodes"
+        ).firstMatch
+        XCTAssertTrue(notificationRow.waitForExistence(timeout: 5), app.debugDescription)
+        let notificationToggle = notificationRow.switches.firstMatch
         XCTAssertTrue(notificationToggle.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(notificationToggle.value as? String, "1")
     }
