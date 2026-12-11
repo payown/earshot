@@ -65,6 +65,10 @@ enum SettingsKey {
     /// Whether a successful directory Follow offers to file the new show.
     static let askWhereToFileNewPodcasts = "ask_where_to_file_new_podcasts"
     static let wifiOnlyDownloads = "wifi_only_downloads"
+    /// Device-local retention exception for a deliberate offline batch.
+    static func keepDownloadUntilRemoved(feedURL: String, guid: String) -> String {
+        "keep_download_until_removed_\(FeedURLIdentity.canonical(feedURL))|\(guid)"
+    }
     /// Whether a completed background audio download produces a local
     /// notification. Device-local because iOS notification authorization and
     /// delivery are device-specific. Off by default (#453).

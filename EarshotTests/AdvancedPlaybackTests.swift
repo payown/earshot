@@ -10,6 +10,7 @@ private struct CorrectedMediaFeedStub: FeedFetching {
 }
 
 private enum QueueSaveFailureForTest: Error { case injected }
+private enum ReplaySaveFailureForTest: Error { case injected }
 
 /// Tests for the #373 advanced-playback engine state on ``PlayerService``:
 /// hold-to-fast-forward rate swap and chapter auto-skip toggling / guarding.
@@ -740,6 +741,263 @@ final class AdvancedPlaybackTests: XCTestCase {
         player.load(episode)
         XCTAssertEqual(player.currentPositionSeconds, 125,
                        "A replay tick newer than the completion remains valid crash recovery")
+    }
+
+    func test_markUnplayedDoesNotPersistPreviouslyLoadedEndCheckpointOnReplay() async throws {
+        let context = TestStore.freshContext()
+        try LocalAppSettingIdentity.setValue(
+            "synthetic-phone", for: SettingsKey.listeningPlacesDeviceID, in: context
+        )
+        let player = PlayerService()
+        player.configure(context: context)
+        let episode = makeEpisode(context, guid: "loaded-end-checkpoint")
+        let podcast = try XCTUnwrap(episode.podcast)
+        episode.isPlayed = true
+        episode.positionSeconds = 0
+        episode.playedAt = Date.now.addingTimeInterval(-120)
+        let completionTime = try XCTUnwrap(episode.playedAt)
+        try context.save()
+
+        let defaults = UserDefaults.standard
+        let key = DownloadTaskKey.key(feedURL: podcast.feedURL, guid: episode.guid)
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(18, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(completionTime.addingTimeInterval(60),
+                     forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            player.stopAndUnload()
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+
+        player.load(episode)
+        XCTAssertEqual(player.currentPositionSeconds, 18)
+        let changed = await EpisodeRepository(context: context).markSelectedUnplayed(
+            in: podcast, ids: [episode.persistentModelID]
+        )
+        XCTAssertEqual(changed, 1)
+        XCTAssertEqual(episode.positionSeconds, 0)
+        let place = try ListeningPlacesEventJournal.read(for: episode, in: context)
+        guard case .event(let event) = place else {
+            return XCTFail("The explicit zero needs a durable event")
+        }
+        XCTAssertGreaterThan(event.updatedAt, completionTime.addingTimeInterval(60))
+        player.play(episode)
+        XCTAssertEqual(episode.positionSeconds, 0)
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: episode, in: context), place)
+    }
+
+    func test_pendingMarkUnplayedSeekSuppressesOldTickThroughReplay() async throws {
+        let context = TestStore.freshContext()
+        try LocalAppSettingIdentity.setValue(
+            "synthetic-phone", for: SettingsKey.listeningPlacesDeviceID, in: context
+        )
+        let player = PlayerService()
+        var delayedCompletion: ((Bool) -> Void)?
+        player.markUnplayedResetSeekForTesting = { delayedCompletion = $0 }
+        player.configure(context: context)
+        let episode = makeEpisode(context, guid: "delayed-zero-seek")
+        let podcast = try XCTUnwrap(episode.podcast)
+        episode.isPlayed = true
+        episode.positionSeconds = 0
+        episode.playedAt = Date.now.addingTimeInterval(-120)
+        try context.save()
+        let defaults = UserDefaults.standard
+        let key = DownloadTaskKey.key(feedURL: podcast.feedURL, guid: episode.guid)
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(18, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(Date.now.addingTimeInterval(-60),
+                     forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            player.stopAndUnload()
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+
+        player.load(episode)
+        let changed = await EpisodeRepository(context: context).markSelectedUnplayed(
+            in: podcast, ids: [episode.persistentModelID]
+        )
+        XCTAssertEqual(changed, 1)
+        XCTAssertNotNil(delayedCompletion)
+        let place = try ListeningPlacesEventJournal.read(for: episode, in: context)
+        let projectionCount = Atomic<Int>(0)
+        let token = NotificationCenter.default.addObserver(
+            forName: .earshotEpisodeUserStateDidChange, object: nil, queue: nil
+        ) { _ in projectionCount.wrappingAdd(1, ordering: .relaxed) }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        player.deliverPlaybackTickForTesting(18)
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+        XCTAssertEqual(episode.positionSeconds, 0)
+        XCTAssertEqual(defaults.integer(forKey: PlayerService.LivePositionKey.seconds), 0)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: episode, in: context), place)
+        XCTAssertEqual(projectionCount.load(ordering: .relaxed), 0)
+
+        // Play replaces this very episode's item before the old seek callback.
+        player.play(episode)
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+        XCTAssertEqual(episode.positionSeconds, 0)
+        delayedCompletion?(true)
+        await Task.yield()
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+        XCTAssertEqual(episode.positionSeconds, 0)
+    }
+
+    func test_newerSeekSupersedesPendingMarkUnplayedReset() async throws {
+        let context = TestStore.freshContext()
+        let player = PlayerService()
+        var delayedCompletion: ((Bool) -> Void)?
+        player.markUnplayedResetSeekForTesting = { delayedCompletion = $0 }
+        player.configure(context: context)
+        let episode = makeEpisode(context, guid: "newer-seek-after-zero")
+        let podcast = try XCTUnwrap(episode.podcast)
+        episode.isPlayed = true
+        episode.positionSeconds = 0
+        episode.playedAt = Date.now.addingTimeInterval(-120)
+        try context.save()
+        let defaults = UserDefaults.standard
+        let key = DownloadTaskKey.key(feedURL: podcast.feedURL, guid: episode.guid)
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(18, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(Date.now.addingTimeInterval(-60),
+                     forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            player.stopAndUnload()
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+
+        player.load(episode)
+        let changed = await EpisodeRepository(context: context).markSelectedUnplayed(
+            in: podcast, ids: [episode.persistentModelID]
+        )
+        XCTAssertEqual(changed, 1)
+        XCTAssertNotNil(delayedCompletion)
+        player.seek(to: 7)
+        XCTAssertEqual(episode.positionSeconds, 7)
+        delayedCompletion?(true)
+        await Task.yield()
+        XCTAssertEqual(player.currentPositionSeconds, 7)
+        XCTAssertEqual(episode.positionSeconds, 7)
+        XCTAssertEqual(defaults.integer(forKey: PlayerService.LivePositionKey.seconds), 7)
+    }
+
+    func test_markUnplayedDoesNotRewindDifferentLoadedEpisode() async throws {
+        let context = TestStore.freshContext()
+        let player = PlayerService()
+        player.configure(context: context)
+        let loaded = makeEpisode(context, guid: "loaded-other")
+        let podcast = try XCTUnwrap(loaded.podcast)
+        loaded.positionSeconds = 18
+        let target = makeEpisode(context, guid: "mark-target", podcast: podcast)
+        target.isPlayed = true
+        target.positionSeconds = 0
+        try context.save()
+        defer { player.stopAndUnload() }
+
+        player.load(loaded)
+        XCTAssertEqual(player.currentPositionSeconds, 18)
+        let changed = await EpisodeRepository(context: context).markSelectedUnplayed(
+            in: podcast, ids: [target.persistentModelID]
+        )
+        XCTAssertEqual(changed, 1)
+        XCTAssertEqual(player.currentPositionSeconds, 18)
+        XCTAssertEqual(loaded.positionSeconds, 18)
+        XCTAssertEqual(target.positionSeconds, 0)
+    }
+
+    func test_markUnplayedThenDeliberateSeekKeepsNewerPosition() async throws {
+        let context = TestStore.freshContext()
+        try LocalAppSettingIdentity.setValue(
+            "synthetic-phone", for: SettingsKey.listeningPlacesDeviceID, in: context
+        )
+        let player = PlayerService()
+        player.configure(context: context)
+        let episode = makeEpisode(context, guid: "seek-after-unplayed")
+        let podcast = try XCTUnwrap(episode.podcast)
+        episode.isPlayed = true
+        episode.positionSeconds = 0
+        episode.playedAt = Date.now.addingTimeInterval(-120)
+        try context.save()
+        let key = DownloadTaskKey.key(feedURL: podcast.feedURL, guid: episode.guid)
+        let defaults = UserDefaults.standard
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(18, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(Date.now.addingTimeInterval(-60),
+                     forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            player.stopAndUnload()
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+
+        player.load(episode)
+        let changed = await EpisodeRepository(context: context).markSelectedUnplayed(
+            in: podcast, ids: [episode.persistentModelID]
+        )
+        XCTAssertEqual(changed, 1)
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+        player.seek(to: 7)
+        XCTAssertEqual(episode.positionSeconds, 7)
+        XCTAssertEqual(defaults.integer(forKey: PlayerService.LivePositionKey.seconds), 7)
+        player.play(episode)
+        XCTAssertEqual(player.currentPositionSeconds, 7)
+        XCTAssertEqual(episode.positionSeconds, 7)
+        guard case .event(let event) = try ListeningPlacesEventJournal.read(
+            for: episode, in: context
+        ) else { return XCTFail("The genuine seek must have provenance") }
+        XCTAssertEqual(event.positionMilliseconds, 7_000)
+    }
+
+    func test_failedBatchMarkUnplayedDoesNotResetLoadedPosition() async throws {
+        let context = TestStore.freshContext()
+        let player = PlayerService()
+        player.configure(context: context)
+        let episode = makeEpisode(context, guid: "failed-unplayed-save")
+        let podcast = try XCTUnwrap(episode.podcast)
+        episode.isPlayed = true
+        episode.positionSeconds = 0
+        episode.playedAt = Date.now.addingTimeInterval(-120)
+        try context.save()
+        let defaults = UserDefaults.standard
+        let key = DownloadTaskKey.key(feedURL: podcast.feedURL, guid: episode.guid)
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(18, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(Date.now.addingTimeInterval(-60),
+                     forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            player.stopAndUnload()
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+
+        player.load(episode)
+        let repository = EpisodeRepository(
+            context: context, saveOperation: { _ in throw ReplaySaveFailureForTest.injected }
+        )
+        let changed = await repository.markSelectedUnplayed(
+            in: podcast, ids: [episode.persistentModelID]
+        )
+        XCTAssertEqual(changed, 0)
+        let persisted = try XCTUnwrap(ModelContext(context.container).fetch(
+            FetchDescriptor<Episode>()
+        ).first(where: { $0.guid == episode.guid }))
+        XCTAssertTrue(persisted.isPlayed)
+        XCTAssertEqual(persisted.positionSeconds, 0)
+        XCTAssertEqual(player.currentPositionSeconds, 18)
+        XCTAssertEqual(defaults.integer(forKey: PlayerService.LivePositionKey.seconds), 18)
     }
 
     func test_replayAfterQueueAdvance_doesNotReuseFinishedEpisodesLiveTick() throws {

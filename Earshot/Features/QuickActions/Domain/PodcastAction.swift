@@ -21,6 +21,7 @@ enum PodcastAction: String, CaseIterable, Identifiable, Codable {
     // into exactly the chosen folder. Both open the shared `FolderPickerView`.
     case addToFolder
     case moveToFolder
+    case downloadAll
 
     var id: String { rawValue }
 
@@ -42,6 +43,7 @@ enum PodcastAction: String, CaseIterable, Identifiable, Codable {
         // picker; the filing happens when the user chooses a folder.
         case .addToFolder: return "Add to another folder"
         case .moveToFolder: return "Move to one folder"
+        case .downloadAll: return "Download all episodes"
         }
     }
 
@@ -94,6 +96,7 @@ let defaultPodcastActions: [PodcastAction] = [
     // appends them for existing users too. Reorderable/hideable in settings.
     .addToFolder,
     .moveToFolder,
+    .downloadAll,
 ]
 
 func visiblePodcastRowActions(

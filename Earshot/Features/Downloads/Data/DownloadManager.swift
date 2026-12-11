@@ -847,7 +847,10 @@ final class DownloadManager {
         // Drops any ActiveDownload row too: removing a download mid-transfer must
         // not leave reconciliation chasing it (#701).
         ActiveDownload.setDownloadStatus(.none, on: episode, in: context)
-        save()
+        if save(), let feedURL = episode.podcast?.feedURL {
+            AppSettingsStore(context: context).setBool(false, for:
+                SettingsKey.keepDownloadUntilRemoved(feedURL: feedURL, guid: episode.guid))
+        }
     }
 
     /// Finishes a feed-driven media correction after the background refresh
@@ -1067,6 +1070,12 @@ final class DownloadManager {
             episode.downloadPath = nil
             episode.downloadAttemptID = nil
             ActiveDownload.setDownloadStatus(.none, on: episode, in: context)
+            if let feedURL = episode.podcast?.feedURL {
+                let key = SettingsKey.keepDownloadUntilRemoved(feedURL: feedURL, guid: episode.guid)
+                if LocalAppSettingIdentity.value(for: key, in: context) == "true" {
+                    try? LocalAppSettingIdentity.setValue("false", for: key, in: context)
+                }
+            }
         }
         let persisted = save()
         guard persisted, !fileRemovalFailed else { return .failed }
@@ -1531,7 +1540,11 @@ enum DownloadCleanup {
     }
 
     static func bulkOwnership(for episodes: [Episode], in context: ModelContext) -> BulkOwnership {
-        let owners = Set(episodes.compactMap { LocalStateStore.key(for: $0) })
+        // Protected episodes are retained by removeDownloadFileAndState. Keep
+        // their files in the ownership snapshot even when they share a legacy
+        // filename with an unprotected episode in this same bulk operation.
+        let owners = Set(episodes.filter { !isKeptUntilRemoved($0, in: context) }
+            .compactMap { LocalStateStore.key(for: $0) })
         return BulkOwnership(retainedFiles: try? DownloadPaths.referencedFileNames(excluding: owners, in: context))
     }
 
@@ -1544,6 +1557,14 @@ enum DownloadCleanup {
             .bool(SettingsKey.deleteDownloadAfterPlayed, default: SettingsDefault.deleteDownloadAfterPlayed)
     }
 
+    static func isKeptUntilRemoved(_ episode: Episode, in context: ModelContext) -> Bool {
+        guard let feedURL = episode.podcast?.feedURL else { return false }
+        return AppSettingsStore(context: context).bool(
+            SettingsKey.keepDownloadUntilRemoved(feedURL: feedURL, guid: episode.guid),
+            default: false
+        )
+    }
+
     /// Deletes `episode`'s downloaded file and resets its download state — the
     /// same file+state contract as ``DownloadManager/removeDownload(_:)`` (delete
     /// via the resolved ``Episode/localAudioURL``, reset through
@@ -1554,6 +1575,7 @@ enum DownloadCleanup {
         _ episode: Episode, in context: ModelContext, ownership: BulkOwnership? = nil
     ) {
         guard episode.downloadStatus != .none || episode.downloadPath != nil else { return }
+        if isKeptUntilRemoved(episode, in: context) { return }
         let identityKey = DownloadTaskKey.key(
             feedURL: episode.podcast?.feedURL, guid: episode.guid
         )

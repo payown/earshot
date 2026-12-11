@@ -34,6 +34,12 @@ enum ExpirationMaintenance {
 }
 
 private enum ExpirationWork {
+    private static func isKeptUntilRemoved(_ episode: Episode, in context: ModelContext) -> Bool {
+        guard let feedURL = episode.podcast?.feedURL else { return false }
+        let key = SettingsKey.keepDownloadUntilRemoved(feedURL: feedURL, guid: episode.guid)
+        return LocalAppSettingIdentity.value(for: key, in: context) == "true"
+    }
+
     static func run(
         context: ModelContext,
         now: Date,
@@ -103,7 +109,9 @@ private enum ExpirationWork {
                 rows = []
             }
         }
-        let downloadSnapshots = rows.compactMap(\.episode).map { episode in
+        let downloadSnapshots = rows.compactMap(\.episode)
+            .filter { !isKeptUntilRemoved($0, in: context) }
+            .map { episode in
             let stored = LocalStateStore.key(for: episode).flatMap { localRows[$0]?.first }
             return (episode: episode, status: stored?.downloadStatus ?? episode.downloadStatus,
                     path: stored?.downloadPath ?? episode.downloadPath)
@@ -114,7 +122,8 @@ private enum ExpirationWork {
         }
         let candidateFiles = Set(storedFiles + downloadSnapshots.compactMap { DownloadPaths.storedFileName($0.path) })
         for row in rows {
-            if let episode = row.episode {
+            if let episode = row.episode,
+               !isKeptUntilRemoved(episode, in: context) {
                 episode.downloadPath = nil
                 ActiveDownload.setDownloadStatus(.none, on: episode, in: context)
             }
