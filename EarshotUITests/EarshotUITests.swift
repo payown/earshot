@@ -612,9 +612,15 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Technically Working"].waitForExistence(timeout: 5),
                       "Ordinary touch must still open the podcast")
         app.buttons["Podcast settings"].firstMatch.tap()
-        // The first two switches are Auto Queue and Inbox, then notifications.
-        // On this iOS build SwiftUI exposes the latter switch without its Text label.
-        XCTAssertEqual(app.switches.element(boundBy: 2).value as? String, "1")
+        XCTAssertTrue(app.navigationBars["Podcast Settings"].waitForExistence(timeout: 5))
+        // The Form virtualizes distant rows. A fixed switch index can be absent
+        // until the notifications section scrolls into the accessibility tree.
+        let notifications = app.staticTexts["New Episode Notifications"].firstMatch
+        for _ in 0..<16 where !notifications.isHittable { app.swipeUp() }
+        XCTAssertTrue(notifications.isHittable, app.debugDescription)
+        let notificationToggle = app.switches.firstMatch
+        XCTAssertTrue(notificationToggle.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(notificationToggle.value as? String, "1")
     }
 
     func testPodcastPartiallyPlayedFilterKeepsOneRowStopAndCanShowAll() {
