@@ -41,10 +41,16 @@ struct PodcastPreviewView: View {
     @Query(filter: PodcastQuery.followed) private var podcasts: [Podcast]
 
     /// Drives the subscribe-to-folder offer (#764): the picker is only offered when
-    /// the user already has at least one folder (decision F8).
+    /// the user opted in and already has at least one folder (decision F8).
     @Query private var folders: [PodcastFolder]
 
+    #if DEBUG
+    @State private var model = ScreenshotHarness.isPreviewPagingTest
+        ? PodcastPreviewModel(feed: PreviewPagingFeedFetcher())
+        : PodcastPreviewModel()
+    #else
     @State private var model = PodcastPreviewModel()
+    #endif
 
     /// Preview-only presentation choices. They deliberately do not write the
     /// saved-podcast sort preference because auditing a feed is a separate
@@ -63,8 +69,8 @@ struct PodcastPreviewView: View {
     @State private var queueMutationTask: Task<Void, Never>?
 
     /// A pending subscribe-to-folder offer (#764). Set to the just-followed podcast
-    /// when folders already exist; presents the shared ``FolderPickerView`` in
-    /// `.add` mode, or Cancel to skip.
+    /// when opted in and folders already exist; presents the shared
+    /// ``FolderPickerView`` in `.add` mode, or Cancel to skip.
     @State private var subscribeFolderPick: FolderPickRequest?
 
     /// Presents the Earshot Plus paywall (#632) when following this podcast
@@ -127,9 +133,9 @@ struct PodcastPreviewView: View {
         // Earshot Plus paywall (#632), dismissible via its own explicit Close
         // button, never drag-only.
         .sheet(isPresented: $showPaywall) { PaywallView() }
-        // Subscribe-to-folder offer (#764): only presented when folders already
-        // exist (decision F8, gated in `toggleFollow`). The shared picker files the
-        // new show and announces the result, or Cancel skips.
+        // Subscribe-to-folder offer (#764): only presented when opted in and
+        // folders already exist (decision F8, gated in `toggleFollow`). The
+        // shared picker files the new show and announces the result, or Cancel skips.
         .folderPicker($subscribeFolderPick)
         .task {
             refreshQueuedEpisodeIdentities()
@@ -446,7 +452,7 @@ struct PodcastPreviewView: View {
                 do {
                     let podcast = try await SubscriptionRepository(context: context, downloader: downloads, isEntitled: entitlements.isEntitled).subscribe(directoryResult: result)
                     Announcer.announce(FollowToggle.announcement(nowFollowing: true, title: result.title))
-                    // Offer to file the new show only when folders already exist
+                    // Offer to file the new show only when opted in and folders exist
                     // (decision F8, #764). The presentation is deferred ~0.6s so the
                     // "Now following" announcement lands before the sheet's
                     // .screenChanged utterance would otherwise preempt it — the

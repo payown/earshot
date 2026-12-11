@@ -76,6 +76,9 @@ struct EpisodeListView: View {
     /// Store-backed page state. It owns only the requested models and never
     /// touches the potentially 45,000-row `podcast.episodes` inverse.
     @State private var episodeList: EpisodeListDataSource?
+    @State private var isStartingShowPlayback = false
+    @State private var showPlaybackStartTask: Task<Void, Never>?
+    @State private var showPlaybackStartID = UUID()
     @State private var queuedEpisodeIDs: Set<PersistentIdentifier> = []
     @State private var queueMembershipTask: Task<Void, Never>?
     @State private var queueMembershipRequest = UUID()
@@ -238,6 +241,18 @@ struct EpisodeListView: View {
                                 chronologicalSortButton
                             }
                         }
+                        if filter != .partiallyPlayed, matchingCount > 0 {
+                            Section {
+                                Button {
+                                    startShowPlayback()
+                                } label: {
+                                    Label("Play in this order", systemImage: "play.fill")
+                                }
+                                .disabled(isStartingShowPlayback)
+                                .accessibilityHint("Plays all \(matchingCount) matching episodes in the shown order without changing Queue")
+                                .accessibilityIdentifier("show.playInThisOrder")
+                            }
+                        }
                         if filter == .partiallyPlayed, episodeList?.isLoading == true,
                            visibleEpisodes.isEmpty {
                             Section {
@@ -337,6 +352,10 @@ struct EpisodeListView: View {
         }
         .onDisappear {
             isEpisodeListVisible = false
+            showPlaybackStartTask?.cancel()
+            showPlaybackStartTask = nil
+            showPlaybackStartID = UUID()
+            isStartingShowPlayback = false
             queueMembershipTask?.cancel()
             partialCompletionTask?.cancel()
             episodeList?.cancelPendingLoad()
@@ -956,6 +975,51 @@ struct EpisodeListView: View {
         }
         .accessibilityHint("Changes the episode order without starting playback")
         .accessibilityFocused($focusSortControl)
+    }
+
+    private func startShowPlayback() {
+        guard !isStartingShowPlayback, filter != .partiallyPlayed else { return }
+        let capturedFilter = filter
+        let capturedSort = sortOrder
+        let capturedSearch = searchText
+        let mediaGeneration = player.userMediaAttemptGeneration
+        let source = ensureEpisodeList()
+        let startID = UUID()
+        showPlaybackStartID = startID
+        isStartingShowPlayback = true
+        showPlaybackStartTask = Task { @MainActor in
+            defer {
+                if showPlaybackStartID == startID {
+                    isStartingShowPlayback = false
+                    showPlaybackStartTask = nil
+                }
+            }
+            do {
+                let ids = try await source.orderedMatchingEpisodeIDs(
+                    filter: capturedFilter, sort: capturedSort, searchText: capturedSearch
+                )
+                guard !Task.isCancelled, isEpisodeListVisible,
+                      showPlaybackStartID == startID,
+                      !podcast.isDeleted, filter == capturedFilter,
+                      sortOrder == capturedSort, searchText == capturedSearch,
+                      episodeList === source,
+                      player.userMediaAttemptGeneration == mediaGeneration else { return }
+                guard !ids.isEmpty else {
+                    Announcer.announce("No matching episodes to play")
+                    return
+                }
+                if player.playInShowOrder(ids) {
+                    Announcer.announce("Playing \(ids.count) episodes in this order")
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled, isEpisodeListVisible,
+                   showPlaybackStartID == startID {
+                    Announcer.announce("Could not load the show playback order")
+                }
+            }
+        }
     }
 
     private var header: some View {

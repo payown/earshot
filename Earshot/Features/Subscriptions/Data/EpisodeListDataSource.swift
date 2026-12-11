@@ -3,6 +3,78 @@ import Observation
 import OSLog
 import SwiftData
 
+/// Owns the full show-run snapshot off the UI actor. Only durable identifiers
+/// and value sort keys cross back to EpisodeListDataSource.
+private actor ShowRunSnapshotReader {
+    private struct Key: Sendable {
+        let id: PersistentIdentifier
+        let date: Date?
+        let title: String
+        let guid: String
+    }
+
+    private let container: ModelContainer
+
+    init(container: ModelContainer) { self.container = container }
+
+    func captureIDs(
+        dated: FetchDescriptor<Episode>, undated: FetchDescriptor<Episode>
+    ) throws -> [PersistentIdentifier] {
+        let readContext = ModelContext(container)
+        var ids: [PersistentIdentifier] = []
+        var seen: Set<PersistentIdentifier> = []
+        for descriptor in [dated, undated] {
+            for id in try readContext.fetchIdentifiers(descriptor, batchSize: 500) {
+                if seen.insert(id).inserted { ids.append(id) }
+                if ids.count.isMultiple(of: 500) { try Task.checkCancellation() }
+            }
+        }
+        try Task.checkCancellation()
+        return ids
+    }
+
+    func orderedIDs(
+        capturedIDs: [PersistentIdentifier], visiblePrefix: [PersistentIdentifier],
+        sort: EpisodeSortOrder
+    ) throws -> [PersistentIdentifier] {
+        let readContext = ModelContext(container)
+        var keysByID: [PersistentIdentifier: Key] = [:]
+        keysByID.reserveCapacity(capturedIDs.count)
+        for start in stride(from: 0, to: capturedIDs.count, by: 500) {
+            try Task.checkCancellation()
+            let batch = Array(capturedIDs[start..<min(start + 500, capturedIDs.count)])
+            let page = try readContext.fetch(FetchDescriptor<Episode>(
+                predicate: #Predicate { batch.contains($0.persistentModelID) }
+            ))
+            for episode in page {
+                keysByID[episode.persistentModelID] = Key(
+                    id: episode.persistentModelID, date: episode.pubDate,
+                    title: episode.title, guid: episode.guid
+                )
+            }
+        }
+        // The on-screen list may retain a partial page after an older-feed
+        // reload. Keep that exact displayed prefix; Load More then sorts each
+        // next raw store page of 100, so the run must do the same.
+        var prefixSeen: Set<PersistentIdentifier> = []
+        let prefix = visiblePrefix.filter {
+            keysByID[$0] != nil && prefixSeen.insert($0).inserted
+        }
+        let remainder = capturedIDs.filter { !prefixSeen.contains($0) }.compactMap { keysByID[$0] }
+        let sortedSuffix = stride(from: 0, to: remainder.count, by: EpisodeListDataSource.pageSize)
+            .flatMap { start in
+                remainder[start..<min(start + EpisodeListDataSource.pageSize, remainder.count)]
+                    .sorted {
+                        sort.precedes(lhsDate: $0.date, lhsTitle: $0.title, lhsGUID: $0.guid,
+                                      rhsDate: $1.date, rhsTitle: $1.title, rhsGUID: $1.guid)
+                    }
+                    .map(\.id)
+            }
+        try Task.checkCancellation()
+        return prefix + sortedSuffix
+    }
+}
+
 /// Store-backed, page-bounded data for a single podcast's episode screen.
 ///
 /// This type deliberately never reads `Podcast.episodes`. The inverse can hold
@@ -26,6 +98,9 @@ final class EpisodeListDataSource {
     var podcastTitle: String
     @ObservationIgnored private var partialTask: Task<Void, Never>?
     @ObservationIgnored private var partialGeneration = 0
+#if DEBUG
+    @ObservationIgnored var onShowRunIdentitiesCaptured: (() -> Void)?
+#endif
 
     init(context: ModelContext, podcastID: PersistentIdentifier, podcastTitle: String) {
         self.context = context
@@ -87,7 +162,6 @@ final class EpisodeListDataSource {
             )
             let loadedIDs = Set(episodes.map(\.persistentModelID))
             episodes.append(contentsOf: next.filter { !loadedIDs.contains($0.persistentModelID) })
-            episodes.sort(by: sort.precedes)
         } catch {
             AppLog.data.error("Episode list next page failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -139,6 +213,39 @@ final class EpisodeListDataSource {
             }
         }
         return ids
+    }
+
+    /// Captures the whole visible All/Unheard result in its exact displayed order.
+    /// Only small pages of models enter a fresh read context; the retained result
+    /// contains identities and sort keys, never a show's large inverse array.
+    func orderedMatchingEpisodeIDs(
+        filter: EpisodeListFilter, sort: EpisodeSortOrder, searchText: String
+    ) async throws -> [PersistentIdentifier] {
+        guard filter != .partiallyPlayed else { return [] }
+        // Construct descriptors on the UI actor, then do the entire membership
+        // read and key hydration in a background-owned SwiftData context.
+        var dated = descriptor(filter: filter, searchText: searchText, datePresence: .dated)
+        dated.includePendingChanges = false
+        dated.sortBy = sort.storeSortDescriptors
+        var undated = descriptor(filter: filter, searchText: searchText, datePresence: .undated)
+        undated.includePendingChanges = false
+        undated.sortBy = [
+            SortDescriptor(\Episode.title, order: .forward),
+            SortDescriptor(\Episode.guid, order: .forward),
+        ]
+        let visiblePrefix = episodes.map(\.persistentModelID)
+        let reader = ShowRunSnapshotReader(container: context.container)
+        let capturedIDs = try await reader.captureIDs(dated: dated, undated: undated)
+        try Task.checkCancellation()
+#if DEBUG
+        onShowRunIdentitiesCaptured?()
+        if CommandLine.arguments.contains("-heldShowOrderUITest") {
+            try await Task.sleep(for: .seconds(3))
+        }
+#endif
+        return try await reader.orderedIDs(
+            capturedIDs: capturedIDs, visiblePrefix: visiblePrefix, sort: sort
+        )
     }
 
     private func initialIntervalName(_ searchText: String) -> StaticString {
@@ -285,7 +392,6 @@ final class EpisodeListDataSource {
         dated.fetchOffset = datedOffset
         dated.fetchLimit = limit
         var result = try context.fetch(dated)
-        result.sort(by: sort.precedes)
 
         let remaining = limit - result.count
         if remaining > 0 {
@@ -296,12 +402,14 @@ final class EpisodeListDataSource {
             ]
             undated.fetchOffset = undatedOffset
             undated.fetchLimit = remaining
-            var rows = try context.fetch(undated)
-            rows.sort(by: sort.precedes)
+            let rows = try context.fetch(undated)
             result.append(contentsOf: rows)
         }
-
-        return result
+        // The store fixes each raw-title page boundary; sort article-aware
+        // inside that same page for both the on-screen list and the run snapshot.
+        return stride(from: 0, to: result.count, by: Self.pageSize).flatMap { start in
+            result[start..<min(start + Self.pageSize, result.count)].sorted(by: sort.precedes)
+        }
     }
 
     private enum DatePresence {

@@ -39,7 +39,7 @@ enum FolderLogic {
     /// one folder. Otherwise, the show stays unfiled for later Library filing.
     static func shouldOfferSubscribeToFolder(
         existingFolderCount count: Int,
-        askWhereToFile: Bool = true
+        askWhereToFile: Bool = false
     ) -> Bool {
         askWhereToFile && count > 0
     }
