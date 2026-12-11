@@ -12,6 +12,49 @@ import UserNotifications
 @MainActor
 final class DownloadManagerTests: XCTestCase {
 
+    func testDownloadAllDurationTotalSaturatesWithoutTrapping() {
+        XCTAssertEqual(PodcastDownloadDurationTotal.adding(Int.max, to: 0), Int64.max)
+        XCTAssertEqual(PodcastDownloadDurationTotal.adding(1, to: Int64.max), Int64.max)
+        XCTAssertEqual(PodcastDownloadDurationTotal.adding(-1, to: 7), 7)
+    }
+
+    func testDownloadBudgetHandlesExtremeReservationsWithoutUnderflow() {
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: 0, activeCount: Int.max, durations: [3600]
+        ), 0)
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: Int64.max, activeCount: Int.max, durations: [3600]
+        ), 0)
+    }
+
+    func testDownloadAllProgressShowsCompletedItemsWhileOneTransferRemainsSlow() {
+        let statuses = Array(repeating: DownloadStatus.downloaded, count: 49)
+            + [.downloading]
+        XCTAssertEqual(PodcastDownloadBatchProgress.current(
+            statuses: statuses, completedBeforeBatch: 3, failedBeforeBatch: 1
+        ), PodcastDownloadBatchProgress(completed: 52, failed: 1))
+        XCTAssertEqual(PodcastDownloadBatchProgress.current(
+            statuses: Array(repeating: .downloaded, count: 50),
+            completedBeforeBatch: 3, failedBeforeBatch: 1
+        ), PodcastDownloadBatchProgress(completed: 53, failed: 1))
+    }
+
+    func testPodcastDownloadBudgetReservesSpaceForBatchAndExistingTransfers() {
+        let mib: Int64 = 1024 * 1024
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: 600 * mib, activeCount: 0, durations: Array(repeating: 3600, count: 50)
+        ), 0)
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: 2048 * mib, activeCount: 0, durations: Array(repeating: 3600, count: 50)
+        ), 6)
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: 2048 * mib, activeCount: 1, durations: Array(repeating: 3600, count: 50)
+        ), 4)
+        XCTAssertEqual(PodcastDownloadStorageBudget.allowance(
+            availableBytes: 1200 * mib, activeCount: 0, durations: [nil, nil]
+        ), 1)
+    }
+
     private enum ForcedSaveFailure: Error { case injected }
 
     private func makeManager(_ context: ModelContext) -> DownloadManager {
@@ -600,6 +643,36 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
+    func testBulkCleanupRetainsSharedFileOwnedByProtectedEpisodeInBatch() throws {
+        let context = TestStore.freshContext()
+        let name = "bulk-protected-shared-\(UUID().uuidString).mp3"
+        let file = try plantDownloadFile(named: name)
+        let podcast = Podcast(feedURL: "https://protected.example/feed", title: "Show")
+        let protected = Episode(guid: "protected", title: "Protected", audioURL: "https://h/a.mp3",
+                                downloadStatus: .downloaded, downloadPath: name)
+        let ordinary = Episode(guid: "ordinary", title: "Ordinary", audioURL: "https://h/b.mp3",
+                               downloadStatus: .downloaded, downloadPath: name)
+        protected.podcast = podcast
+        ordinary.podcast = podcast
+        context.insert(podcast)
+        context.insert(protected)
+        context.insert(ordinary)
+        LocalStateStore.persist(protected, in: context)
+        LocalStateStore.persist(ordinary, in: context)
+        AppSettingsStore(context: context).setBool(
+            true, for: SettingsKey.keepDownloadUntilRemoved(feedURL: podcast.feedURL, guid: protected.guid)
+        )
+        try context.save()
+
+        let ownership = DownloadCleanup.bulkOwnership(for: [protected, ordinary], in: context)
+        DownloadCleanup.removeDownloadFileAndState(protected, in: context, ownership: ownership)
+        DownloadCleanup.removeDownloadFileAndState(ordinary, in: context, ownership: ownership)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(protected.downloadStatus, .downloaded)
+        XCTAssertEqual(protected.downloadPath, name)
+        XCTAssertNil(ordinary.downloadPath)
+    }
+
     func testExpirationRemovesSharedFileWhenAllOwnersArePurged() throws {
         let context = TestStore.freshContext()
         let name = "expired-shared-\(UUID().uuidString).mp3"
@@ -621,6 +694,30 @@ final class DownloadManagerTests: XCTestCase {
         ExpirationService(context: refaultedContext).runExpiration(now: Date())
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
         XCTAssertEqual(try refaultedContext.fetchCount(FetchDescriptor<LocalEpisodeState>()), 0)
+    }
+
+    func testExpirationKeepsProtectedDownloadWhenRecentlyExpiredRowPurges() throws {
+        let context = TestStore.freshContext()
+        let name = "expired-kept-\(UUID().uuidString).mp3"
+        let file = try plantDownloadFile(named: name)
+        let podcast = Podcast(feedURL: "https://trip.example/feed", title: "Trip")
+        let episode = Episode(guid: "kept", title: "Offline", audioURL: "https://h/a.mp3",
+                              downloadStatus: .downloaded, downloadPath: name)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        LocalStateStore.persist(episode, in: context)
+        context.insert(RecentlyExpired(episode: episode, expiredAt: Date().addingTimeInterval(-9 * 86400)))
+        try context.save()
+        AppSettingsStore(context: context).setBool(true, for:
+            SettingsKey.keepDownloadUntilRemoved(feedURL: podcast.feedURL, guid: episode.guid))
+
+        ExpirationService(context: context).runExpiration(now: Date())
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(episode.downloadPath, name)
+        XCTAssertEqual(episode.downloadStatus, .downloaded)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<RecentlyExpired>()), 0)
     }
 
     func testExpirationSaveFailureKeepsFileAndDownloadState() throws {
@@ -1328,6 +1425,35 @@ final class DownloadManagerTests: XCTestCase {
 
         XCTAssertEqual(episode.downloadStatus, DownloadStatus.none)
         XCTAssertNil(episode.downloadPath)
+    }
+
+    func testKeepUntilRemovedSurvivesAutomaticCleanupAndClearsOnManualRemoval() throws {
+        let context = TestStore.freshContext()
+        let settings = AppSettingsStore(context: context)
+        settings.setBool(true, for: SettingsKey.deleteDownloadAfterPlayed)
+        let podcast = Podcast(feedURL: "https://h/feed.xml", title: "Trip show")
+        let name = "earshot-test-trip-\(UUID().uuidString).mp3"
+        let fileURL = try plantDownloadFile(named: name)
+        let episode = Episode(guid: "trip", title: "Offline", audioURL: "https://h/a.mp3",
+                              downloadStatus: .downloaded, downloadPath: name)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        try context.save()
+        let key = SettingsKey.keepDownloadUntilRemoved(feedURL: podcast.feedURL, guid: episode.guid)
+        settings.setBool(true, for: key)
+
+        DownloadCleanup.removeDownloadAfterPlayedIfEnabled(episode, in: context)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertEqual(episode.downloadStatus, .downloaded)
+        XCTAssertTrue(settings.bool(key, default: false))
+
+        makeManager(context).removeDownload(episode)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertEqual(episode.downloadStatus, .none)
+        XCTAssertFalse(settings.bool(key, default: false))
     }
 
     func test_inboxMarkPlayed_withDeleteAfterPlayedOn_removesDownload() throws {

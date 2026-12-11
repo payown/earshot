@@ -21,6 +21,7 @@ enum PodcastAction: String, CaseIterable, Identifiable, Codable {
     // into exactly the chosen folder. Both open the shared `FolderPickerView`.
     case addToFolder
     case moveToFolder
+    case downloadAll
 
     var id: String { rawValue }
 
@@ -42,6 +43,7 @@ enum PodcastAction: String, CaseIterable, Identifiable, Codable {
         // picker; the filing happens when the user chooses a folder.
         case .addToFolder: return "Add to another folder"
         case .moveToFolder: return "Move to one folder"
+        case .downloadAll: return "Download all episodes"
         }
     }
 
@@ -94,6 +96,7 @@ let defaultPodcastActions: [PodcastAction] = [
     // appends them for existing users too. Reorderable/hideable in settings.
     .addToFolder,
     .moveToFolder,
+    .downloadAll,
 ]
 
 func visiblePodcastRowActions(
@@ -106,4 +109,14 @@ func visiblePodcastRowActions(
         if $0 == .toggleInboxExclude { return !inboxOptInOnly }
         return true
     }
+}
+
+/// Feed-check failures do not host the Download all confirmation sheet. Never
+/// expose an action there that would be silent on double-tap or rotor activate.
+func visibleFeedRefreshPodcastActions(
+    _ configuredActions: [PodcastAction],
+    inboxOptInOnly: Bool
+) -> [PodcastAction] {
+    visiblePodcastRowActions(configuredActions, inboxOptInOnly: inboxOptInOnly)
+        .filter { $0 != .downloadAll }
 }

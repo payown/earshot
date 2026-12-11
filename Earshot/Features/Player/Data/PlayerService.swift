@@ -42,6 +42,8 @@ extension Notification.Name {
     /// player observes on the main queue, and NotificationCenter waits for that
     /// handler before the caller's `context.delete` executes.
     static let earshotWillDeleteEpisodes = Notification.Name("earshotWillDeleteEpisodes")
+    /// Sent only after an explicit Mark as Unplayed has saved successfully.
+    static let earshotDidMarkEpisodeUnplayed = Notification.Name("earshotDidMarkEpisodeUnplayed")
 }
 
 /// AVPlayer-based playback engine for Earshot.
@@ -185,12 +187,24 @@ final class PlayerService {
     /// intent when that episode is removed from Queue. A pending Play Now for a
     /// different episode must not make the old loaded row auto-advance.
     @ObservationIgnored private var pendingHandoffResumeEpisodeID: PersistentIdentifier?
-    /// Generation-protected user seek. AVPlayer seeks asynchronously, so the
+    /// Generation-protected seek. AVPlayer seeks asynchronously, so the
     /// periodic clock must not publish the pre-seek time while the request is in
     /// flight. Repeated skips replace the pending request while continuing to
-    /// accumulate from the optimistic target shown to the listener.
+    /// accumulate from the optimistic target shown to the listener. Explicit
+    /// Mark as Unplayed also uses this guard while resetting a loaded item.
     @ObservationIgnored private var userSeekGeneration = 0
     @ObservationIgnored private var pendingUserSeekTarget: Double?
+    @ObservationIgnored private var pendingMarkUnplayedZeroReset = false
+    /// A pause supersedes a pending Play that is waiting for a zero-seek retry.
+    @ObservationIgnored private var resumeIntentGeneration = 0
+    #if DEBUG
+    /// Holds the AVPlayer seek in the race regression; normal builds use AVPlayer.
+    @ObservationIgnored var markUnplayedResetSeekForTesting: ((@escaping (Bool) -> Void) -> Void)?
+    @ObservationIgnored var markUnplayedResetSeekActualForTesting: Double?
+    func deliverPlaybackTickForTesting(_ seconds: Double) {
+        handleTick(currentSeconds: seconds)
+    }
+    #endif
     private struct AutomaticResumeRewind {
         let episodeID: PersistentIdentifier
         let item: AVPlayerItem
@@ -235,6 +249,7 @@ final class PlayerService {
     /// Observer for `.earshotWillDeleteEpisodes` (#574): the pre-delete hook
     /// that lets the player release a doomed episode before it is deleted.
     @ObservationIgnored private var deletionObserver: NSObjectProtocol?
+    @ObservationIgnored private var markUnplayedObserver: NSObjectProtocol?
     /// Clears a folder playback origin when its backing folder (or containing
     /// deleted subtree) is removed through FolderRepository.
     @ObservationIgnored private var folderDeletionObserver: NSObjectProtocol?
@@ -1141,6 +1156,9 @@ final class PlayerService {
         // of this method restarts audio, so this is a no-op for gapless advance
         // (the finished item already left the player paused).
         player.pause()
+        // A same-episode Play also replaces the item. Cancel an outstanding
+        // zero reset after saving its optimistic position and before the swap.
+        invalidatePendingUserSeek()
         player.replaceCurrentItem(with: item)
         observeCurrentItem(item)
         applyAudioProcessing(to: item)
@@ -1316,6 +1334,7 @@ final class PlayerService {
         let item = makePlayerItem(url: url)
         currentPlaybackURL = url
         currentMediaResolutionComplete = url.scheme?.lowercased() != "http"
+        invalidatePendingUserSeek()
         player.replaceCurrentItem(with: item)
         observeCurrentItem(item)
         applyAudioProcessing(to: item)
@@ -1417,6 +1436,9 @@ final class PlayerService {
     private func resumeImmediately(providesStartHaptic: Bool) {
         recordPlaybackDiagnostic("resume.begin")
         guard hasLoadedContent else { return }
+        if retryPendingMarkUnplayedZeroBeforeResume(providesStartHaptic: providesStartHaptic) {
+            return
+        }
         if let episode = currentEpisode,
            rewindOnFirstRestoredResumeID == episode.persistentModelID {
             rewindOnFirstRestoredResumeID = nil
@@ -1457,6 +1479,10 @@ final class PlayerService {
     }
 
     private func installResolvedURLForLoadedEpisode(_ url: URL) {
+        // The old item's pending zero-seek completion cannot acknowledge the
+        // resolved replacement. Its generation and tick suppression belong to
+        // the old item only.
+        invalidatePendingUserSeek()
         let item = makePlayerItem(url: url)
         player.replaceCurrentItem(with: item)
         observeCurrentItem(item)
@@ -1469,6 +1495,12 @@ final class PlayerService {
         currentMediaResolutionComplete = true
     }
 
+    #if DEBUG
+    func installResolvedURLForLoadedEpisodeForTesting(_ url: URL) {
+        installResolvedURLForLoadedEpisode(url)
+    }
+    #endif
+
     func pause() {
         pendingListeningDonationID = nil
         // An explicit stop supersedes any automatic or manual pending start.
@@ -1477,6 +1509,7 @@ final class PlayerService {
     }
 
     private func pause(providesPauseHaptic: Bool, folderRunInternal: Bool = false) {
+        resumeIntentGeneration &+= 1
         recordPlaybackDiagnostic("pause.begin")
         if !folderRunInternal { folderRuns.pauseForTransport() }
         // A start may still be fetching a handoff before any item is installed.
@@ -1688,6 +1721,7 @@ final class PlayerService {
 
         userSeekGeneration &+= 1
         let generation = userSeekGeneration
+        pendingMarkUnplayedZeroReset = false
         pendingUserSeekTarget = clamped
         player.currentItem?.cancelPendingSeeks()
 
@@ -1750,6 +1784,7 @@ final class PlayerService {
     ) {
         guard generation == userSeekGeneration else { return }
         pendingUserSeekTarget = nil
+        pendingMarkUnplayedZeroReset = false
 
         let playerPosition = player.currentTime().seconds
         let settledPosition: Double
@@ -1779,7 +1814,64 @@ final class PlayerService {
         guard pendingUserSeekTarget != nil else { return }
         userSeekGeneration &+= 1
         pendingUserSeekTarget = nil
+        pendingMarkUnplayedZeroReset = false
         player.currentItem?.cancelPendingSeeks()
+    }
+
+    /// A failed or imprecise mark-unplayed reset must not leave playback running
+    /// with ticks suppressed forever. A genuine resume retries the zero seek and
+    /// starts audio only after that same item acknowledges a near-zero landing.
+    /// This seek is transport reconciliation: it does not publish a new local
+    /// listening position or Cloud handoff.
+    private func retryPendingMarkUnplayedZeroBeforeResume(providesStartHaptic: Bool) -> Bool {
+        guard pendingMarkUnplayedZeroReset, pendingUserSeekTarget == 0,
+              let item = player.currentItem,
+              let episodeID = currentEpisode?.persistentModelID else { return false }
+        let resumeGeneration = resumeIntentGeneration
+        userSeekGeneration &+= 1
+        let generation = userSeekGeneration
+        item.cancelPendingSeeks()
+        let completion: (Bool) -> Void = { [weak self, weak item] finished in
+            Task { @MainActor [weak self, weak item] in
+                guard let self, let item,
+                      self.resumeIntentGeneration == resumeGeneration,
+                      self.userSeekGeneration == generation,
+                      self.currentEpisode?.persistentModelID == episodeID,
+                      self.player.currentItem === item,
+                      self.pendingUserSeekTarget == 0 else { return }
+                let actual = self.markUnplayedResetActualSeconds()
+                guard Self.markUnplayedZeroSeekSettled(finished: finished, actual: actual) else {
+                    Announcer.announce("Could not restart at the beginning. Try Play again.")
+                    return
+                }
+                self.pendingUserSeekTarget = nil
+                self.pendingMarkUnplayedZeroReset = false
+                self.resumeImmediately(providesStartHaptic: providesStartHaptic)
+            }
+        }
+        #if DEBUG
+        if let markUnplayedResetSeekForTesting {
+            markUnplayedResetSeekForTesting(completion)
+        } else {
+            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero,
+                        completionHandler: completion)
+        }
+        #else
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero,
+                    completionHandler: completion)
+        #endif
+        return true
+    }
+
+    static func markUnplayedZeroSeekSettled(finished: Bool, actual: Double) -> Bool {
+        finished && actual.isFinite && abs(actual) < 1
+    }
+
+    private func markUnplayedResetActualSeconds() -> Double {
+        #if DEBUG
+        if let markUnplayedResetSeekActualForTesting { return markUnplayedResetSeekActualForTesting }
+        #endif
+        return player.currentTime().seconds
     }
 
     // MARK: Private — rate
@@ -2875,19 +2967,76 @@ final class PlayerService {
         defaults.removeObject(forKey: LivePositionKey.updatedAt)
     }
 
-    /// An explicit Mark as unplayed can follow a completion imported from
-    /// another device while this phone still owns an older crash-recovery tick.
-    /// The played flip clears `playedAt`, so invalidate that stale tick only
-    /// after the action saves and while its former completion time is available.
-    /// A newer tick belongs to a genuine replay and must remain recoverable.
-    static func discardStaleLivePositionAfterMarkUnplayed(
-        _ episode: Episode, completedAt: Date?
-    ) {
-        guard !episode.isPlayed else { return }
+    /// The explicit saved zero supersedes any checkpoint from before the action,
+    /// including one newer than the old completion. Notify the loaded player
+    /// synchronously before clearing the tick so it can discard a paused item
+    /// restored at that position. A subsequent genuine play or seek writes a
+    /// new timestamp and remains recoverable.
+    static func reconcileAfterExplicitMarkUnplayed(_ episode: Episode) {
+        guard !episode.isPlayed, episode.positionSeconds == 0 else { return }
+        let actionAt = Date.now
+        NotificationCenter.default.post(
+            name: .earshotDidMarkEpisodeUnplayed,
+            object: episode.persistentModelID,
+            userInfo: ["actionAt": actionAt]
+        )
         LivePlaybackPositionRecovery.discardTickOlderThan(
             feedURL: episode.podcast?.feedURL, guid: episode.guid,
-            savedPosition: episode.positionSeconds, cutoff: completedAt
+            savedPosition: episode.positionSeconds, cutoff: actionAt
         )
+    }
+
+    private func reconcileLoadedEpisodeAfterMarkUnplayed(
+        id: PersistentIdentifier, actionAt: Date
+    ) {
+        guard !currentEpisodeIsTransient,
+              let episode = currentEpisode,
+              episode.persistentModelID == id,
+              player.currentItem != nil,
+              !intendsToPlay,
+              currentPositionSeconds > 0 else { return }
+        let liveTime = UserDefaults.standard.object(
+            forKey: LivePositionKey.updatedAt
+        ) as? Date
+        guard liveTime.map({ $0 < actionAt }) ?? true else { return }
+        invalidatePendingUserSeek()
+        userSeekGeneration &+= 1
+        let generation = userSeekGeneration
+        pendingUserSeekTarget = 0
+        pendingMarkUnplayedZeroReset = true
+        guard let item = player.currentItem else { return }
+        item.cancelPendingSeeks()
+        currentPositionSeconds = 0
+        lastPersistedSecond = 0
+        lastProjectedSecond = 0
+        lastNowPlayingSyncSecond = nil
+        rewindOnFirstRestoredResumeID = nil
+        resetOutroObservation(to: 0)
+        writeLivePosition(episode, second: 0)
+        updateNowPlayingInfo()
+        let completion: (Bool) -> Void = { [weak self, weak item] finished in
+            Task { @MainActor [weak self, weak item] in
+                guard let self, let item,
+                      self.userSeekGeneration == generation,
+                      self.currentEpisode?.persistentModelID == id,
+                      self.player.currentItem === item else { return }
+                let actual = self.markUnplayedResetActualSeconds()
+                // An interrupted or implausible seek stays suppressed until a
+                // new deliberate seek or item replacement supersedes it.
+                guard Self.markUnplayedZeroSeekSettled(finished: finished, actual: actual) else { return }
+                self.pendingUserSeekTarget = nil
+                self.pendingMarkUnplayedZeroReset = false
+            }
+        }
+        #if DEBUG
+        if let markUnplayedResetSeekForTesting {
+            markUnplayedResetSeekForTesting(completion)
+        } else {
+            player.seek(to: .zero, completionHandler: completion)
+        }
+        #else
+        player.seek(to: .zero, completionHandler: completion)
+        #endif
     }
 
     /// The UserDefaults live position stored for `episode`, or nil if the stored
@@ -3090,6 +3239,10 @@ final class PlayerService {
         to episode: Episode
     ) {
         guard let snapshot = eligibleFetchedHandoff(fetched, for: episode) else { return }
+        // An eligible newer peer place supersedes any old item's in-flight
+        // local seek, including an explicit Mark Unplayed zero reset. Without
+        // this, resume would retry that stale zero after accepting the peer.
+        invalidatePendingUserSeek()
         let position = snapshot.positionSeconds
         let wasRewind = position < episode.positionSeconds
         automaticResumeRewind = nil
@@ -3105,6 +3258,12 @@ final class PlayerService {
         _ = saveContext(peerPlaceEvent: handoffPlaceEvent(snapshot, for: episode, isReset: wasRewind))
         applyRate()
     }
+
+    #if DEBUG
+    func applyFetchedHandoffForTesting(_ snapshot: PlaybackHandoffSnapshot, to episode: Episode) {
+        applyFetchedHandoff(snapshot, to: episode)
+    }
+    #endif
 
     private func handoffPlaceEvent(
         _ snapshot: PlaybackHandoffSnapshot, for episode: Episode, isReset: Bool
@@ -3784,6 +3943,20 @@ final class PlayerService {
     // MARK: Private — interruptions & route changes (PRD 5.5)
 
     private func observeNotifications() {
+        if let markUnplayedObserver {
+            NotificationCenter.default.removeObserver(markUnplayedObserver)
+        }
+        markUnplayedObserver = NotificationCenter.default.addObserver(
+            forName: .earshotDidMarkEpisodeUnplayed,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let id = note.object as? PersistentIdentifier,
+                  let actionAt = note.userInfo?["actionAt"] as? Date else { return }
+            MainActor.assumeIsolated {
+                self?.reconcileLoadedEpisodeAfterMarkUnplayed(id: id, actionAt: actionAt)
+            }
+        }
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: audioSession.notificationObject,

@@ -357,6 +357,7 @@ final class QueueRepository {
 
         let downloadCleanup = DownloadCleanup.deleteAfterPlayedEnabled(context)
             && canonicalEpisode.downloadStatus == .downloaded
+            && !DownloadCleanup.isKeptUntilRemoved(canonicalEpisode, in: context)
             ? LocalStateStore.key(for: canonicalEpisode).map {
                 CatalogDownloadCleanup(
                     key: $0,

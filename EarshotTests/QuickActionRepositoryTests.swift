@@ -190,6 +190,24 @@ final class QuickActionRepositoryTests: XCTestCase {
         XCTAssertEqual(repo.queueOrder(), defaultQueueItemActions)
     }
 
+    func testDownloadAllJoinsExistingPodcastRotorButCanBeDisabled() {
+        let context = TestStore.freshContext()
+        let repo = QuickActionRepository(context: context)
+        repo.setPodcastConfiguration(.init(enabled: [.openDetail, .share], available: []))
+
+        let upgraded = repo.podcastConfiguration()
+        XCTAssertTrue(upgraded.enabled.contains(.downloadAll))
+        XCTAssertFalse(upgraded.available.contains(.downloadAll))
+
+        repo.setPodcastConfiguration(.init(
+            enabled: upgraded.enabled.filter { $0 != .downloadAll },
+            available: upgraded.available + [.downloadAll]
+        ))
+        let disabled = QuickActionRepository(context: context).podcastConfiguration()
+        XCTAssertFalse(disabled.enabled.contains(.downloadAll))
+        XCTAssertTrue(disabled.available.contains(.downloadAll))
+    }
+
     func testStoreRemoveAddAndRelaunchPreserveBothOrders() {
         let context = TestStore.freshContext()
         let store = QuickActionStore()
