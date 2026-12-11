@@ -947,6 +947,55 @@ final class AdvancedPlaybackTests: XCTestCase {
         XCTAssertEqual(player.currentPositionSeconds, 2)
     }
 
+    func test_newerHandoffSupersedesPendingMarkUnplayedZeroSeek() async throws {
+        let context = TestStore.freshContext()
+        let player = PlayerService()
+        var staleCompletion: ((Bool) -> Void)?
+        player.markUnplayedResetSeekForTesting = { staleCompletion = $0 }
+        player.configure(context: context)
+        let episode = makeEpisode(context, guid: "newer-peer")
+        let audio = try showRunAudioFixture()
+        episode.audioURL = audio.absoluteString
+        let podcast = try XCTUnwrap(episode.podcast)
+        episode.isPlayed = true
+        episode.playedAt = Date.now.addingTimeInterval(-120)
+        try context.save()
+        let defaults = UserDefaults.standard
+        let key = DownloadTaskKey.key(feedURL: podcast.feedURL, guid: episode.guid)
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(3, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(Date.now.addingTimeInterval(-60), forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            player.stopAndUnload()
+            try? FileManager.default.removeItem(at: audio)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+
+        player.load(episode)
+        let changed = await EpisodeRepository(context: context).markSelectedUnplayed(
+            in: podcast, ids: [episode.persistentModelID]
+        )
+        XCTAssertEqual(changed, 1)
+        XCTAssertNotNil(staleCompletion)
+        let remote = PlaybackHandoffSnapshot(
+            identity: try XCTUnwrap(PlaybackHandoffIdentity(
+                feedURL: podcast.feedURL, guid: episode.guid
+            )), positionSeconds: 2, playbackRate: 1,
+            eventDate: Date.now.addingTimeInterval(60), sourceDeviceID: "other-device"
+        )
+        player.applyFetchedHandoffForTesting(remote, to: episode)
+        XCTAssertEqual(player.currentPositionSeconds, 2)
+        XCTAssertEqual(episode.positionSeconds, 2)
+        staleCompletion?(true)
+        await Task.yield()
+        player.deliverPlaybackTickForTesting(2.5)
+        XCTAssertEqual(player.currentPositionSeconds, 2.5,
+                       "The older zero acknowledgement must not suppress newer peer playback")
+    }
+
     func test_markUnplayedZeroAcknowledgementRequiresFinishedNearZeroSeek() {
         XCTAssertFalse(PlayerService.markUnplayedZeroSeekSettled(finished: false, actual: 0))
         XCTAssertFalse(PlayerService.markUnplayedZeroSeekSettled(finished: true, actual: 1))
