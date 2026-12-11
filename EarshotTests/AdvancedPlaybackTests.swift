@@ -849,6 +849,111 @@ final class AdvancedPlaybackTests: XCTestCase {
         XCTAssertEqual(episode.positionSeconds, 0)
     }
 
+    func test_pendingMarkUnplayedResetIsInvalidatedWhenResolvedItemReplacesIt() async throws {
+        let context = TestStore.freshContext()
+        let player = PlayerService()
+        var oldCompletion: ((Bool) -> Void)?
+        player.markUnplayedResetSeekForTesting = { oldCompletion = $0 }
+        player.configure(context: context)
+        let episode = makeEpisode(context, guid: "resolved-replacement")
+        let podcast = try XCTUnwrap(episode.podcast)
+        episode.isPlayed = true
+        episode.playedAt = Date.now.addingTimeInterval(-120)
+        try context.save()
+        let defaults = UserDefaults.standard
+        let key = DownloadTaskKey.key(feedURL: podcast.feedURL, guid: episode.guid)
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(18, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(Date.now.addingTimeInterval(-60), forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            player.stopAndUnload()
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+
+        player.load(episode)
+        let changed = await EpisodeRepository(context: context).markSelectedUnplayed(
+            in: podcast, ids: [episode.persistentModelID]
+        )
+        XCTAssertEqual(changed, 1)
+        XCTAssertNotNil(oldCompletion)
+        player.installResolvedURLForLoadedEpisodeForTesting(
+            URL(string: "https://example.com/resolved.mp3")!
+        )
+        oldCompletion?(true)
+        await Task.yield()
+        player.deliverPlaybackTickForTesting(3)
+        XCTAssertEqual(player.currentPositionSeconds, 3,
+                       "The replacement item must not inherit the old seek's tick suppression")
+    }
+
+    func test_interruptedMarkUnplayedResetRetriesBeforeRemoteResume() async throws {
+        let context = TestStore.freshContext()
+        let player = PlayerService()
+        var completions: [(Bool) -> Void] = []
+        player.markUnplayedResetSeekForTesting = { completions.append($0) }
+        player.markUnplayedResetSeekActualForTesting = 0
+        player.configure(context: context)
+        let episode = makeEpisode(context, guid: "retry-zero")
+        let audio = try showRunAudioFixture()
+        episode.audioURL = audio.absoluteString
+        let podcast = try XCTUnwrap(episode.podcast)
+        episode.isPlayed = true
+        episode.playedAt = Date.now.addingTimeInterval(-120)
+        try context.save()
+        let defaults = UserDefaults.standard
+        let key = DownloadTaskKey.key(feedURL: podcast.feedURL, guid: episode.guid)
+        AppSettingsStore(context: context).setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+        defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+        defaults.set(3, forKey: PlayerService.LivePositionKey.seconds)
+        defaults.set(Date.now.addingTimeInterval(-60), forKey: PlayerService.LivePositionKey.updatedAt)
+        defer {
+            player.stopAndUnload()
+            try? FileManager.default.removeItem(at: audio)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.episode)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.seconds)
+            defaults.removeObject(forKey: PlayerService.LivePositionKey.updatedAt)
+        }
+
+        player.load(episode)
+        let changed = await EpisodeRepository(context: context).markSelectedUnplayed(
+            in: podcast, ids: [episode.persistentModelID]
+        )
+        XCTAssertEqual(changed, 1)
+        XCTAssertEqual(completions.count, 1)
+        let journal = try ListeningPlacesEventJournal.read(for: episode, in: context)
+        player.resume()
+        XCTAssertEqual(completions.count, 2)
+        XCTAssertFalse(player.isPlaying)
+        completions[0](true) // Stale acknowledgement cannot clear the retry.
+        completions[1](false)
+        await Task.yield()
+        player.deliverPlaybackTickForTesting(3)
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+        XCTAssertEqual(episode.positionSeconds, 0)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: episode, in: context), journal)
+
+        player.resume()
+        XCTAssertEqual(completions.count, 3)
+        completions[2](true)
+        await Task.yield()
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+        XCTAssertEqual(try ListeningPlacesEventJournal.read(for: episode, in: context), journal)
+        // A fresh tick proves the confirmed retry released suppression while
+        // the transport resumes against locally available audio.
+        player.deliverPlaybackTickForTesting(2)
+        XCTAssertEqual(player.currentPositionSeconds, 2)
+    }
+
+    func test_markUnplayedZeroAcknowledgementRequiresFinishedNearZeroSeek() {
+        XCTAssertFalse(PlayerService.markUnplayedZeroSeekSettled(finished: false, actual: 0))
+        XCTAssertFalse(PlayerService.markUnplayedZeroSeekSettled(finished: true, actual: 1))
+        XCTAssertFalse(PlayerService.markUnplayedZeroSeekSettled(finished: true, actual: .nan))
+        XCTAssertTrue(PlayerService.markUnplayedZeroSeekSettled(finished: true, actual: 0.2))
+    }
+
     func test_newerSeekSupersedesPendingMarkUnplayedReset() async throws {
         let context = TestStore.freshContext()
         let player = PlayerService()
