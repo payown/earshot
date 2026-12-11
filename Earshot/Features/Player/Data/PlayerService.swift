@@ -3238,6 +3238,10 @@ final class PlayerService {
         to episode: Episode
     ) {
         guard let snapshot = eligibleFetchedHandoff(fetched, for: episode) else { return }
+        // An eligible newer peer place supersedes any old item's in-flight
+        // local seek, including an explicit Mark Unplayed zero reset. Without
+        // this, resume would retry that stale zero after accepting the peer.
+        invalidatePendingUserSeek()
         let position = snapshot.positionSeconds
         let wasRewind = position < episode.positionSeconds
         automaticResumeRewind = nil
@@ -3253,6 +3257,12 @@ final class PlayerService {
         _ = saveContext(peerPlaceEvent: handoffPlaceEvent(snapshot, for: episode, isReset: wasRewind))
         applyRate()
     }
+
+    #if DEBUG
+    func applyFetchedHandoffForTesting(_ snapshot: PlaybackHandoffSnapshot, to episode: Episode) {
+        applyFetchedHandoff(snapshot, to: episode)
+    }
+    #endif
 
     private func handoffPlaceEvent(
         _ snapshot: PlaybackHandoffSnapshot, for episode: Episode, isReset: Bool
