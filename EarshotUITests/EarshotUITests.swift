@@ -1378,6 +1378,27 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10), app.debugDescription)
     }
 
+    func testLeavingShowCancelsPendingPlayInThisOrder() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshotSeed", "-screenshotScreen", "episodeList", "-heldShowOrderUITest"
+        ]
+        app.launch()
+        let playOrder = app.buttons["show.playInThisOrder"]
+        XCTAssertTrue(playOrder.waitForExistence(timeout: 15), app.debugDescription)
+        playOrder.tap()
+        let back = app.navigationBars.buttons["Library"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 5))
+        // The controlled membership read would finish after the navigation.
+        // No show run may start once this screen has left the navigation stack.
+        let miniPlayer = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Mini player, "
+        )).firstMatch
+        XCTAssertFalse(miniPlayer.waitForExistence(timeout: 4), app.debugDescription)
+    }
+
     func testKeepFinishedQueuePreference() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library"]
@@ -2470,6 +2491,51 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Comedy Fiction"].firstMatch.exists)
         XCTAssertTrue(app.buttons["Drama"].firstMatch.exists)
         XCTAssertTrue(app.buttons["Science Fiction"].firstMatch.exists)
+    }
+
+    func testUnfollowedPreviewPageExpansionKeepsBackAvailable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-previewPagingTest"]
+        app.launch()
+        app.buttons["Discover podcasts"].firstMatch.tap()
+        app.buttons["Browse categories"].firstMatch.tap()
+        app.buttons["Fiction"].firstMatch.tap()
+        app.buttons["Top Fiction shows"].firstMatch.tap()
+        let loadMore = app.buttons["Load 25 more results"].firstMatch
+        for _ in 0..<5 where !loadMore.exists { app.swipeUp() }
+        XCTAssertTrue(loadMore.waitForExistence(timeout: 30), app.debugDescription)
+        loadMore.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Preview paging show")).firstMatch
+        for _ in 0..<12 where !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.isHittable, app.debugDescription)
+        let rowLabel = row.label
+
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Preview paging show"].waitForExistence(timeout: 10), app.debugDescription)
+        let back = app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(back.isHittable, app.debugDescription)
+        let loadEpisodes = app.buttons["Load 50 more episodes"].firstMatch
+        for _ in 0..<20 {
+            if loadEpisodes.exists { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(loadEpisodes.exists, app.debugDescription)
+        loadEpisodes.tap()
+        XCTAssertTrue(back.isHittable, app.debugDescription)
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Fiction"].waitForExistence(timeout: 10))
+
+        let sameRow = app.buttons.matching(NSPredicate(format: "label == %@", rowLabel)).firstMatch
+        XCTAssertTrue(sameRow.waitForExistence(timeout: 10), app.debugDescription)
+        sameRow.tap()
+        XCTAssertTrue(app.buttons["Follow"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Sort oldest to newest"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+        app.swipeUp()
+        app.swipeDown()
+        XCTAssertTrue(back.isHittable, app.debugDescription)
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Fiction"].waitForExistence(timeout: 10))
     }
     func testPlayerQueueActionsRemainAvailableInVisibleMenu() {
         let app = XCUIApplication()

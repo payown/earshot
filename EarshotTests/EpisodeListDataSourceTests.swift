@@ -421,6 +421,54 @@ final class EpisodeListDataSourceTests: XCTestCase {
         XCTAssertEqual(data.episodes.map(\.guid), snapshotGUIDs)
     }
 
+    func testShowOrderPreservesRetainedPartialPageAcrossTitleTie() async throws {
+        for sort in [EpisodeSortOrder.latestFirst, .latestLast] {
+            let context = TestStore.freshContext()
+            let podcast = Podcast(feedURL: "https://example.com/partial-\(sort.rawValue).xml", title: "Ties")
+            context.insert(podcast)
+            let date = Date(timeIntervalSince1970: 1_700_000_000)
+            for index in 0..<210 {
+                let episode = Episode(
+                    guid: "banana-\(index)", title: "Banana \(String(format: "%03d", index))",
+                    audioURL: "https://example.com/banana.mp3", pubDate: date
+                )
+                episode.podcast = podcast
+                context.insert(episode)
+            }
+            let apple = Episode(
+                guid: "apple", title: "The Apple", audioURL: "https://example.com/apple.mp3",
+                pubDate: date
+            )
+            apple.podcast = podcast
+            context.insert(apple)
+            for index in 0..<90 {
+                let episode = Episode(
+                    guid: "zebra-\(index)", title: "Zebra \(String(format: "%03d", index))",
+                    audioURL: "https://example.com/zebra.mp3", pubDate: date
+                )
+                episode.podcast = podcast
+                context.insert(episode)
+            }
+            try context.save()
+            let data = source(context, podcast)
+            data.resetAndLoad(filter: .all, sort: sort, searchText: "")
+            data.loadMore(filter: .all, sort: sort, searchText: "")
+            data.reloadKeepingLoadedLimit(
+                filter: .all, sort: sort, searchText: "", insertedEpisodeCount: 10
+            )
+            XCTAssertEqual(data.episodes.count, 210)
+            XCTAssertEqual(data.episodes.last?.guid, "banana-209")
+
+            let snapshot = try await data.orderedMatchingEpisodeIDs(
+                filter: .all, sort: sort, searchText: ""
+            )
+            XCTAssertEqual(Array(snapshot.prefix(210)), data.episodes.map(\.persistentModelID))
+            data.loadMore(filter: .all, sort: sort, searchText: "")
+            XCTAssertEqual(snapshot, data.episodes.map(\.persistentModelID))
+            XCTAssertEqual(data.episodes[210].guid, "apple")
+        }
+    }
+
     func testDeletionBetweenPagesDoesNotDuplicateOrCrash() throws {
         let (context, podcast) = try fixture(count: 250)
         let data = source(context, podcast)

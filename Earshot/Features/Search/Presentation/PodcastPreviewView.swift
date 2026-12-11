@@ -44,7 +44,13 @@ struct PodcastPreviewView: View {
     /// the user opted in and already has at least one folder (decision F8).
     @Query private var folders: [PodcastFolder]
 
+    #if DEBUG
+    @State private var model = ScreenshotHarness.isPreviewPagingTest
+        ? PodcastPreviewModel(feed: PreviewPagingFeedFetcher())
+        : PodcastPreviewModel()
+    #else
     @State private var model = PodcastPreviewModel()
+    #endif
 
     /// Preview-only presentation choices. They deliberately do not write the
     /// saved-podcast sort preference because auditing a feed is a separate
