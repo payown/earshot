@@ -698,6 +698,58 @@ final class SubscriptionRepositoryTests: XCTestCase {
         XCTAssertEqual(fakeDownloader.downloaded.count, 0)
     }
 
+    func testStreamOverrideSuppressesRefreshWhenGlobalAutomaticallyDownloads() async throws {
+        let ctx = TestStore.freshContext()
+        let settings = AppSettingsStore(context: ctx)
+        settings.setInt(3, for: SettingsKey.autoDownloadCount)
+        settings.setPodcastDownloadPolicy(.streamOnDemand, forFeedURL: "https://x/feed.xml")
+        let fetcher = FakeFeedFetcher(feed([episode("a", d1)]))
+        let fakeDownloader = FakeDownloader()
+        let repo = SubscriptionRepository(context: ctx, feed: fetcher, downloader: fakeDownloader)
+        let podcast = try await repo.subscribe(feedURL: "https://x/feed.xml")
+        XCTAssertTrue(fakeDownloader.downloaded.isEmpty)
+
+        fetcher.feed = feed([episode("a", d1), episode("b", d2)])
+        let outcome = try await repo.refresh(podcast)
+
+        XCTAssertEqual(outcome.newEpisodeIDs.count, 1)
+        XCTAssertTrue(fakeDownloader.downloaded.isEmpty)
+        XCTAssertEqual(settings.podcastDownloadPolicy(forFeedURL: podcast.feedURL), .streamOnDemand)
+    }
+
+    func testAutomaticOverrideDownloadsNewEpisodeWhenGlobalStreams() async throws {
+        let ctx = TestStore.freshContext()
+        let settings = AppSettingsStore(context: ctx)
+        settings.setInt(0, for: SettingsKey.autoDownloadCount)
+        let fetcher = FakeFeedFetcher(feed([episode("a", d1)]))
+        let fakeDownloader = FakeDownloader()
+        let repo = SubscriptionRepository(context: ctx, feed: fetcher, downloader: fakeDownloader)
+        let podcast = try await repo.subscribe(feedURL: "https://x/feed.xml")
+        fakeDownloader.reset()
+        settings.setPodcastDownloadPolicy(.automaticallyDownload, forFeedURL: podcast.feedURL)
+
+        fetcher.feed = feed([episode("a", d1), episode("b", d2)])
+        let outcome = try await repo.refresh(podcast)
+
+        XCTAssertEqual(outcome.newEpisodeIDs.count, 1)
+        XCTAssertEqual(fakeDownloader.downloaded.map(\.guid), ["b"])
+        XCTAssertEqual(settings.effectiveAutoDownloadCount(forFeedURL: podcast.feedURL), 3)
+    }
+
+    func testDownloadPolicyInheritsConfiguredGlobalCountAndPersists() {
+        let ctx = TestStore.freshContext()
+        let settings = AppSettingsStore(context: ctx)
+        let feedURL = "https://x/feed.xml"
+        settings.setInt(5, for: SettingsKey.autoDownloadCount)
+        XCTAssertEqual(settings.podcastDownloadPolicy(forFeedURL: feedURL), .useGlobal)
+        XCTAssertEqual(settings.effectiveAutoDownloadCount(forFeedURL: feedURL), 5)
+
+        settings.setPodcastDownloadPolicy(.streamOnDemand, forFeedURL: feedURL)
+        let reloaded = AppSettingsStore(context: ModelContext(TestStore.container))
+        XCTAssertEqual(reloaded.podcastDownloadPolicy(forFeedURL: feedURL), .streamOnDemand)
+        XCTAssertEqual(reloaded.effectiveAutoDownloadCount(forFeedURL: feedURL), 0)
+    }
+
     func testSubscribeWithNoDownloaderDoesNotDownload() async throws {
         let ctx = TestStore.freshContext()
         AppSettingsStore(context: ctx).setInt(3, for: SettingsKey.autoDownloadCount)

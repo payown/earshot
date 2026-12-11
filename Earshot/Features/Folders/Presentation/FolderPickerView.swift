@@ -1,13 +1,6 @@
 import SwiftUI
 import SwiftData
 
-/// Whether a pick *adds* the item(s) to the chosen folder (keeping any existing
-/// memberships) or *moves* them (relocating into exactly the chosen folder).
-enum FolderPickMode: Equatable {
-    case add
-    case move
-}
-
 /// The single reusable destination picker for folders (folders phase 2, #756).
 ///
 /// Backs per-episode and per-podcast "Add to another folder" / "Move to one
@@ -50,7 +43,6 @@ struct FolderPickerView: View {
     private var allFolders: [PodcastFolder]
 
     @State private var showingCreate = false
-    @State private var newName = ""
     /// A move is the only mode that removes existing memberships. Hold its
     /// destination until the user confirms the exact outcome.
     @State private var pendingMoveFolder: PodcastFolder?
@@ -70,6 +62,11 @@ struct FolderPickerView: View {
 
     private var orderedFolders: [PodcastFolder] {
         FolderLogic.orderedHierarchy(from: allFolders)
+    }
+
+    private var suggestedCreateParentID: PersistentIdentifier? {
+        let ids = currentFolderIDs()
+        return ids.count == 1 ? ids.first : nil
     }
 
     var body: some View {
@@ -112,12 +109,22 @@ struct FolderPickerView: View {
                         .accessibilityHint("Closes the folder picker without choosing a folder")
                 }
             }
-            .alert("New folder", isPresented: $showingCreate) {
-                TextField("Folder name", text: $newName)
-                Button(Self.createButtonTitle(mode: mode)) { create() }
-                Button("Cancel", role: .cancel) { newName = "" }
-            } message: {
-                Text(Self.newFolderMessage(mode: mode, sourcePaths: moveSourcePaths))
+            .sheet(isPresented: $showingCreate) {
+                FolderCreationSheet(
+                    actionTitle: Self.createButtonTitle(mode: mode),
+                    explanation: Self.newFolderMessage(mode: mode, sourcePaths: moveSourcePaths),
+                    initialParentID: suggestedCreateParentID
+                ) { name, parentID in
+                    let created = try FolderRepository(context: context).createAndFile(
+                        named: name,
+                        under: parentID,
+                        mode: mode,
+                        podcasts: podcasts,
+                        episodes: episodes
+                    )
+                    announcePick(path: created.spokenPath)
+                    dismiss()
+                }
             }
             .confirmationDialog(
                 Self.moveConfirmationTitle(
@@ -192,19 +199,8 @@ struct FolderPickerView: View {
     }
 
     private func startCreate() {
-        newName = ""
         moveSourcePaths = mode == .move ? currentFolderPaths() : []
         showingCreate = true
-    }
-
-    private func create() {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        newName = ""
-        guard !trimmed.isEmpty else { return }
-        // Phase 1/2 keeps creation flat (top-level). Nested creation from the
-        // picker is a later phase — mirrors `PodcastFolderPickerView`.
-        let folder = FolderRepository(context: context).createSubfolder(named: trimmed, under: nil)
-        finishPick(folder)
     }
 
     private func confirmMove(into folder: PodcastFolder) {
@@ -222,6 +218,14 @@ struct FolderPickerView: View {
     /// memberships use one join-table fetch. This never scans the much larger
     /// Episode table.
     private func currentFolderPaths(excluding target: PodcastFolder? = nil) -> [String] {
+        var sourceIDs = currentFolderIDs()
+        if let target { sourceIDs.remove(target.persistentModelID) }
+        return orderedFolders
+            .filter { sourceIDs.contains($0.persistentModelID) }
+            .map { FolderLogic.pathString($0, separator: ", ") }
+    }
+
+    private func currentFolderIDs() -> Set<PersistentIdentifier> {
         let podcastIDs = Set(podcasts.map(\.persistentModelID))
         let episodeIDs = Set(episodes.map(\.persistentModelID))
         var sourceIDs = Set<PersistentIdentifier>()
@@ -240,10 +244,7 @@ struct FolderPickerView: View {
             }
         }
 
-        if let target { sourceIDs.remove(target.persistentModelID) }
-        return orderedFolders
-            .filter { sourceIDs.contains($0.persistentModelID) }
-            .map { FolderLogic.pathString($0, separator: ", ") }
+        return sourceIDs
     }
 
     /// Runs the matching batch repository call for the current `mode`, then
@@ -259,13 +260,21 @@ struct FolderPickerView: View {
             to: folder,
             using: FolderRepository(context: context)
         )
+        announcePick(folder)
+    }
+
+    private func announcePick(_ folder: PodcastFolder) {
+        announcePick(path: FolderLogic.pathString(folder, separator: ", "))
+    }
+
+    private func announcePick(path: String) {
         let message = Self.resultAnnouncement(
             mode: mode,
             episodeCount: episodes.count,
             podcastCount: podcasts.count,
             // Comma-joined so VoiceOver speaks "News, Daily", not the `›` glyph
             // (matches the row label and `FolderDetailLabel.breadcrumb`, #753).
-            path: FolderLogic.pathString(folder, separator: ", ")
+            path: path
         )
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             Announcer.announce(message)
@@ -430,6 +439,117 @@ extension View {
     func folderPicker(_ request: Binding<FolderPickRequest?>) -> some View {
         sheet(item: request) { req in
             FolderPickerView(episodes: req.episodes, podcasts: req.podcasts, mode: req.mode)
+        }
+    }
+}
+
+/// Shared placement-first folder creation flow used by the Library and both
+/// podcast/episode pickers. Full paths distinguish same-named parents.
+struct FolderCreationSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Query(sort: [SortDescriptor(\PodcastFolder.sortOrder), SortDescriptor(\PodcastFolder.name)])
+    private var folders: [PodcastFolder]
+
+    let actionTitle: String
+    let explanation: String
+    var initialParentID: PersistentIdentifier?
+    let onCreate: (String, PersistentIdentifier?) throws -> Void
+
+    @State private var name = ""
+    @State private var parentID: PersistentIdentifier?
+    @State private var errorMessage: String?
+    @State private var showingConfirmation = false
+
+    private var orderedFolders: [PodcastFolder] {
+        FolderLogic.orderedHierarchy(from: folders)
+    }
+
+    private var destinationPath: String {
+        guard let parentID else { return "Top level" }
+        guard let parent = folders.first(where: { $0.persistentModelID == parentID }) else {
+            return "Selected folder unavailable"
+        }
+        return FolderLogic.pathString(parent, separator: ", ")
+    }
+
+    private var confirmationPath: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Enter a name to see the full path" }
+        return parentID == nil ? trimmed : "\(destinationPath), \(trimmed)"
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Folder name", text: $name)
+                        .textInputAutocapitalization(.words)
+                } header: {
+                    Text("Name")
+                }
+                Section {
+                    Picker("Create inside", selection: $parentID) {
+                        Text("Top level").tag(nil as PersistentIdentifier?)
+                        ForEach(orderedFolders, id: \.persistentModelID) { folder in
+                            Text(FolderLogic.pathString(folder))
+                                .tag(Optional(folder.persistentModelID))
+                                .accessibilityLabel(FolderLogic.pathString(folder, separator: ", "))
+                        }
+                    }
+                    Text("Create at: \(confirmationPath)")
+                        .accessibilityLabel("Create at: \(confirmationPath)")
+                } header: {
+                    Text("Location")
+                } footer: {
+                    Text(explanation)
+                }
+            }
+            .navigationTitle("New folder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(actionTitle) { confirm() }
+                }
+            }
+            .confirmationDialog(
+                "Create at \(confirmationPath)?",
+                isPresented: $showingConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button(actionTitle) { create() }
+                Button("Cancel", role: .cancel) { showingConfirmation = false }
+            } message: {
+                Text(explanation)
+            }
+            .alert("Folder not created", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("OK") { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "Try again.")
+            }
+            .onAppear { parentID = initialParentID }
+        }
+    }
+
+    private func confirm() {
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            errorMessage = FolderRepository.CreationError.emptyName.localizedDescription
+            return
+        }
+        showingConfirmation = true
+    }
+
+    private func create() {
+        do {
+            try onCreate(name, parentID)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 }

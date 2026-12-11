@@ -62,6 +62,8 @@ enum SettingsKey {
     // Previous/Next chapter actions stay available regardless.
     static let chapterNavButtonsVisible = "chapter_nav_buttons_visible"
     static let inboxOptInOnly = "inbox_opt_in_only"
+    /// Whether a successful directory Follow offers to file the new show.
+    static let askWhereToFileNewPodcasts = "ask_where_to_file_new_podcasts"
     static let wifiOnlyDownloads = "wifi_only_downloads"
     /// Whether a completed background audio download produces a local
     /// notification. Device-local because iOS notification authorization and
@@ -165,6 +167,14 @@ enum SettingsKey {
     // Keyed by the podcast's unique feed URL so the choice survives store
     // rebuilds and OPML re-import with no SwiftData schema change (#489).
     static let podcastFilterPrefix = "podcast_filter_"
+
+    /// Device-local policy for new episodes of one podcast. Keeping this in the
+    /// existing key/value store avoids changing the SwiftData podcast schema.
+    static let podcastDownloadPolicyPrefix = "podcast_download_policy_"
+    static func podcastDownloadPolicy(feedURL: String) -> String {
+        podcastDownloadPolicyPrefix + FeedURLIdentity.canonical(feedURL)
+    }
+    static let preferredAutoDownloadCount = "preferred_auto_download_count"
 
     /// The full per-podcast filter key for a given feed URL (#489).
     static func podcastFilter(feedURL: String) -> String {
@@ -292,7 +302,8 @@ enum AppSettingScope {
         SettingsKey.historyRetentionDays, SettingsKey.voiceEnhanceEnabled,
         SettingsKey.globalSpeed, SettingsKey.skipForwardSeconds,
         SettingsKey.skipBackSeconds, SettingsKey.chapterNavButtonsVisible,
-        SettingsKey.inboxOptInOnly, SettingsKey.groupQueueEpisodes,
+        SettingsKey.inboxOptInOnly, SettingsKey.askWhereToFileNewPodcasts,
+        SettingsKey.groupQueueEpisodes,
         SettingsKey.morningLineup,
         SettingsKey.showEpisodeNumbers, SettingsKey.openPlayerOnPlay,
         SettingsKey.dismissPlayerWhenPlaybackEnds,
@@ -318,6 +329,26 @@ enum AppSettingScope {
     }
 
     static func isMirrored(_ key: String) -> Bool { !isLocal(key) }
+}
+
+enum PodcastDownloadPolicy: String, CaseIterable, Sendable {
+    case useGlobal
+    case streamOnDemand
+    case automaticallyDownload
+
+    func effectiveCount(globalCount: Int, preferredCount: Int) -> Int {
+        switch self {
+        case .useGlobal: max(0, globalCount)
+        case .streamOnDemand: 0
+        case .automaticallyDownload:
+            globalCount > 0 ? globalCount : max(1, preferredCount)
+        }
+    }
+
+    func effectiveLabel(globalCount: Int) -> String {
+        effectiveCount(globalCount: globalCount, preferredCount: 3) > 0
+            ? "Automatically download new episodes" : "Stream on demand"
+    }
 }
 
 /// Documented defaults for settings not yet written by the user.
@@ -350,6 +381,7 @@ enum SettingsDefault {
     static let chapterNavButtonsVisible = true
     static let hapticFeedbackEnabled = true
     static let inboxOptInOnly = false
+    static let askWhereToFileNewPodcasts = true
     /// The Queue starts ungrouped (a flat play-order list) until the user picks a
     /// grouping mode (#762). Replaces the old `groupQueueEpisodes = false` bool;
     /// the legacy stored value is migrated in ``AppSettingsStore/queueGrouping()``.
@@ -482,6 +514,23 @@ final class AppSettingsStore {
 
     func setInt(_ value: Int, for key: String) {
         setRawValue(String(value), for: key)
+    }
+
+    func podcastDownloadPolicy(forFeedURL feedURL: String) -> PodcastDownloadPolicy {
+        let key = SettingsKey.podcastDownloadPolicy(feedURL: feedURL)
+        return rawValue(key).flatMap(PodcastDownloadPolicy.init(rawValue:)) ?? .useGlobal
+    }
+
+    func setPodcastDownloadPolicy(_ policy: PodcastDownloadPolicy, forFeedURL feedURL: String) {
+        setRawValue(policy.rawValue, for: SettingsKey.podcastDownloadPolicy(feedURL: feedURL))
+    }
+
+    func effectiveAutoDownloadCount(forFeedURL feedURL: String) -> Int {
+        let globalCount = int(SettingsKey.autoDownloadCount, default: SettingsDefault.autoDownloadCount)
+        let preferredCount = int(SettingsKey.preferredAutoDownloadCount, default: 3)
+        return podcastDownloadPolicy(forFeedURL: feedURL).effectiveCount(
+            globalCount: globalCount, preferredCount: preferredCount
+        )
     }
 
     func double(_ key: String, default fallback: Double) -> Double {
