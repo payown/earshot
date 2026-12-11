@@ -113,7 +113,13 @@ enum CategoryResultPaging {
 struct PodcastCategoryResultsView: View {
     let category: ApplePodcastCategory
 
+    #if DEBUG
+    @State private var model = ScreenshotHarness.isPreviewPagingTest
+        ? PodcastCategoryResultsModel(service: PreviewPagingCategoryFetcher())
+        : PodcastCategoryResultsModel()
+    #else
     @State private var model = PodcastCategoryResultsModel()
+    #endif
     @State private var visibleCount = CategoryResultPaging.pageSize
     @AccessibilityFocusState private var loadMoreFocused: Bool
 
