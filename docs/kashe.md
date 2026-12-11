@@ -4228,3 +4228,17 @@ Several public playback, Queue and discovery diagnostics now omit private titles
 Kashe's story:
 
 Kashe found an interview she had finished. The setting named both directions; the episode offered “Mark as unplayed.” On her other device, she knew which row to look for and kept the place she had saved.
+
+---
+
+Chapter 133 - Room to return
+
+What to try first:
+
+1. Update Earshot in place to internal 1.3.1 (344). With VoiceOver and Podcast description set to Brief, open Discover > Fiction > Top Fiction shows, load 25 more results, and open a show whose button says “Follow.” Try Back immediately, then reopen the same show, wait for its episodes, flick through a few, and try Back again. Report whether either tap or flick stalls and the show title.
+2. In an unfollowed show with many episodes, the preview should first say how many of the total are shown. Find “Load 50 more episodes,” activate it, and check that the next episodes become available and Back still responds. Try the oldest-to-newest sort and search for an older episode; search should cover the full feed, including episodes beyond the first page. The existing episode Play and Queue actions should retain their names and order.
+3. Repeat the preview entry with Podcast description Off if Brief still feels slow. Note whether sluggishness begins before the feed finishes, when the first rows appear, or after Load More. This build reduces preview row work measured in a simulator; physical VoiceOver speech and focus responsiveness still need your check. Do not delete the app or reset your library.
+
+Kashe's story:
+
+Kashe opened a long-running show from Fiction. Its first episodes appeared without making her wait for the whole archive to become a list. She went back, returned to the show, and asked for more episodes when she was ready. The place she had come from was still close at hand.

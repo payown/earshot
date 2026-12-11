@@ -79,14 +79,23 @@ struct DirectoryPodcastResults: View {
                 for: Array(feedURLs.prefix(4))
             )
             guard !Task.isCancelled else { return }
-            remoteDescriptions = prioritized
+            publishDescriptions(prioritized, visibleFeedURLs: feedURLs)
 
             let loaded = await DirectoryPodcastDescriptionService.shared.descriptions(
                 for: feedURLs
             )
             guard !Task.isCancelled else { return }
-            remoteDescriptions = loaded
+            publishDescriptions(loaded, visibleFeedURLs: feedURLs)
         }
+    }
+
+    private func publishDescriptions(_ incoming: [String: String], visibleFeedURLs: [String]) {
+        let updated = DirectoryPodcastDescriptionSnapshot.merging(
+            existing: remoteDescriptions,
+            incoming: incoming,
+            visibleFeedURLs: visibleFeedURLs
+        )
+        if updated != remoteDescriptions { remoteDescriptions = updated }
     }
 
     private func openDetail(_ result: PodcastSearchResult) {
@@ -161,17 +170,8 @@ private struct DirectoryPodcastRow: View {
         FollowToggle.actionLabel(subscribed: subscribed)
     }
 
-    private var rotorActions: [QuickActionItem] {
-        var actions = [QuickActionItem(label: toggleLabel, isDestructive: false) {
-            toggleFollow()
-        }]
-        if let description,
-           !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            actions.append(QuickActionItem(label: "Read full description", isDestructive: false) {
-                readFullDescription()
-            })
-        }
-        return actions
+    private var rotorActions: [DirectoryPodcastRowAction] {
+        DirectoryPodcastRowAction.resolved(subscribed: subscribed, description: description)
     }
 
     var body: some View {
@@ -211,7 +211,37 @@ private struct DirectoryPodcastRow: View {
         // Fixed actions still use Earshot's shared rotor-order compensation;
         // declaring raw accessibility actions here would speak them backwards
         // on the iOS releases covered by QuickActionsRotor.
-        .rotorActions(rotorActions)
+        .stableActionsRotor(rotorActions) { action in
+            switch action.id {
+            case .toggleFollow: toggleFollow()
+            case .readFullDescription: readFullDescription()
+            }
+        }
+    }
+}
+
+/// Fixed identities survive description hydration, follow changes, and paging.
+/// Only the labels and availability change; the row's primary action stays open.
+struct DirectoryPodcastRowAction: StableQuickActionPresentation, Equatable {
+    enum ID: Hashable {
+        case toggleFollow
+        case readFullDescription
+    }
+
+    let id: ID
+    let label: String
+    var isDestructive: Bool { false }
+
+    static func resolved(subscribed: Bool, description: String?) -> [Self] {
+        var actions = [Self(
+            id: .toggleFollow,
+            label: FollowToggle.actionLabel(subscribed: subscribed)
+        )]
+        if let description,
+           !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            actions.append(Self(id: .readFullDescription, label: "Read full description"))
+        }
+        return actions
     }
 }
 
@@ -239,5 +269,23 @@ struct DirectoryPodcastLibraryIndex {
 
     func podcast(forFeedURL feedURL: String) -> Podcast? {
         podcastsByFeed[FeedURLIdentity.canonical(feedURL)]
+    }
+}
+
+/// A page extension must not briefly erase descriptions already spoken on
+/// visible rows while its first-four cached batch is returned. Prune feeds no
+/// longer visible after a new query, and let refreshed incoming values win.
+enum DirectoryPodcastDescriptionSnapshot {
+    static func merging(
+        existing: [String: String],
+        incoming: [String: String],
+        visibleFeedURLs: [String]
+    ) -> [String: String] {
+        let visible = Set(visibleFeedURLs.map(FeedURLIdentity.canonical))
+        var merged = existing.filter { visible.contains($0.key) }
+        for (feed, description) in incoming where visible.contains(feed) {
+            merged[feed] = description
+        }
+        return merged
     }
 }

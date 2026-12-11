@@ -122,6 +122,29 @@ final class QuickActionsRotorTests: XCTestCase {
         XCTAssertEqual(declared.map(\.isDestructive), [false, true])
     }
 
+    func testDirectoryActionsKeepIdentityAcrossDescriptionAndFollowUpdates() {
+        let initial = DirectoryPodcastRowAction.resolved(subscribed: false, description: nil)
+        let hydrated = DirectoryPodcastRowAction.resolved(
+            subscribed: false, description: "A spoken description"
+        )
+        let followed = DirectoryPodcastRowAction.resolved(
+            subscribed: true, description: "A spoken description"
+        )
+        let off = DirectoryPodcastRowAction.resolved(subscribed: true, description: nil)
+
+        XCTAssertEqual(initial.map(\.id), [.toggleFollow])
+        XCTAssertEqual(hydrated.map(\.id), [.toggleFollow, .readFullDescription])
+        XCTAssertEqual(followed.map(\.id), hydrated.map(\.id))
+        XCTAssertEqual(off.map(\.id), initial.map(\.id))
+        XCTAssertEqual(initial.map(\.label), ["Follow"])
+        XCTAssertEqual(followed.map(\.label), ["Unfollow", "Read full description"])
+        XCTAssertEqual(
+            QuickActionsRotor.declarationOrder(hydrated).map(\.id),
+            QuickActionsRotor.declarationOrder(followed).map(\.id)
+        )
+        XCTAssertTrue(hydrated.allSatisfy { !$0.isDestructive })
+    }
+
     func testPodcastSupplementalActionHasStableValueIdentity() {
         let action = PodcastRowSupplementalAction(
             id: "readFullDescription",

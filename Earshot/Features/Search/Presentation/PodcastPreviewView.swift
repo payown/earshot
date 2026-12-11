@@ -56,12 +56,16 @@ struct PodcastPreviewView: View {
     /// saved-podcast sort preference because auditing a feed is a separate
     /// workflow from browsing the Library.
     @State private var searchText = ""
+    /// A new query must start at one page even on the body pass before onChange.
+    @State private var displayedSearchText = ""
     @State private var sortOrder: PreviewEpisodeSortOrder = .newestFirst
+    @State private var visibleEpisodeCount = PreviewEpisodePaging.pageSize
+    @AccessibilityFocusState private var loadMoreFocused: Bool
 
     /// Screen-scoped, value-only queue state. Refreshed from a single durable
     /// snapshot after committed queue notifications; no row retains SwiftData
     /// models or performs its own fetch.
-    @State private var queuedEpisodeIdentities: Set<CatalogEpisodeIdentity> = []
+    @State private var queueMembership = PreviewQueueMembershipState()
 
     /// The preview owns at most one queue mutation. Leaving the screen or
     /// activating another preview action cancels a waiter before it can acquire
@@ -109,12 +113,53 @@ struct PodcastPreviewView: View {
                             NoSearchMatchesView(query: searchText)
                         }
                     } else {
+                        let requestedCount = PreviewEpisodePaging.requestedCount(
+                            current: visibleEpisodeCount,
+                            displayedQuery: displayedSearchText,
+                            query: searchText
+                        )
+                        let displayedEpisodes = PreviewEpisodePaging.visible(
+                            from: visibleEpisodes,
+                            count: requestedCount
+                        )
                         Section {
-                            ForEach(visibleEpisodes) { episode in
-                                episodeRow(episode)
+                            ForEach(displayedEpisodes) { episode in
+                                DeferredPreviewEpisodeRow {
+                                    episodeRow(episode)
+                                }
+                            }
+                            if displayedEpisodes.count < visibleEpisodes.count {
+                                let nextCount = min(
+                                    PreviewEpisodePaging.pageSize,
+                                    visibleEpisodes.count - displayedEpisodes.count
+                                )
+                                Button {
+                                    visibleEpisodeCount = PreviewEpisodePaging.nextVisibleCount(
+                                        current: displayedEpisodes.count,
+                                        total: visibleEpisodes.count
+                                    )
+                                    displayedSearchText = searchText
+                                    Announcer.announce(
+                                        "\(nextCount) more episodes loaded, \(visibleEpisodeCount) episodes available"
+                                    )
+                                    loadMoreFocused = true
+                                } label: {
+                                    Label("Load \(nextCount) more episodes", systemImage: "chevron.down")
+                                        .frame(minHeight: Spacing.minTouchTarget)
+                                }
+                                .accessibilityHint("Adds the next \(nextCount) episodes to this list")
+                                .accessibilityFocused($loadMoreFocused)
+                            } else if visibleEpisodes.count > PreviewEpisodePaging.pageSize {
+                                Text("All available episodes loaded")
+                                    .foregroundStyle(AppColor.secondaryText)
+                                    .accessibilityFocused($loadMoreFocused)
                             }
                         } header: {
-                            Text("^[\(visibleEpisodes.count) available episode](inflect: true)")
+                            if displayedEpisodes.count < visibleEpisodes.count {
+                                Text("\(displayedEpisodes.count) of \(visibleEpisodes.count) available episodes")
+                            } else {
+                                Text("^[\(visibleEpisodes.count) available episode](inflect: true)")
+                            }
                         }
                     }
                 }
@@ -123,6 +168,10 @@ struct PodcastPreviewView: View {
         .navigationTitle(result.title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "Search available episodes")
+        .onChange(of: searchText) { _, newValue in
+            displayedSearchText = newValue
+            visibleEpisodeCount = PreviewEpisodePaging.pageSize
+        }
         .onSubmit(of: .search) {
             guard PreviewEpisodeSearchFilter.isActive(searchText),
                   case let .loaded(_, episodes) = model.state else { return }
@@ -152,6 +201,7 @@ struct PodcastPreviewView: View {
             refreshQueuedEpisodeIdentities()
         }
         .onDisappear {
+            queueMembership.cancel()
             queueMutationTask?.cancel()
             queueMutationTask = nil
         }
@@ -214,6 +264,7 @@ struct PodcastPreviewView: View {
         let target = sortOrder.toggleTarget
         return Button {
             sortOrder = target
+            visibleEpisodeCount = PreviewEpisodePaging.pageSize
             Announcer.announce(target.announcement)
         } label: {
             Label(sortOrder.toggleTitle, systemImage: "arrow.up.arrow.down")
@@ -225,7 +276,7 @@ struct PodcastPreviewView: View {
     private func episodeRow(_ episode: PreviewEpisode) -> some View {
         let actions = PreviewEpisodeActions.resolved(
             audioURL: episode.audioURL,
-            isQueued: episode.catalogIdentity.map(queuedEpisodeIdentities.contains) ?? false
+            isQueued: episode.catalogIdentity.flatMap { queueMembership.identities?.contains($0) }
         )
         let spokenDescription = voiceOverEnabled ? PreviewEpisodeRowSpeech.value(
             for: episode,
@@ -423,14 +474,9 @@ struct PodcastPreviewView: View {
     }
 
     private func refreshQueuedEpisodeIdentities() {
-        do {
-            queuedEpisodeIdentities = try CatalogEpisodeQueueRepository(
-                container: context.container
-            ).queuedEpisodeIdentities()
-        } catch {
-            AppLog.player.error(
-                "Discovery queue membership refresh failed: \(NetworkDiagnostic.reason(error), privacy: .public)"
-            )
+        let container = context.container
+        queueMembership.refresh {
+            try await CatalogEpisodeQueueMembershipLoader.backgroundSnapshot(container: container)
         }
     }
 
@@ -483,6 +529,56 @@ struct PodcastPreviewView: View {
                 }
             }
         }
+    }
+}
+
+/// Let List request the row's actions and spoken value when it materializes the
+/// cell. Building these inside the parent ForEach eagerly repeats that work for
+/// every episode in a large feed, even when only a few cells are on screen.
+private struct DeferredPreviewEpisodeRow<Content: View>: View {
+    let content: () -> Content
+
+    var body: some View { content() }
+}
+
+/// Only the latest durable membership read may update preview actions. While a
+/// read is pending or has failed, queue membership is unknown rather than false.
+@MainActor
+@Observable
+final class PreviewQueueMembershipState {
+    private(set) var identities: Set<CatalogEpisodeIdentity>?
+    private var generation = 0
+    private var task: Task<Void, Never>?
+
+    @discardableResult
+    func refresh(
+        load: @escaping @Sendable () async throws -> Set<CatalogEpisodeIdentity>
+    ) -> Task<Void, Never> {
+        generation += 1
+        let request = generation
+        task?.cancel()
+        identities = nil
+        let task = Task {
+            do {
+                let loaded = try await load()
+                guard !Task.isCancelled, generation == request else { return }
+                identities = loaded
+            } catch {
+                guard !Task.isCancelled, generation == request else { return }
+                AppLog.player.error(
+                    "Discovery queue membership refresh failed: \(NetworkDiagnostic.reason(error), privacy: .public)"
+                )
+            }
+        }
+        self.task = task
+        return task
+    }
+
+    func cancel() {
+        generation += 1
+        task?.cancel()
+        task = nil
+        identities = nil
     }
 }
 

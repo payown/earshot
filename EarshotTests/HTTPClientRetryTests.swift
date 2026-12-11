@@ -30,6 +30,21 @@ final class HTTPClientRetryTests: XCTestCase {
         )
     }
 
+    func testDirectoryPrefixUsesRangeAndBoundsReturnedBytes() async throws {
+        MockURLProtocol.setOutcomes([.responseWithHeaders(
+            statusCode: 206,
+            data: Data(repeating: 65, count: 100_000),
+            headers: ["Content-Range": "bytes 0-99999/200000"]
+        )])
+
+        let prefix = try await makeClient().dataPrefix(from: url.absoluteString, maximumBytes: 65_536)
+
+        XCTAssertEqual(prefix.count, 65_536)
+        XCTAssertEqual(MockURLProtocol.requests.count, 1)
+        XCTAssertEqual(MockURLProtocol.requests.first?.value(forHTTPHeaderField: "Range"),
+                       "bytes=0-65535")
+    }
+
     // MARK: Retry succeeds
 
     func test_5xxThen200_succeedsAfterRetry() async throws {

@@ -612,9 +612,22 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Technically Working"].waitForExistence(timeout: 5),
                       "Ordinary touch must still open the podcast")
         app.buttons["Podcast settings"].firstMatch.tap()
-        // The first two switches are Auto Queue and Inbox, then notifications.
-        // On this iOS build SwiftUI exposes the latter switch without its Text label.
-        XCTAssertEqual(app.switches.element(boundBy: 2).value as? String, "1")
+        XCTAssertTrue(app.navigationBars["Podcast Settings"].waitForExistence(timeout: 5))
+        // The Form virtualizes distant rows. A fixed switch index can be absent
+        // until the notifications section scrolls into the accessibility tree.
+        let notifications = app.staticTexts["New Episode Notifications"].firstMatch
+        for _ in 0..<16 where !notifications.isHittable { app.swipeUp() }
+        XCTAssertTrue(notifications.isHittable, app.debugDescription)
+        // The iOS Form exposes a labeled row switch plus an unlabeled nested
+        // switch. Scope to this row so Queue or Inbox toggles cannot satisfy
+        // the assertion if they remain in the virtualized tree.
+        let notificationRow = app.cells.containing(
+            .staticText, identifier: "Notify on new episodes"
+        ).firstMatch
+        XCTAssertTrue(notificationRow.waitForExistence(timeout: 5), app.debugDescription)
+        let notificationToggle = notificationRow.switches.firstMatch
+        XCTAssertTrue(notificationToggle.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(notificationToggle.value as? String, "1")
     }
 
     func testPodcastPartiallyPlayedFilterKeepsOneRowStopAndCanShowAll() {
@@ -2493,6 +2506,50 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Science Fiction"].firstMatch.exists)
     }
 
+    func testUnfollowedPreviewPageExpansionKeepsBackAvailable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-previewPagingTest"]
+        app.launch()
+        app.buttons["Discover podcasts"].firstMatch.tap()
+        app.buttons["Browse categories"].firstMatch.tap()
+        app.buttons["Fiction"].firstMatch.tap()
+        app.buttons["Top Fiction shows"].firstMatch.tap()
+        let loadMore = app.buttons["Load 25 more results"].firstMatch
+        for _ in 0..<5 where !loadMore.exists { app.swipeUp() }
+        XCTAssertTrue(loadMore.waitForExistence(timeout: 30), app.debugDescription)
+        loadMore.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Preview paging show")).firstMatch
+        for _ in 0..<12 where !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.isHittable, app.debugDescription)
+        let rowLabel = row.label
+
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Preview paging show"].waitForExistence(timeout: 10), app.debugDescription)
+        let back = app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(back.isHittable, app.debugDescription)
+        let loadEpisodes = app.buttons["Load 50 more episodes"].firstMatch
+        for _ in 0..<20 {
+            if loadEpisodes.exists { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(loadEpisodes.exists, app.debugDescription)
+        loadEpisodes.tap()
+        XCTAssertTrue(back.isHittable, app.debugDescription)
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Fiction"].waitForExistence(timeout: 10))
+
+        let sameRow = app.buttons.matching(NSPredicate(format: "label == %@", rowLabel)).firstMatch
+        XCTAssertTrue(sameRow.waitForExistence(timeout: 10), app.debugDescription)
+        sameRow.tap()
+        XCTAssertTrue(app.buttons["Follow"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Sort oldest to newest"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+        app.swipeUp()
+        app.swipeDown()
+        XCTAssertTrue(back.isHittable, app.debugDescription)
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Fiction"].waitForExistence(timeout: 10))
+    }
     func testPlayerQueueActionsRemainAvailableInVisibleMenu() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "nowPlaying"]
