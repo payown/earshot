@@ -1429,6 +1429,10 @@ final class PlayerService {
     }
 
     func resume() {
+        // An explicit remote Play or VoiceOver Magic Tap supersedes a pending
+        // show-order start, while an established show run survives ordinary
+        // pause/resume and internal automatic transitions.
+        userMediaAttemptGeneration &+= 1
         automaticPlaybackStoppedByTimer = false
         resume(providesStartHaptic: true)
     }

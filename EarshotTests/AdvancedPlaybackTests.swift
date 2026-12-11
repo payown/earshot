@@ -2084,16 +2084,6 @@ final class AdvancedPlaybackTests: XCTestCase {
         XCTAssertFalse(QueueRepository(context: ctx).queue().contains { $0.persistentModelID == episodes.y2.persistentModelID })
     }
 
-    private func showRunAudioFixture() throws -> URL {
-        let audio = FileManager.default.temporaryDirectory.appendingPathComponent("show-run-\(UUID().uuidString).wav")
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000 * 4))
-        buffer.frameLength = buffer.frameCapacity
-        buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
-        try AVAudioFile(forWriting: audio, settings: format.settings).write(from: buffer)
-        return audio
-    }
-
     private func awaitEpisode(_ id: PersistentIdentifier?, in player: PlayerService) async {
         for _ in 0..<200 {
             if player.nowPlayingEpisodeID == id { return }
