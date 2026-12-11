@@ -301,7 +301,7 @@ struct FeedRefreshSettingsView: View {
     }
 
     private func podcastActions(for podcast: Podcast) -> [PodcastAction] {
-        visiblePodcastRowActions(
+        visibleFeedRefreshPodcastActions(
             quickActions.podcastActions,
             inboxOptInOnly: settings.inboxOptInOnly
         )

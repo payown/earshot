@@ -1205,18 +1205,18 @@ final class QuickActionBuildersTests: XCTestCase {
         )
     }
 
-    func testFailedFeedAndLibraryRowsResolveTheSamePodcastActions() {
+    func testFailedFeedRowsOmitDownloadAllWithoutChangingLibraryActions() {
         let configured: [PodcastAction] = [
-            .share, .openDetail, .toggleInboxInclude, .toggleInboxExclude,
+            .downloadAll, .share, .openDetail, .toggleInboxInclude, .toggleInboxExclude,
             .unsubscribe, .changeDownloadCount,
         ]
 
         XCTAssertEqual(
             visiblePodcastRowActions(configured, inboxOptInOnly: false),
-            [.share, .toggleInboxExclude, .unsubscribe, .changeDownloadCount]
+            [.downloadAll, .share, .toggleInboxExclude, .unsubscribe, .changeDownloadCount]
         )
         XCTAssertEqual(
-            visiblePodcastRowActions(configured, inboxOptInOnly: true),
+            visibleFeedRefreshPodcastActions(configured, inboxOptInOnly: true),
             [.share, .toggleInboxInclude, .unsubscribe, .changeDownloadCount]
         )
     }
