@@ -458,7 +458,7 @@ extension WatchCloudSyncTests {
 }
 
 extension WatchCloudSyncTests {
-    func testPositionOnlySavesAvoidReloadAndStillPublish() throws {
+    func testPositionOnlySavesAvoidReloadAndStillPublish() async throws {
         let library = try WatchLibrary(inMemory: true)
         let item = makeEpisode()
         library.context.insert(item)
@@ -466,17 +466,22 @@ extension WatchCloudSyncTests {
         library.reload()
         var updates = 0
         library.onLocalChange = { updates += 1 }
+        let player = WatchPlayer(library: library)
+        player.simulatedSeek = { _ in }
+        await player.play(item, announce: false)
         let count = library.reloadCount
         for value in [15, 30, 45, 60] {
-            item.positionSeconds = Double(value)
-            library.stageListeningPosition(item)
-            library.persist()
+            await player.seek(to: Double(value))
         }
         XCTAssertEqual(library.reloadCount, count)
         XCTAssertEqual(updates, 4)
         let reader = ModelContext(library.context.container)
         XCTAssertEqual(try reader.fetch(FetchDescriptor<WatchEpisode>()).first?.positionSeconds, 60)
         XCTAssertEqual(try reader.fetchCount(FetchDescriptor<WatchPendingSyncEvent>()), 1)
+        library.context.insert(WatchPodcast(feedURL: item.feedURL, title: "Extra"))
+        await player.seek(to: 75)
+        XCTAssertEqual(library.reloadCount, count + 1)
+        XCTAssertEqual(library.podcasts.first?.title, "Extra")
     }
 
     func testAuditFailedEnqueueDoesNotSignalPeerSuccess() throws {

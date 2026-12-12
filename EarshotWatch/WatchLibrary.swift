@@ -606,13 +606,13 @@ final class WatchLibrary {
     @ObservationIgnored private(set) var reloadCount = 0
     #endif
 
-    func persist() {
+    func persist(positionOnly: Bool = false) {
         do {
             #if DEBUG
             try beforePersist?()
             #endif
             try context.save()
-            reload()
+            if !positionOnly { reload() }
             if !isApplyingCloud { onLocalChange?() }
         }
         catch { message = "Could not save this change. Please try again." }

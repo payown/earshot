@@ -1,6 +1,7 @@
 import AVFoundation
 import Accessibility
 import Foundation
+import SwiftData
 import Observation
 import MediaPlayer
 import WidgetKit
@@ -455,11 +456,14 @@ final class WatchPlayer {
 
     private func savePosition() {
         guard !needsInitialSeek else { return }
+        // Check before staging. An earlier failed or structural mutation
+        // still needs the normal three collection reads on a successful retry.
+        let positionOnly = episode != nil && !library.context.hasChanges
         let previous = episode?.positionSeconds
         episode?.positionSeconds = positionSeconds
         episode?.updatedAt = .now
         if let episode { library.stageListeningPosition(episode, previousPosition: previous) }
-        library.persist()
+        library.persist(positionOnly: positionOnly)
     }
 
     func saveForLifecycle() { if isPlaying { savePosition() } }
