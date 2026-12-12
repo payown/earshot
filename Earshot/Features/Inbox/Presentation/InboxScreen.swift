@@ -814,11 +814,13 @@ struct InboxScreen: View {
         let toMark = selectedEpisodes(in: visible)
         guard !toMark.isEmpty else { return }
         let repo = InboxRepository(context: context)
-        for episode in toMark {
-            repo.markPlayed(episode)
-        }
-        Announcer.announce("Marked \(EpisodeBatchLabel.episodePhrase(toMark.count)) as played", assertive: true)
+        Announcer.announce(Self.markSelectedPlayed(toMark, using: repo), assertive: true)
         exitSelection(announce: false)
+    }
+
+    static func markSelectedPlayed(_ episodes: [Episode], using repository: InboxRepository) -> String {
+        for episode in episodes { repository.markPlayed(episode) }
+        return "Marked \(EpisodeBatchLabel.episodePhrase(episodes.count)) as played"
     }
 
     private func clearInbox(_ episodes: [Episode]) {

@@ -416,6 +416,10 @@ final class InboxRepository {
         }
     }
 
+    #if DEBUG
+    var beforeSave: (() throws -> Void)?
+    #endif
+
     // MARK: Internals
 
     private func applyForPodcast(_ podcast: Podcast, now: Date) {
@@ -463,6 +467,9 @@ final class InboxRepository {
         }
         do {
             try ListeningPlacesEventJournal.stageCurrentLocalMutationsBeforeSave(in: context)
+            #if DEBUG
+            try beforeSave?()
+            #endif
             try context.save()
             // Inbox membership changed (dismiss / clear / caps) — refresh the
             // tab badge without it having to poll on every save (#736).

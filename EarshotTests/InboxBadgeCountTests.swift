@@ -409,3 +409,29 @@ private actor InboxSnapshotCancellationGate {
         continuation = nil
     }
 }
+
+extension InboxBadgeCountTests {
+    func testAuditSelectionAnnouncementRequiresCommit() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
+        for allFail in [false, true] {
+            let context = TestStore.freshContext()
+            context.autosaveEnabled = false
+            let show = podcast(context, "Selection")
+            let items = (1...3).map { episode(context, "item-\($0)", podcast: show) }
+            try context.save()
+            let repository = InboxRepository(context: context)
+            var attempts = 0
+            repository.beforeSave = {
+                attempts += 1
+                if allFail || attempts == 2 { throw CocoaError(.fileWriteUnknown) }
+            }
+            let message = InboxScreen.markSelectedPlayed(items, using: repository)
+            let reader = ModelContext(context.container)
+            let rows = try reader.fetch(FetchDescriptor<Episode>())
+            XCTAssertEqual(rows.count, 3)
+            XCTAssertEqual(rows.filter { $0.isPlayed && $0.inboxDismissed }.count, allFail ? 0 : 2)
+            XCTAssertFalse(try XCTUnwrap(rows.first { $0.guid == "item-2" }).isPlayed)
+            XCTAssertNotEqual(message, "Marked 3 episodes as played")
+        }
+    }
+}
