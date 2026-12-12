@@ -589,10 +589,25 @@ extension WatchCloudSyncTests {
         try library.context.save()
         library.reload()
         for _ in 0..<(audit ? 3 : 1) {
+            var control: [String] = []
+            if audit {
+                // The original Queue row evaluated the sorted collection
+                // separately for the position and the number of episodes.
+                let start = ProcessInfo.processInfo.systemUptime
+                control = library.queue.map { episode in
+                    let state = episode.isPlayed ? "Played" : episode.positionSeconds > 0 ? "Partly played" : "Unplayed"
+                    guard let index = library.queue.firstIndex(where: { $0.identity == episode.identity }) else {
+                        return state
+                    }
+                    return "\(state), position \(index + 1) of \(library.queue.count)"
+                }
+                print("QUEUE_CONTROL_MS", (ProcessInfo.processInfo.systemUptime - start) * 1000)
+            }
             let start = ProcessInfo.processInfo.systemUptime
             let queue = library.queue
             let values = queue.map { WatchPlayableEpisodeRow.spokenValue(for: $0, in: queue) }
             if audit { print("QUEUE_ROWS_MS", (ProcessInfo.processInfo.systemUptime - start) * 1000) }
+            if audit { XCTAssertEqual(values, control) }
             XCTAssertEqual(values.first, "Unplayed, position 1 of \(size)")
             XCTAssertEqual(values.last, "Partly played, position \(size) of \(size)")
         }
