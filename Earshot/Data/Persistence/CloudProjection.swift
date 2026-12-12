@@ -413,6 +413,11 @@ actor CloudProjectionCoordinator: ModelActor {
     private var pairedQueueOverlay: PairedQueueOverlay
     private var isApplyingRemote = false
     #if DEBUG
+    private(set) var episodeLookupPasses = 0
+    private var beforeActiveReads: (@MainActor @Sendable () throws -> Void)?
+    func setBeforeActiveReadsForTesting(_ action: @MainActor @Sendable @escaping () throws -> Void) {
+        beforeActiveReads = action
+    }
     private var resetSaveCheckpointForTesting: (@Sendable () -> Void)?
     private var scheduledReconciliationCheckpointForTesting: (@Sendable () async -> Void)?
     private var directReconciliationCheckpointForTesting: (@Sendable () async -> Void)?
@@ -1082,13 +1087,13 @@ actor CloudProjectionCoordinator: ModelActor {
     /// same application-store save; the remote row remains the subscription
     /// authority and is never retimestamped as a local Follow.
     private func applyRemoteActiveSubscription(
-        feedURL: String
+        feedURL: String, excludedURLs: [String]
     ) async throws -> Bool {
         let feed = FeedURLIdentity.canonical(feedURL)
         await PodcastIdentityWriteGate.shared.acquire(feedURLs: [feed])
         do {
             try Task.checkCancellation()
-            let changed = try applyRemoteActiveSubscriptionWhileLocked(feedURL: feed)
+            let changed = try applyRemoteActiveSubscriptionWhileLocked(feedURL: feed, excludedURLs: excludedURLs)
             await PodcastIdentityWriteGate.shared.release(feedURLs: [feed])
             return changed
         } catch {
@@ -1099,11 +1104,17 @@ actor CloudProjectionCoordinator: ModelActor {
     }
 
     private func applyRemoteActiveSubscriptionWhileLocked(
-        feedURL feed: String
+        feedURL feed: String, excludedURLs: [String]
     ) throws -> Bool {
         refreshContextsFromStore()
-        guard let remote = try projectionContext
-            .fetch(FetchDescriptor<CloudPodcastProjection>())
+        // Exclude only exact raw strings known to canonicalize to *other*
+        // feeds. Re-read winners, aliases, removals and new URLs under the gate.
+        var descriptor = FetchDescriptor<CloudPodcastProjection>()
+        if !excludedURLs.isEmpty {
+            descriptor.predicate = #Predicate { !excludedURLs.contains($0.feedURL) }
+        }
+        descriptor.propertiesToFetch = [\.feedURL]
+        guard let remote = try projectionContext.fetch(descriptor)
             .filter({ FeedURLIdentity.canonical($0.feedURL) == feed })
             .sorted(by: Self.projectionOrder)
             .first,
@@ -1176,6 +1187,7 @@ actor CloudProjectionCoordinator: ModelActor {
         try publishPendingUnfollowIntents()
         refreshContextsFromStore()
         let activeRemoteFeeds: [String]
+        var excludedURLs: [String] = []
         do {
             let cloudContext = projectionContext
             let cloudRows = try cloudContext.fetch(FetchDescriptor<CloudPodcastProjection>())
@@ -1184,7 +1196,13 @@ actor CloudProjectionCoordinator: ModelActor {
             for row in cloudRows.sorted(by: Self.projectionOrder) {
                 let key = FeedURLIdentity.canonical(row.feedURL)
                 if seen.insert(key).inserted {
-                    if row.deletedAt == nil { feeds.insert(key) }
+                    if row.deletedAt == nil {
+                        feeds.insert(key)
+                    } else if excludedURLs.count < 800, row.feedURL.utf8.allSatisfy({ $0 < 128 }) {
+                        // Bound SQL parameters. Every selected string identifies
+                        // an inactive feed, never a target of this pass.
+                        excludedURLs.append(row.feedURL)
+                    }
                 } else {
                     cloudContext.delete(row)
                 }
@@ -1193,8 +1211,11 @@ actor CloudProjectionCoordinator: ModelActor {
             activeRemoteFeeds = feeds.sorted()
         }
         var applicationChanged = false
+        #if DEBUG
+        try await beforeActiveReads?()
+        #endif
         for feedURL in activeRemoteFeeds {
-            applicationChanged = try await applyRemoteActiveSubscription(feedURL: feedURL)
+            applicationChanged = try await applyRemoteActiveSubscription(feedURL: feedURL, excludedURLs: excludedURLs)
                 || applicationChanged
             try Task.checkCancellation()
             guard !isStopped else { return }
