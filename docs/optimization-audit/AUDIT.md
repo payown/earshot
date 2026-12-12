@@ -2,6 +2,21 @@
 
 Source locations refer to the [starting tree](https://github.com/payown/earshot/tree/978d6b620b77102ff155d8e6958ef673baf0714c). Phone feature paths are under Earshot/Features. Confidence refers to the finding as stated. Only measured entries have runtime estimates. Review scope covers the native source tree, tests and project configuration through repository-wide searches and targeted source review. Coverage varies across the 324 Swift files.
 
+## Follow-up disposition
+
+The original descriptions below preserve control behavior and rollback guidance. The following evidence supersedes their initial confidence and status. Use [results](RESULTS.md) for measurements and [approval decisions](REMEDIATION-PLAN.md#michaels-approval-decisions) for the protected cases.
+
+- **PERF-006 stays open.** Four moves still reached Podcast settings in every phase on repeat. An automation timing difference cannot explain the historical CPU stall or speech latency.
+- **PERF-007, PERF-008 and PERF-009 were confirmed and approved by Michael.** b4470d87 keeps Done during selection. In 35999590 the selection summary counts successful saves, with cleanup in a separate local context only after commit. f92da313 refreshes a failed row before retry. 08527b27 protects a legacy download that lacks both a feed URL and a transfer ID. In 9bd94c3f Watch action handlers check persistence before success and Queue callbacks. A failed action restores the clean starting state and refetches retained instances. Revert the corresponding commit if the approved outcome regresses. These changes do not redesign single-swipe speech, unrelated bulk actions or the background downloader. See the failure evidence and remaining risks in [results](RESULTS.md).
+- **PERF-010 is confirmed and addressed in code.** WatchPlayer now guards initial seek persistence and periodic callbacks and retries from saved position. Toggle and remote Play both cover newer peer progress. Explicit zero persists. The controlled callback does not cover an AVPlayer seek returning false or a live Watch handoff. Revert 060da77b, e9b87d3f and 32e9d576 together if needed.
+- **PERF-011 is confirmed and addressed in code.** SubscriptionRepository routes the same-GUID repair after commit. FeedRefreshActor captures ownership, then publishes the replacement token under the LocalRuntimeState lock only on success. DownloadManager validates the durable source and owner before and after suspension and checks all durable file owners. Review 11ce84bf with afb1630e. Test interrupted OS transfers and termination between commit and restart before release.
+- **PERF-013 is addressed.** WatchPlayer skips sorted reloads only for a clean position checkpoint. WatchLibrary still saves and publishes. An unrelated insert forces a reload. Revert 15762c5d independently.
+- **PERF-014 is addressed for measured inputs.** In CloudProjection, compact position snapshots avoid the additional explicit Played lookup. Bookmark application reuses up to 128 successful matches within the synchronous pass, keyed by canonical feed and GUID. Never cache a miss. Many distinct episodes still require individual fetches. Avoid grouping failures without separate error tests. Revert 0d8c74ef.
+- **PERF-015 is addressed.** Unrestricted imports visit the next candidate window. Capped imports inspect the full suffix, including at zero slots. Both production callers deduplicate canonical URLs. The scalar store scan per window remains. Revert 190edd0b for a capacity or progress discrepancy.
+- **PERF-016 is addressed for the measured repeated work.** FoldersScreen groups the current query results per render. WatchQueueView shares one sorted array for row presentation. Duplicate counts and first-match identity rules are preserved. Revert 3ae0110e or 981c02a3 separately. Further measurements are needed for deep trees and actual speech latency.
+- **PERF-017 is partially resolved.** SubscriptionsView lines 175–191, 226–232 and 671–686 show the complete title and author with stronger text contrast. There are three unfiltered flags on iOS 27.2 and five on 26.5. Only two on 26.5 identify their element. Review the heading size on hardware. Revert 5080e871 if readability or focus regresses.
+- **PERF-018 has a measured mitigation.** CloudProjection lines 1089–1125 and 1189–1220 exclude up to 800 exact ASCII strings known to canonicalize to inactive feeds. These strings cannot match any active target. The coordinator fetches the current candidates after taking each gate, including newly arrived aliases, deletions and changed winners. The test inspects intermediate commits as well as final membership. No persisted index, copied models or per-pass remote winner is used for admission. The fallback still scales with other active feeds and unfiltered tombstones. Revert the filter in 83eb7c72 if the minimum OS handles the predicate differently.
+
 ## Findings addressed on this branch
 
 ### PERF-001. Watch Queue removal can be undone by an unrelated reorder
@@ -38,7 +53,7 @@ P1. High confidence, deterministic. ListeningPlaces/Domain/ListeningPlacesFormat
 
 Apply the existing private-match rule to generated and prior IDs together before encoding or capping. Remove corresponding signatures and timestamps, keeping unrelated records. Require stable output, legacy withdrawal, unchanged local progress and no extra payload on repeat. Medium risk. Mixed exports without previous records now need an attribution scan when there are candidates. A withheld zero may need a new local event after the conflict clears. Validate delayed approval, cancellation and device-only withdrawal before rollout. Revert the snapshot commit independently if needed, keeping ambiguous records out of external files during investigation. See [Listening Places design](../listening-places-1.2.0-plan.md).
 
-## Open P1 findings
+## P1 findings at the first audit checkpoint
 
 ### PERF-006. A busy stall remains unattributed during VoiceOver navigation
 
@@ -78,7 +93,7 @@ High confidence in measured overrun under load, medium confidence in contributor
 
 For 99 active subscriptions with 948 tombstones, the locked read fetches and filters all 1,047 projections per active feed, up to 103,653 row checks before identity repair. This differs from the downstream episode work in PERF-014. Separate the time for locked lookup, duplicate repair, saves and episode publication with local signposts. Investigate a bounded lookup with an alias-safe fallback. Require both passes under five seconds and re-read under the gate after competing unfollows, newer tombstones, catalog promotion and cancellation. High risk of reviving removed subscriptions if a pass-wide snapshot replaces the locked read. Keep the current recheck until fault injection proves equivalence. Revert lookup changes alone. See [projection storage](../sync-a1-storage-map.md).
 
-## Open P2 findings
+## P2 findings at the first audit checkpoint
 
 ### PERF-013. Watch progress checkpoints reload three collections
 

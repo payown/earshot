@@ -18,16 +18,26 @@ PERF-001 must keep a removal when an older member moves. Retain movement for sur
 
 PERF-012 also belongs to the completed correctness work. A three-generation reproducer confirmed oscillating output. The regression includes withdrawal from an older file and preserves unrelated progress. Test real provider behavior separately in an isolated folder.
 
-## 4. Resolve reliability risks. Open
+## 4. Resolve reliability risks. Implemented with device verification open
 
-1. Address PERF-018 by timing the per-feed locked reads on the disposable disk fixture. Keep the five-second assertion. Test against simultaneous subscription removal before considering a faster read.
-2. PERF-010 and PERF-011 need controllable seek and transfer boundaries before any write or cleanup change. Require no lost position, media or shared file after cancellation, restart or stale completion.
-3. PERF-007 through PERF-009 need Michael's sign-off for Done availability and revised spoken outcomes. First add empty-scope and failed-save tests. Verify durable changes, coalesced notifications, no duplicate sync, preserved shared audio and correct count before changing feedback. These are three protected proposals.
+1. PERF-018 keeps fresh reads and the five-second limit. Repeat with 99 active shows, 948 tombstones and 53,944 episodes. Test a fresh alias, disappearance, tombstone, promotion and cancellation. Check the raw-string predicate on minimum OS and hardware before adoption.
+2. PERF-010 and PERF-011 include controllable seek and transfer tests. Require no lost position or shared file after cancellation, restart or delayed completion. Verify real AVPlayer timing, OS download relaunch and paired listening progress separately.
+3. PERF-007 through PERF-009 have explicit approval and regression tests. See the exact decisions below. Require fresh-store state, retry, honest announcements and no premature peer callback or file removal.
 
-## 5. Profile remaining costs. Open
+## 5. Reduce remaining costs. Measured paths implemented
 
-Capture PERF-006 on device, then investigate PERF-013 through PERF-016 with call counts and allocations. For 300 shows, aim for under 500 ms from action to usable Inbox, Queue and Settings. Confirm a meaningful reduction in repeated work with no increase in energy, memory growth or background traffic. Keep the current event-driven badge, pagination and schema. Do not infer the cause of a hang from a nearby signpost.
+PERF-013 through PERF-016 now limit repeated reads, preflight and row work. Keep the current event-driven badge, pagination and schema. Inspect allocations, energy, outbox behavior and UI responsiveness on devices. For 300 shows, time the first usable Inbox, Queue and Settings item against the 500 ms target. Capture PERF-006 with symbols. The prior busy stall is unassigned.
 
 ## 6. Accessibility and release gate. Open
 
-Resolve PERF-017 with targeted inspection. Follow the [physical test plan](VOICEOVER-TEST-PLAN.md). Require a clean candidate verification, maintainer review, successful CI and physical acceptance. No approval to merge, distribute or edit protected behavior is implied.
+PERF-017 still has three unsuppressed flags on iOS 27.2 and five on iOS 26.5. Isolate the three unnamed 26.5 contrast reports with Accessibility Inspector before changing the UI again. Follow the [physical test plan](VOICEOVER-TEST-PLAN.md). Require maintainer review, successful CI and physical acceptance. No merge or distribution.
+
+## Michael’s approval decisions
+
+Michael approved all three changes independently on December 11. The descriptions below compare the prior control with the approved behavior. Existing success timing and focus routines remain in place.
+
+1. **PERF-007. Keep Done available during selection.** Previously the leading toolbar button disappeared when the filtered Inbox becomes empty. Offer the same native “Done” button whenever selecting, even at zero visible or selected rows. Keep the hint “Leaves selection mode” and the existing “Selection mode off” announcement on manual exit. Preserve the current focus target and exit routine. Outside selection, keep “Select” available only for a nonempty Inbox. Verify that the folder picker works again after exit.
+2. **PERF-008. Announce only durable Played results.** Previously all three cases said “Marked 3 episodes as played”. Keep that exact phrase on full success. With two durable saves, say “Marked 2 of 3 episodes as played. 1 episode could not be saved.” With no saves, say “No episodes were marked as played. Please try again.” Inflect counts for other sizes. Keep one assertive announcement and existing selection exit and focus timing. Count only committed rows, preserve unrelated pending edits, retain Queue and sync rules, and defer cleanup until a successful commit and fresh shared-file and owner checks.
+3. **PERF-009. Suppress Watch success on failed persistence.** The original injected failure posted “Added One to Play Next” and called the Queue peer handler. Keep success speech on commit. On save failure, replace the success with “Could not save this change. Please try again.” once and send no Queue success callback. Apply the same rule to “Added One to Play Later”, “Marked One played”, “Marked One unplayed”, “Removed One from Inbox”, “Removed One from Queue”, “Moved One up in Queue”, “Moved One down in Queue”, “Bookmarked at 1:02” and “Bookmark deleted”. “One” and “1:02” are fixture values. Keep silent paths silent. Isolate failed writes so later saves cannot publish them. Test retry plus a simultaneous unrelated edit, with no rollback of unrelated work.
+
+Use a disposable store only. For each gate, run the named diagnostic in [results](RESULTS.md), then verify exact speech, focus and retry on authorized test hardware. A save failure injected before the framework call tests the error path. Disk exhaustion, cross-store partial commits and actual speech require separate verification.

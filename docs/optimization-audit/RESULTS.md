@@ -1,8 +1,8 @@
 # Verification results
 
-December 11, 2026. Use the [baseline and commands](BASELINE.md) and [findings register](AUDIT.md) together. The six addressed findings cover two correctness defects and four reductions in work. The data support specific speedups. They do not demonstrate a faster end-to-end tab switch.
+December 11, 2026. Use the [baseline and commands](BASELINE.md) and [findings register](AUDIT.md) together. The original six addressed findings cover two correctness defects and four reductions in work. The data support specific speedups. They do not demonstrate a faster end-to-end tab switch.
 
-## Library and Watch performance
+## First checkpoint. Library and Watch performance
 
 Optimized Debug, no coverage, simulator. Five observations per operation. Time values are medians in milliseconds. The paired phone runs used the same binary with only the test's sort comparator selected by environment. The old algorithm remains available in tests. For input fetched in stored-title order the old and new display-name sort times were as follows.
 
@@ -65,7 +65,7 @@ One paired Debug test on the iOS 27.2 simulator passed. The existing screenshot 
 - Held refresh. Activation requested at 298351.494. Scene active at 298351.906. First positive row check returned at 298351.951, 45 ms after active. Refresh completed at 298355.876, 3.970 seconds after active. The query spanning completion ran from 298355.305 to 298355.965, lasting 660 ms. All 21 checks through 298364.173 were positive.
 - Both initial queries began before the active marker. The numbers measure observed return times including automation. A Release build was compiling on the same host. No five-to-ten-second gap appeared in row checks. There was no real lock or unlock, speech recording, VoiceOver gesture timing or real network in the controlled refresh. Physical VoiceOver lag remains unverified. Keep this report separate from PERF-006.
 
-## Test record
+## First checkpoint test record
 
 Counts below overlap. Each line describes an invocation or pair of equivalent invocations.
 
@@ -76,7 +76,7 @@ Counts below overlap. Each line describes an invocation or pair of equivalent in
 - Debug iOS 27.2 candidate UI, first set four of five passed including Queue bulk removal, Listening Places default, tab smoke and VoiceOver movement. The combined navigation and accessibility test failed during audit. After separation two of three passed, including navigation and launch. The audit failed. No full phone UI suite claim.
 - Unsigned Release generic iOS Simulator build succeeded, including the embedded Watch app and widget. All timings above are simulator measurements. No archive or distribution.
 
-## Review and limits
+## First checkpoint review and limits
 
 Independent reviews covered SwiftUI, SwiftData, accessibility, concurrency, audio, synchronization and test assumptions. The configured accessibility lead was unavailable. An independent reviewer used the repository's Earshot and mobile accessibility checklists, reviewed the complete changed Library view and checked an isolated simulator. This was an equivalent review. No named Claude reviewer is claimed. The reviewers challenged undated duplicate repair, benchmark representativeness, task overlap and privacy checks. The final sync review prompted coverage of legacy collision withdrawal. The branch includes the undated correction, a separate stored-title comparison and the tightened artwork test. No label, trait, action or focus modifier was edited.
 
@@ -85,3 +85,74 @@ Unmeasured areas include physical launch and resume, actual time to playable aud
 ## Replaying the changed behavior
 
 Use the [benchmark commands](BASELINE.md) and the normal Debug scheme on a clean simulator. Select EarshotTests/ListeningPlacesServiceTests/testDeviceOnlyCollisionStaysExcludedAcrossRepeatedSnapshots for the public approval scenario. The stale reorder and undated collision tests are in EarshotWatchTests/WatchCloudSyncTests. The optimized runs select the full LibrarySortTests and PlayerAsyncMetadataTests classes. All of these correctness cases run by default. Only the expensive diagnostic runs need environment flags.
+
+## December follow-up measurements
+
+The first checkpoint was `3e6ef2c36564754d37831a11a58e12b65682d28f`. Compare the [controls](BASELINE.md#follow-up-controls) on isolated simulators with Xcode 27.2. The test counts below overlap. The 27.2 simulator and 26.5 simulator use different system libraries.
+
+### PERF-017 and PERF-006
+
+At the first checkpoint, the toolbar title actually became “Libr…” at maximum text. The full audit flagged partial Dynamic Type support for Library, clipping for Library and Personal Audio, eight near-contrast results for two author labels, counts 2 and 5 and four counts of 10, and one failed contrast check on “10 unplayed episodes”. The first truncated audit run on the original base does not establish whether all twelve were present there.
+
+After 5080e871 the same unsuppressed Debug audit failed with three issues. Library still has partial Dynamic Type support. The full heading fits but is small. The remaining clipping flag names Personal Audio. The remaining contrast failure names “10 unplayed episodes”. The attachment shows a partially covered row beneath the tab bar. A reviewer verified the fully visible count and full Personal Audio text separately. Occlusion is a possible explanation for the contrast flag. Neither flag was waived.
+
+A second unsuppressed audit on iOS 26.5 at 08527b27 failed with five issues. Library had the same partial scaling warning and Personal Audio had the same clipping warning. Both supplied element crops show complete text at the captured size. Each of the other three reports only says contrast failed on a SwiftUI node. All three attach the identical full-screen image without a target crop or element name. The visible screen includes toolbar controls, a selected tab, red badges and a partially obscured row. No attribution to any of them is established. Inspect those elements individually. The two runtime totals overlap and must not be added together.
+
+An independent reviewer compared standard and largest accessibility size in light and dark with both contrast settings. Reduce Motion was on for the final check. Visible labels, roles, values and sequence matched in all eight comparisons. The long author wrapped and the nonzero Personal Audio count moved below its label at accessibility sizes. Verify reading comfort and focus on device.
+
+The original four VoiceOver automation calls per phase totaled 2.050 seconds idle, 2.067 held and 2.064 settled. The repeat with the revised heading took 2.050, 2.240 and 2.067 seconds respectively. One earlier attempt stopped with an automation error after idle. The successful repeat reached Podcast settings in all phases. No claim of reduced speech latency or attribution of the 486 ms stall. The build 331 check above is separate.
+
+### PERF-010 and PERF-011
+
+- A controlled pause at a pending initial seek wrote zero instead of 600. Retrying with a loaded item later used 600 after a saved peer advance to 900. Tests now retain 600 without a reset, choose 900 for retry and persist an intentional zero with a reset. The test drives play, pause, toggle, the remote command handler and seek with a simulated completion. Verify real audio and the paired runtime separately.
+- The single-show repository entry used by the episode list missed the replacement request. A corrected URL now creates one request. Stale replay, pre-save cancellation, shared-file retention, the queued episode’s 42-second listening position, history and manual player correction are covered. The first focused run passed 238 cases. Review then reproduced a changed live token and lost downloading status after a forced actor save failure. The post-commit fix preserves the original token and status in both live and fresh reads. No system background transfer was launched.
+
+### PERF-013 through PERF-016
+
+- Watch Debug, four checkpoints. Sorted collection reloads fell from four to zero, eliminating twelve fetches. Four local notifications and one coalesced pending event remained. A structural edit triggered a reload. Physical energy and communication were unmeasured.
+- The position-only publication test counted one redundant lookup pass before and zero after. The 25-bookmark alias fixture counted 25 passes before and one after. Only successful matches are reused. The count measures calls with nonempty key sets, excluding the mandatory followed-feed check.
+- On the optimized 50-show OPML fixture, candidate visits to preflight dropped from 442 to 50. A separate 51-input actor case includes a final alias and checks all results and 50 network fixture calls. The pre-change median import took 830.50 ms over three runs. Later three-run medians included 771.59 and 916.14 ms with concurrent jobs. No consistent end-to-end improvement established. Preserve cap and commit checks.
+- With 100 Watch Queue rows, Debug medians over three evaluations were 494.52 ms for the former two ordered queries per row and 7.43 ms with one ordered list. The synthetic comparison times generation of all spoken values. It excludes UI rendering and speech. The regression checks first, last, moved and non-Queue states. A paired repeat at `3d62b2ab2dbfb0aaa3359c204abed2af1c98bd3e` compared all 100 generated values on each iteration. They matched. Control times were 485.97, 463.10 and 525.89 ms. Candidate times were 7.75, 7.29 and 7.71 ms. The control always ran first, so cache warmth could favor the second calculation.
+- Temporary Debug markers on the seeded folder navigation counted 6,178 row constructions, 12,356 membership counts and 6,178 sibling computations before. After moving these reads to the parent, the same route recorded two row constructions, one count pass and one sibling grouping. Before, Time Profiler sampled folder row construction in 137 of 3,077 main-thread samples. The trace ended when the app exited and warned of a missing input source. The test took 63.9 and 17.2 seconds respectively under different host loads, with logging on both sides and profiling only before. Treat the timings and absolute render counts as diagnostic, not a causal estimate. No markers or traces remain in source.
+
+### PERF-018
+
+The original gated loop used 4.300 of 4.986 seconds and 3.905 of 4.586 in a temporary instrumented comparison. URL memoization still missed the unmodified limit under contention at 5.032 and 4.920 seconds. That approach was discarded. With bounded exclusion of unrelated raw URLs the disk fixture took 3.728 and 3.251 seconds. The strengthened repeat at `0d8c74efd9b709d5706b22eb9b46daf998836dc9` took 4.359 and 4.539. Both runs were optimized Debug without coverage, with other simulator jobs active. The first also had a deliberately failing bookmark call-count control. The repeat passed 277 of 277 including coordinator, feed, download, manual media and import tests. All five-second thresholds remain intact. This is evidence for this input and runtime only.
+
+### Approved controls and failure handling
+
+Michael approved all three [availability and speech changes](REMEDIATION-PLAN.md#michaels-approval-decisions) on December 11. Each regression now runs by default. The controls originally ran with `TEST_RUNNER_EARSHOT_AUDIT=1`. The routine test suite now exercises the approved cases without that flag.
+
+1. PERF-007. EarshotUITests.testAuditEmptySelectedFolderExit reproduced a lost Done after a synthetic update dismissed all visible episodes. b4470d87 keeps the exit. Select remains hidden at zero rows outside selection. The picker interaction test follows the current folder through the native menu. No new focus target or action.
+2. PERF-008. InboxBadgeCountTests.testAuditSelectionAnnouncementRequiresCommit injects the second failure, then all three failures. Originally both cases returned “Marked 3 episodes as played”. The new summary counts only durable writes. Each case checks another context, unrelated edits and retry. The entry point is the selection handler called by the view. DownloadManagerTests.testInboxCommitPrecedesCleanupAndProtectsSharedFile checks a failed Queue mutation, two owners, the first successful owner removal and final cleanup. The per-row commit still allows partial success. Files are left in place on failed eligibility or owner reads. A crash between commits can retain media. The single swipe’s existing announcement remains outside the approved bulk wording.
+3. PERF-009. WatchCloudSyncTests.testAuditFailedEnqueueDoesNotSignalPeerSuccess originally observed “Added One to Play Next” and a Queue callback with no persistent Queue entry or outbox event. An intermediate fix gated success but exposed stale retained models after rollback. Refetching the affected collections and outbox restored the original values. Tests retain the episode and an existing coalesced event to check membership clocks, payload and date. Also check a failed Mark Played, bookmark insertion, silent completion, unrelated pending insert, retry and silent removal. The failure path starts with a clean context. Pre-existing unsaved changes must save separately or the action is refused without rolling them back. No global store reset. Existing Watch heading focus timing may still interrupt a spoken failure and needs a physical test.
+
+Independent follow-up review checked the action handlers and the retained outbox. It also identified a second cancellation ambiguity in PERF-008. An empty feed string produces a local row key but falls back to a bare GUID for download tasks. With no attempt ID, the phone control on iOS 27.2 removed the active record and cleared the runtime status. The new guard in `08527b2768574c67155d7dfa5f2f7b5d04780d29` leaves such transfers intact and still saves Played. No live URLSession cancellation was tested.
+
+The failure hooks exercise the branch just before persistence. The tests check text passed for announcement, callbacks and durable state. They cannot reproduce actual disk-full partial commits or prove delivery of speech to the listener.
+
+## Follow-up test record
+
+These checks used unsigned Debug simulator builds unless stated. Counts overlap. The standard runs kept StoreKit enabled and used the existing skip conditions. The failures and reruns below are separate observations.
+
+- At `9bd94c3f302fa6493e9336d4b3e752bd32f6554a`, the watchOS 26.5 run passed 70 of 71 unit tests with one diagnostic skipped. All eight UI tests passed.
+- At `0d8c74efd9b709d5706b22eb9b46daf998836dc9`, the iOS 26.5 standard phone unit run executed 3,022 with 39 skipped and one failure. The reconciliation admission test timed out during concurrent work. It passed unchanged on repeat. This is distinct from the five-second disk fixture.
+- The iOS 26.5 retry control exposed a difference between a fresh reader and a retained episode after a failed save. The store was right but an immediate retry skipped the episode. The targeted refetch in `f92da31313fd25e076a1d3a06c326023bf453255` restored the retained values. The retry now checks both the partial and total failure cases.
+- At `c488141ed738559d3ad3f539e41bbf093df375ae`, all 159 focused iOS 27.2 tests passed in DownloadManagerTests, DownloadsInboxLogicTests and InboxBadgeCountTests. Five UI tests passed. They covered the empty-folder exit, stale episode selection, changed folder membership, changed podcast membership and VoiceOver selection with Mark Played. One additional UI test, the opt-in Library audit, failed on all three issues listed under PERF-017. No issue filter was applied.
+- During the first split iPhone UI sweep, eight tests in the first two groups failed. They covered Files, compact Inbox and Library navigation, selection, held refresh, Library filtering, search and Mark All Played. All eight passed on retry. An intermediate version of the new Done test also failed. It first used a wrong picker query and then exposed the Debug fixture restoring the starting folder each time All folders appeared. The fixture now seeds once. The final test taps Done, changes scope in the picker and checks that Select returns.
+- With the production and unit sources at `f92da31313fd25e076a1d3a06c326023bf453255`, the complete iOS 26.5 phone unit suite executed 3,023 in 375 seconds. There were 2,985 passes, 38 skips and no failures. With the updated Debug fixture, both the failed-save retry and the empty-folder UI test also passed separately on iOS 26.5. The latter took 22.071 seconds including automation.
+- At `dbe6e41ff11c238e32e2d479f762bb5e4ac39eee` the watchOS 26.5 rerun had 71 unit passes, one diagnostic skip and eight UI passes. The added test starts in Inbox at 600 seconds, fails Mark Played, then seeks to 615. The retained row and next durable position payload show no Played, dismissal or reset. The first draft assumed an initializer created an Inbox episode. It creates a dismissed one, so the fixture now explicitly starts in Inbox. Production Watch code was unchanged.
+
+## Final code and review scope
+
+The last production change is `08527b2768574c67155d7dfa5f2f7b5d04780d29`. The [review code](https://github.com/payown/earshot/commit/3d62b2ab2dbfb0aaa3359c204abed2af1c98bd3e) adds only the paired Watch test control to that version. The Watch run at this revision passed 71 unit tests and all eight UI tests, with one optional diagnostic skipped. The separate paired Queue diagnostic passed with the flag enabled.
+
+The generic unsigned Release simulator build at the production revision succeeded with embedded Watch and widget targets. The final and preceding incremental Release logs both show six unique Swift warning locations. They concern PlayerService.swift 1922 and 3100 for Sendable conversions, EpisodeRow.swift 35 for ModelContext visibility, LibraryAutomationIntents.swift 125 and PodcastMediaIntents.swift 104 for deprecations and ListeningDonations.swift 102 for an unchanged variable. These locations are outside the changes. This comparison does not establish a clean build on the minimum SDK. No warning suppression was added.
+
+At 08527b27, EarshotTests on iOS 26.5 executed 3,024 tests in 394.87 seconds. There were 2,986 passes, 38 skips and no failures. This run included the malformed feed guard, shared file, single-show replacement, failed-save retry and reconciliation admission cases. The latter reached the checkpoint and passed in 0.409 seconds. The separately enabled disk fixture is reported under PERF-018.
+
+The second full UI sweep used Debug iOS 27.2 and the same c488141e products across three destinations. All 92 method names matched the source exactly once. Group one had 27 passes, three skips and one failure. Group two had 28 passes and three skips. Group three had 26 passes, three skips and one failure. The first attempts total 81 passed, nine skipped and two failed. The skips were six iPad cases and three opt-in checks. The only subsequent phone change was the legacy guard and its unit test. The same Watch app was embedded.
+
+The two c488141e failures were testPersonalAudioAddOpensFilesPicker, which did not find Browse within five seconds, and testDownloadActivityUpdatesAfterDelayedFailureAndOffersBoundedRetry, which did not observe the expected summary within fifteen seconds. Both passed unchanged on the second destination using the same build. No time limit or expected text changed. Passing retries do not make the full run green or establish the cause.
+
+At 3d62b2ab, a fresh iOS 27.2 test invocation passed all three unit checks for shared-file cleanup, ambiguous legacy transfer and partial or failed save retry. All five Inbox UI checks named above passed, including switching back to All folders. Files also passed separately on the original failing simulator in 15.774 seconds. No hands-on VoiceOver speech or actual remote transfer was involved. Run the full suite in CI at the review tip and investigate repeat failures individually.
