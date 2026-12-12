@@ -456,3 +456,46 @@ extension WatchCloudSyncTests {
         }
     }
 }
+
+extension WatchCloudSyncTests {
+    func testPositionOnlySavesAvoidReloadAndStillPublish() throws {
+        let library = try WatchLibrary(inMemory: true)
+        let item = makeEpisode()
+        library.context.insert(item)
+        try library.context.save()
+        library.reload()
+        var updates = 0
+        library.onLocalChange = { updates += 1 }
+        let count = library.reloadCount
+        for value in [15, 30, 45, 60] {
+            item.positionSeconds = Double(value)
+            library.stageListeningPosition(item)
+            library.persist()
+        }
+        XCTAssertEqual(library.reloadCount, count)
+        XCTAssertEqual(updates, 4)
+        let reader = ModelContext(library.context.container)
+        XCTAssertEqual(try reader.fetch(FetchDescriptor<WatchEpisode>()).first?.positionSeconds, 60)
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<WatchPendingSyncEvent>()), 1)
+    }
+
+    func testAuditFailedEnqueueDoesNotSignalPeerSuccess() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
+        let library = try WatchLibrary(inMemory: true)
+        let item = makeEpisode()
+        library.context.insert(item)
+        try library.context.save()
+        library.reload()
+        var callbacks = 0
+        library.onQueueChange = { callbacks += 1 }
+        var spoken: String?
+        library.onEnqueueAnnouncement = { spoken = $0 }
+        library.beforePersist = { throw CocoaError(.fileWriteUnknown) }
+        library.enqueue(item, next: true)
+        let reader = ModelContext(library.context.container)
+        XCTAssertNil(try reader.fetch(FetchDescriptor<WatchEpisode>()).first?.queuePosition)
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<WatchPendingSyncEvent>()), 0)
+        XCTAssertEqual(callbacks, 0)
+        XCTAssertNil(spoken)
+    }
+}

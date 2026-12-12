@@ -339,6 +339,9 @@ final class WatchLibrary {
     }
 
     func reload() {
+        #if DEBUG
+        reloadCount += 1
+        #endif
         do {
             podcasts = try context.fetch(FetchDescriptor<WatchPodcast>(sortBy: [SortDescriptor(\.title)]))
             episodes = try context.fetch(FetchDescriptor<WatchEpisode>(sortBy: [SortDescriptor(\.publishedAt, order: .reverse)]))
@@ -526,7 +529,11 @@ final class WatchLibrary {
         for item in reordered { item.queueOrderUpdatedAt = .now; stageQueue(item) }
         persist()
         onQueueChange?()
-        AccessibilityNotification.Announcement("Added \(episode.title) to \(next ? "Play Next" : "Play Later")").post()
+        let result = "Added \(episode.title) to \(next ? "Play Next" : "Play Later")"
+        #if DEBUG
+        onEnqueueAnnouncement?(result)
+        #endif
+        AccessibilityNotification.Announcement(result).post()
     }
 
     func removeFromQueue(_ episode: WatchEpisode, announce: Bool = true) {
@@ -593,8 +600,17 @@ final class WatchLibrary {
 
     var downloads: [WatchEpisode] { episodes.filter { $0.downloadFilename != nil } }
 
+    #if DEBUG
+    @ObservationIgnored var onEnqueueAnnouncement: ((String) -> Void)?
+    @ObservationIgnored var beforePersist: (() throws -> Void)?
+    @ObservationIgnored private(set) var reloadCount = 0
+    #endif
+
     func persist() {
         do {
+            #if DEBUG
+            try beforePersist?()
+            #endif
             try context.save()
             reload()
             if !isApplyingCloud { onLocalChange?() }
