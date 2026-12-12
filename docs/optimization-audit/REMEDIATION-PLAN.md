@@ -30,7 +30,7 @@ PERF-013 through PERF-016 now limit repeated reads, preflight and row work. Keep
 
 ## 6. Accessibility and release gate. Open
 
-PERF-017 still has three unsuppressed flags on iOS 27.2 and five on iOS 26.5. Isolate the three unnamed 26.5 contrast reports with Accessibility Inspector before changing the UI again. Follow the [physical test plan](VOICEOVER-TEST-PLAN.md). Require maintainer review, successful CI and physical acceptance. No merge or distribution.
+PERF-017 still has three unsuppressed flags on iOS 27.2 and five on iOS 26.5. The [repeat captures](RESULTS.md#perf-017-follow-up-at-ddc84e26) place the contrast flags at the screen boundary. Verify focused-row visibility and heading readability on hardware. Follow the [physical test plan](VOICEOVER-TEST-PLAN.md). Require maintainer review, successful CI and physical acceptance. No merge or distribution.
 
 ## Michael’s approval decisions
 
