@@ -260,6 +260,21 @@ final class WatchLibrary {
                                             by: { WatchEpisode.key(feedURL: $0.feedURL, guid: $0.guid) }) {
             guard let keeper = group.first(where: { $0.identity == identity }) ??
                     group.max(by: { $0.updatedAt < $1.updatedAt }) else { continue }
+            // Select membership before merging any order. A later reorder from
+            // an offline duplicate must not resurrect a local removal.
+            let membership = group.reduce(keeper) {
+                $1.queueMembershipUpdatedAt > $0.queueMembershipUpdatedAt ? $1 : $0
+            }
+            let newestOrder = group.reduce(membership) {
+                $1.queuePosition != nil && $1.queueOrderUpdatedAt > $0.queueOrderUpdatedAt ? $1 : $0
+            }
+            let position = membership.queuePosition == nil ? nil : newestOrder.queuePosition
+            if keeper.queuePosition != position { keeper.queuePosition = position }
+            if keeper.queueMembershipUpdatedAt != membership.queueMembershipUpdatedAt {
+                keeper.queueMembershipUpdatedAt = membership.queueMembershipUpdatedAt
+            }
+            let orderDate = membership.queuePosition == nil ? membership.queueOrderUpdatedAt : newestOrder.queueOrderUpdatedAt
+            if keeper.queueOrderUpdatedAt != orderDate { keeper.queueOrderUpdatedAt = orderDate }
             for episode in group {
                 for bookmark in bookmarks where bookmark.episodeIdentity == episode.identity {
                     bookmark.episodeIdentity = identity
@@ -280,14 +295,6 @@ final class WatchLibrary {
                 if episode.inboxDismissedUpdatedAt > keeper.inboxDismissedUpdatedAt {
                     keeper.inboxDismissed = episode.inboxDismissed
                     keeper.inboxDismissedUpdatedAt = episode.inboxDismissedUpdatedAt
-                }
-                if episode.queueMembershipUpdatedAt > keeper.queueMembershipUpdatedAt {
-                    keeper.queuePosition = episode.queuePosition
-                    keeper.queueMembershipUpdatedAt = episode.queueMembershipUpdatedAt
-                }
-                if episode.queueOrderUpdatedAt > keeper.queueOrderUpdatedAt {
-                    keeper.queuePosition = episode.queuePosition
-                    keeper.queueOrderUpdatedAt = episode.queueOrderUpdatedAt
                 }
                 if keeper.downloadFilename == nil { keeper.downloadFilename = episode.downloadFilename }
                 keeper.updatedAt = max(keeper.updatedAt, episode.updatedAt)

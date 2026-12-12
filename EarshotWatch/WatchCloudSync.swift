@@ -442,7 +442,9 @@ final class WatchCloudSync {
                 episode.queuePosition = membership.isQueued ? order.position : nil
                 episode.queueMembershipUpdatedAt = membershipDate
                 episode.queueOrderUpdatedAt = order.modifiedAt
-            } else if membership.isQueued, order.modifiedAt > episode.queueOrderUpdatedAt {
+            } else if episode.queuePosition != nil, membership.isQueued,
+                      order.modifiedAt > episode.queueOrderUpdatedAt {
+                // A newer order can move an existing member, never revive a removal.
                 if episode.queueOrderUpdatedAt != .distantPast,
                    episode.queuePosition != order.position, order.sourceDeviceID != deviceID {
                     recordConflict("Queue order changed on another device: \(episode.title).")
@@ -529,6 +531,11 @@ final class WatchCloudSync {
 #if DEBUG
     func episodeContributionCountForTesting() throws -> Int {
         try context.fetchCount(FetchDescriptor<CloudEpisodeStateProjection>())
+    }
+
+    func insertForTesting(_ row: CloudPodcastProjection) throws {
+        context.insert(row)
+        try context.save()
     }
 
     func insertForTesting(_ row: CloudQueueItemProjection) throws {

@@ -311,3 +311,88 @@ final class WatchCloudSyncTests: XCTestCase {
                      podcastTitle: "Show", audioURL: "https://example.com/one.mp3")
     }
 }
+
+extension WatchCloudSyncTests {
+    func testWatchLibraryScale() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
+        let library = try WatchLibrary(inMemory: true)
+        let cloud = try WatchCloudSync(library: library, inMemory: true, deviceID: "watch")
+        for i in 0..<100 {
+            let feed = "https://example.test/Feed/\(i)"
+            let row = CloudPodcastProjection()
+            row.feedURL = "https://EXAMPLE.test:443/Feed/\(i)#ignored"
+            row.title = "Show \(i)"
+            row.modifiedAt = Date(timeIntervalSince1970: 100)
+            try cloud.insertForTesting(row)
+            library.context.insert(WatchPodcast(feedURL: feed, title: row.title))
+            for j in 0..<10 {
+                let episode = WatchEpisode(feedURL: feed, guid: "\(i)-\(j)", title: "Episode \(j)",
+                           podcastTitle: row.title, audioURL: "https://example.test/audio.mp3")
+                episode.inboxDismissed = false
+                library.context.insert(episode)
+            }
+        }
+        try library.context.save()
+        library.reload()
+        for _ in 0..<5 {
+            let start = ProcessInfo.processInfo.systemUptime
+            cloud.reconcile()
+            let middle = ProcessInfo.processInfo.systemUptime
+            let count = library.inbox.count
+            let end = ProcessInfo.processInfo.systemUptime
+            print("WATCH_AUDIT sync=\((middle-start)*1000) inbox=\((end-middle)*1000)")
+            XCTAssertNil(cloud.lastError)
+            XCTAssertEqual(count, 1_000)
+            XCTAssertEqual(library.podcasts.count, 100)
+        }
+    }
+
+    func testOldMembershipWithNewerOrderDoesNotRestoreRemovedEpisode() throws {
+        let library = try WatchLibrary(inMemory: true)
+        let episode = makeEpisode()
+        episode.queueMembershipUpdatedAt = Date(timeIntervalSince1970: 200)
+        episode.queueOrderUpdatedAt = Date(timeIntervalSince1970: 100)
+        library.context.insert(episode)
+        try library.context.save()
+        library.reload()
+        let cloud = try WatchCloudSync(library: library, inMemory: true, deviceID: "watch")
+        let row = CloudQueueItemProjection()
+        row.feedURL = episode.feedURL
+        row.episodeGUID = episode.guid
+        row.sourceDeviceID = "phone"
+        row.isQueued = true
+        row.position = 3
+        row.membershipUpdatedAt = Date(timeIntervalSince1970: 50)
+        row.modifiedAt = Date(timeIntervalSince1970: 300)
+        try cloud.insertForTesting(row)
+        cloud.reconcile()
+        XCTAssertNil(cloud.lastError)
+        XCTAssertNil(episode.queuePosition)
+    }
+}
+
+extension WatchCloudSyncTests {
+    func testRepairUsesMembershipForPresenceAndQueuedRowsForOrder() throws {
+        for removed in [true, false] {
+            let library = try WatchLibrary(inMemory: true)
+            let keeper = makeEpisode()
+            keeper.queuePosition = removed ? nil : 4
+            keeper.queueMembershipUpdatedAt = Date(timeIntervalSince1970: 200)
+            keeper.queueOrderUpdatedAt = Date(timeIntervalSince1970: 200)
+            let old = makeEpisode()
+            old.identity = "legacy"
+            old.queuePosition = 3
+            old.queueMembershipUpdatedAt = Date(timeIntervalSince1970: 50)
+            old.queueOrderUpdatedAt = Date(timeIntervalSince1970: 300)
+            library.context.insert(keeper)
+            library.context.insert(old)
+            try library.context.save()
+            try library.repairLegacyIdentities()
+            let reader = ModelContext(library.context.container)
+            let rows = try reader.fetch(FetchDescriptor<WatchEpisode>())
+            XCTAssertEqual(rows.count, 1)
+            XCTAssertEqual(rows.first?.queuePosition, removed ? nil : 3)
+            XCTAssertEqual(rows.first?.queueMembershipUpdatedAt, Date(timeIntervalSince1970: 200))
+        }
+    }
+}
