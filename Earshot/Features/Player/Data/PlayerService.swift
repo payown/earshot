@@ -399,6 +399,7 @@ final class PlayerService {
     @ObservationIgnored private var lastArtworkURL: URL?
     @ObservationIgnored private var requestedArtworkURL: URL?
     @ObservationIgnored private var artworkRequestID = UUID()
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
 
     // Hold-to-fast-forward (4× scan, #373). While held, playback runs at 4× and
     // the prior effective rate is stashed so release restores it exactly —
@@ -4609,6 +4610,8 @@ final class PlayerService {
         chapterRequestID = UUID()
         isLoadingChapters = false
         artworkRequestID = UUID()
+        artworkTask?.cancel()
+        artworkTask = nil
         requestedArtworkURL = nil
         lastArtworkURL = nil
         cachedNowPlayingInfo = [:]
@@ -4637,6 +4640,8 @@ final class PlayerService {
         let localArtworkURL = currentPersonalAudio?.artworkFilename.flatMap { personalAudioStorage.resolve($0) }
         let artworkURL = localArtworkURL ?? remoteArtworkURL
         if artworkURL != requestedArtworkURL {
+            artworkTask?.cancel()
+            artworkTask = nil
             requestedArtworkURL = artworkURL
             artworkRequestID = UUID()
             lastArtworkURL = nil
@@ -4651,13 +4656,19 @@ final class PlayerService {
         // let the next tick re-sync `nowPlayingElapsedSyncInterval` seconds later.
         lastNowPlayingSyncSecond = nil
 
-        // Kick off an async artwork fetch for the newly loaded episode. No-ops
-        // immediately when the URL matches the last successfully-fetched artwork.
+        // Several transport updates can arrive before a single cover finishes.
+        // Only the current URL generation may retire its task. A failed load
+        // stays retryable on the next update.
+        guard artworkTask == nil, artworkURL == nil || artworkURL != lastArtworkURL else { return }
         let requestID = artworkRequestID
-        if let localURL = localArtworkURL {
-            Task { [weak self] in await self?.updateNowPlayingLocalArtwork(from: localURL, requestID: requestID) }
-        } else {
-            Task { [weak self] in await self?.updateNowPlayingArtwork(from: artworkURL, requestID: requestID) }
+        artworkTask = Task { [weak self] in
+            guard let self, artworkRequestID == requestID else { return }
+            if let localArtworkURL {
+                await updateNowPlayingLocalArtwork(from: localArtworkURL, requestID: requestID)
+            } else {
+                await updateNowPlayingArtwork(from: artworkURL, requestID: requestID)
+            }
+            if artworkRequestID == requestID { artworkTask = nil }
         }
     }
 
