@@ -127,6 +127,9 @@ struct CorrectedEpisodeMedia: Sendable, Equatable {
     let episodeID: PersistentIdentifier
     let restoreDownloadIntent: Bool
     let staleDownloadPath: String?
+    let source: String
+    let attemptID: String?
+    var replacementID: String?
 }
 
 /// Result of one explicit historical-catalog page. Historical rows are always
@@ -738,6 +741,9 @@ extension SubscriptionRepository {
         // refresh from committed state.
         if autoQueueEnabled, !outcome.newEpisodeIDs.isEmpty {
             NotificationCenter.default.post(name: .earshotQueueDidChange, object: nil)
+        }
+        if !outcome.correctedMedia.isEmpty {
+            await downloader?.replaceCorrectedMedia(outcome.correctedMedia)
         }
         if downloader != nil, !outcome.newEpisodeIDs.isEmpty {
             await autoDownloadRecent(episodeIDsPerPodcast: [outcome.newEpisodeIDs])

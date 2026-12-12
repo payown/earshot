@@ -90,7 +90,14 @@ final class AdvancedPlaybackTests: XCTestCase {
         let player = PlayerService(mediaRecoveryFeed: CorrectedMediaFeedStub(feed: feed))
         player.configure(context: context)
 
-        await player.refreshEpisodeAudio(episode)
+        episode.downloadAttemptID = UUID().uuidString
+        LocalStateStore.setDownloadStatus(.downloaded, on: episode, in: context)
+        try context.save()
+        var requests: [URL] = []
+        let manager = DownloadManager { url, _ in requests.append(url) }
+        manager.configureForTesting(context: context, isOnWifi: true)
+        await player.refreshEpisodeAudio(episode, using: manager)
+        XCTAssertEqual(requests.map(\.absoluteString), ["https://x/repaired.mp3"])
 
         XCTAssertEqual(episode.audioURL, "https://x/repaired.mp3")
         XCTAssertEqual(episode.title, "Corrected")

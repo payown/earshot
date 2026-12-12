@@ -748,6 +748,7 @@ actor FeedRefreshActor {
             .existingFollowed(feedURL: canonical)
         else { return nil }
         let parsed = try await feed.fetch(canonical)
+        try Task.checkCancellation()
         do {
             let repairGUIDs = ordinaryRefreshCandidates(
                 from: Self.deduplicatedEpisodes(parsed.episodes),
@@ -1546,11 +1547,7 @@ actor FeedRefreshActor {
         let insertedCount: Int
         var metadataUpdatedCount = 0
         var inboxDismissedEpisodes: [Episode] = []
-        var correctedMediaEpisodes: [(
-            episode: Episode,
-            restoreDownloadIntent: Bool,
-            staleDownloadPath: String?
-        )] = []
+        var correctedMediaEpisodes: [CorrectedEpisodeMedia] = []
 
         func result() -> RefreshOutcome {
             var outcome = refreshOutcome
@@ -1558,13 +1555,7 @@ actor FeedRefreshActor {
             outcome.inboxReentryEpisodeIDs = inboxReentryEpisodes.map(\.persistentModelID)
             outcome.inboxDismissedEpisodeIDs = inboxDismissedEpisodes.map(\.persistentModelID)
             outcome.metadataUpdatedCount = metadataUpdatedCount
-            outcome.correctedMedia = correctedMediaEpisodes.map {
-                CorrectedEpisodeMedia(
-                    episodeID: $0.episode.persistentModelID,
-                    restoreDownloadIntent: $0.restoreDownloadIntent,
-                    staleDownloadPath: $0.staleDownloadPath
-                )
-            }
+            outcome.correctedMedia = correctedMediaEpisodes
             return outcome
         }
     }
@@ -1759,7 +1750,7 @@ actor FeedRefreshActor {
         var newEpisodes: [Episode] = []
         var filtered = 0
         var metadataUpdatedCount = 0
-        var correctedMediaEpisodes: [(Episode, Bool, String?)] = []
+        var correctedMediaEpisodes: [CorrectedEpisodeMedia] = []
 
         // Lookup by guid for the republish pass below (#397), built once instead
         // of a per-item linear scan.
@@ -1793,10 +1784,21 @@ actor FeedRefreshActor {
             }
             if hadDownloadIntent
                 && (oldAudioURL != episode.audioURL || lengthMismatch) {
-                let staleDownloadPath = localDownloadRows.compactMap(\.downloadPath).first
+                // Existing episodes already have permanent IDs. Freeze the
+                // transfer owner here, before another refresh checkpoint.
+                let replacementID = UUID().uuidString
+                correctedMediaEpisodes.append(CorrectedEpisodeMedia(
+                    episodeID: episode.persistentModelID, restoreDownloadIntent: true,
+                    staleDownloadPath: localDownloadRows.compactMap(\.downloadPath).first,
+                    source: episode.audioURL, attemptID: localDownloadRows.compactMap(\.downloadAttemptID).first,
+                    replacementID: replacementID
+                ))
+                // Keep ownership through the durable reset, even for legacy
+                // transfers without a token. Explicit removal clears this ID.
+                localDownloadRows.first?.downloadAttemptID = replacementID
+                episode.downloadAttemptID = replacementID
                 episode.downloadPath = nil
                 ActiveDownload.setDownloadStatus(.none, on: episode, in: modelContext)
-                correctedMediaEpisodes.append((episode, true, staleDownloadPath))
             }
         }
         for item in candidateEpisodes where !existingGUIDs.contains(item.guid) {

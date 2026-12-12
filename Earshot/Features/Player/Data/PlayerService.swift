@@ -4493,7 +4493,8 @@ final class PlayerService {
                     CorrectedEpisodeMedia(
                         episodeID: episode.persistentModelID,
                         restoreDownloadIntent: restoreDownloadIntent,
-                        staleDownloadPath: staleDownloadPath
+                        staleDownloadPath: staleDownloadPath, source: episode.audioURL,
+                        attemptID: episode.downloadAttemptID
                     )
                 ])
             } else if let context {
