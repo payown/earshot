@@ -105,6 +105,7 @@ struct InboxScreen: View {
     @AccessibilityFocusState private var focusRefreshStatus: Bool
 #if DEBUG
     @State private var scopeTestEpisode: Episode?
+    @State private var didSeedFolderScope = false
 #endif
     // Tracked by SwiftUI, so toggling VoiceOver while the Inbox is on screen
     // re-renders the rows and attaches/removes the swipe actions immediately —
@@ -403,9 +404,12 @@ struct InboxScreen: View {
         ))
         .onAppear {
 #if DEBUG
-            if ScreenshotHarness.isSeeding &&
+            // Switching back to All folders creates a new candidate view.
+            // Its onAppear must not override the choice made by the test.
+            if !didSeedFolderScope, ScreenshotHarness.isSeeding,
                 CommandLine.arguments.contains("-inboxSelectionFolderScopeTest"),
                 let folder = folders.first(where: { $0.name == "Scope test folder" }) {
+                didSeedFolderScope = true
                 selectedFolderID = folder.persistentModelID
             }
 #endif

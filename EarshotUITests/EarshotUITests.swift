@@ -2654,7 +2654,14 @@ extension EarshotUITests {
         done.tap()
         XCTAssertFalse(done.exists)
         XCTAssertFalse(select.exists)
-        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Inbox filter,")).firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 5) && picker.isEnabled)
+        let picker = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ OR value == %@", "Scope test folder", "Scope test folder"
+        )).firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5) && picker.isEnabled, app.debugDescription)
+        picker.tap()
+        let all = app.descendants(matching: .any)["All folders"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 5), app.debugDescription)
+        all.tap()
+        XCTAssertTrue(select.waitForExistence(timeout: 10), app.debugDescription)
     }
 }
