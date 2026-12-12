@@ -639,3 +639,32 @@ final class EarshotWatchTests: XCTestCase {
         XCTAssertTrue(pending.contains { $0.kind == "unfollow" })
     }
 }
+
+extension EarshotWatchTests {
+    @MainActor
+    func testPauseDuringInitialSeekPreservesResumeAndExplicitZero() async throws {
+        let library = try WatchLibrary(inMemory: true)
+        let episode = WatchEpisode(feedURL: "https://example.test/show", guid: "resume",
+            title: "Test", podcastTitle: "Show", audioURL: "https://example.test/audio.mp3")
+        episode.positionSeconds = 600
+        library.context.insert(episode)
+        try library.context.save()
+        let player = WatchPlayer(library: library)
+        player.simulatedSeek = { [weak player] seconds in
+            XCTAssertEqual(seconds, 600)
+            player?.pause(announce: false)
+        }
+        await player.play(episode, announce: false)
+        func stored() throws -> WatchEpisode {
+            let context = ModelContext(library.context.container)
+            return try XCTUnwrap(context.fetch(FetchDescriptor<WatchEpisode>()).first)
+        }
+        XCTAssertEqual(try stored().positionSeconds, 600)
+        XCTAssertNil(try stored().positionResetAt)
+        XCTAssertEqual(player.positionSeconds, 600)
+        player.simulatedSeek = { XCTAssertEqual($0, 0) }
+        await player.seek(to: 0)
+        XCTAssertEqual(try stored().positionSeconds, 0)
+        XCTAssertNotNil(try stored().positionResetAt)
+    }
+}

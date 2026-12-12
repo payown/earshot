@@ -81,7 +81,13 @@ final class WatchPlayer {
     private var notificationTokens: [NSObjectProtocol] = []
     private var playbackRequests = WatchPlaybackRequestGate()
     private var seekGate = WatchSeekGate()
+    // A replacement item reports provisional zero until its resume seek lands.
+    // Pausing invalidates the seek, so the next play must retry it.
+    private var needsInitialSeek = false
     private let library: WatchLibrary
+    #if DEBUG
+    var simulatedSeek: ((Double) -> Void)?
+    #endif
     var onConfirmedPlayback: (() -> Void)?
 
     private(set) var episode: WatchEpisode?
@@ -179,9 +185,16 @@ final class WatchPlayer {
         isBuffering = true
         status = "Starting playback on Apple Watch"
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
-            try await session.activate()
+            #if DEBUG
+            let simulate = simulatedSeek != nil
+            #else
+            let simulate = false
+            #endif
+            if !simulate {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+                try await session.activate()
+            }
             guard playbackRequests.owns(request) else { return }
             updateRoute()
             let currentURL = (player.currentItem?.asset as? AVURLAsset)?.url
@@ -189,18 +202,22 @@ final class WatchPlayer {
                 currentURL: currentURL, chosenURL: url,
                 currentIdentity: episode?.identity, chosenIdentity: item.identity)
             if changedEpisode {
-                player.replaceCurrentItem(with: AVPlayerItem(url: url))
+                if !simulate { player.replaceCurrentItem(with: AVPlayerItem(url: url)) }
                 episode = item
-                positionSeconds = 0
+                needsInitialSeek = true
+                positionSeconds = item.positionSeconds
                 durationSeconds = 0
                 lastSavedSecond = -1
                 chapters = ChapterParser.parseDescriptionChapters(item.summary)
                 Task { @MainActor [weak self] in await self?.loadChapters(for: item) }
             }
             let resume = max(0, requestedPosition ?? item.positionSeconds)
-            if changedEpisode || abs(positionSeconds - resume) > 2 {
+            if needsInitialSeek || abs(positionSeconds - resume) > 2 {
                 let target = CMTime(seconds: resume, preferredTimescale: 600)
                 let seekID = seekGate.begin()
+                #if DEBUG
+                if let simulatedSeek { simulatedSeek(resume); return }
+                #endif
                 let completed: Bool
                 if preciseStart {
                     completed = await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -208,6 +225,7 @@ final class WatchPlayer {
                     completed = await player.seek(to: target)
                 }
                 guard playbackRequests.owns(request), seekGate.finish(seekID) else { return }
+                if completed { needsInitialSeek = false }
                 if preciseStart && !completed {
                     isPlaying = false
                     isBuffering = false
@@ -232,6 +250,7 @@ final class WatchPlayer {
                 if announce { AccessibilityNotification.Announcement(status).post() }
                 return
             }
+            needsInitialSeek = false
             isPlaying = true
             isBuffering = false
             UserDefaults.standard.set(item.identity, forKey: "watchCurrentEpisodeIdentity")
@@ -300,9 +319,21 @@ final class WatchPlayer {
         let target = min(max(0, seconds), upper)
         let request = playbackRequests.current
         let seekID = seekGate.begin()
+        #if DEBUG
+        if let simulatedSeek {
+            simulatedSeek(target)
+            finishSeek(request, seekID, true, target)
+            return
+        }
+        #endif
         let completed = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        finishSeek(request, seekID, completed, target)
+    }
+
+    private func finishSeek(_ request: UUID, _ seekID: UUID, _ completed: Bool, _ target: Double) {
         guard seekGate.finish(seekID) else { return }
         guard completed, playbackRequests.owns(request) else { return }
+        needsInitialSeek = false
         let actual = player.currentTime().seconds
         positionSeconds = actual.isFinite && actual >= 0 ? actual : target
         savePosition()
@@ -387,7 +418,7 @@ final class WatchPlayer {
     }
 
     private func timeDidChange(_ seconds: Double) {
-        guard !seekGate.isPending, seconds.isFinite, seconds >= 0 else { return }
+        guard !needsInitialSeek, !seekGate.isPending, seconds.isFinite, seconds >= 0 else { return }
         positionSeconds = seconds
         let duration = player.currentItem?.duration.seconds ?? 0
         if duration.isFinite, duration > 0 { durationSeconds = duration }
@@ -418,6 +449,7 @@ final class WatchPlayer {
     }
 
     private func savePosition() {
+        guard !needsInitialSeek else { return }
         let previous = episode?.positionSeconds
         episode?.positionSeconds = positionSeconds
         episode?.updatedAt = .now
