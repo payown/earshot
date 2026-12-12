@@ -1,0 +1,1258 @@
+case,milliseconds since first phase,event,detail,elapsed milliseconds
+Control,0,scene,inactive,
+Control,1337,seeded,,
+Control,1454,scene,active,
+Control,1540,counter flush,accessory 3 badge 2 indexRequest 1 library 8 libraryLoad 1 save 1,
+Control,1712,display link interval ending,active,175.3
+Control,1863,display link interval ending,active,151.5
+Control,1863,counter flush,art 8 badge 2 library 4 libraryLoad 1 save 3,
+Control,3751,display link interval ending,active,120.7
+Control,3860,display link interval ending,active,109.6
+Control,3979,display link interval ending,active,115.5
+Control,4280,display link interval ending,active,215.5
+Control,5097,display link interval ending,active,348.9
+Control,5297,display link interval ending,active,162.9
+Control,5597,display link interval ending,active,164.0
+Control,6183,display link interval ending,active,117.4
+Control,6824,enter,,
+Control,6947,display link interval ending,active,116.7
+Control,7144,chart,,
+Control,7146,prefix,25,
+Control,7215,library index,300 subscriptions / 25 results,24.46
+Control,7216,display link interval ending,active,133.7
+Control,7297,counter flush,art 25 lookup 50 new 25 search 1,
+Control,8874,rss,4 4,
+Control,8880,counter flush,library 2 lookup 25 new 25 search 1,
+Control,8918,changed,,
+Control,8920,rss,25 21,
+Control,9147,counter flush,art 4 lookup 25 new 25,
+Control,9158,changed,,
+Control,9397,counter flush,art 21 lookup 25 new 25,
+Control,12045,speech,Fiction Heading,537.1
+Control,12559,speech,Top shows Heading,514.4
+Control,13070,speech,Fixture show 0,510.9
+Control,13092,scene,inactive,
+Control,13181,display link interval ending,inactive,101.4
+Control,13297,display link interval ending,inactive,115.3
+Control,13918,scene,background,
+Control,14212,activate returned,,30.9
+Control,14384,display link interval ending,background,487.5
+Control,14393,scene,inactive,
+Control,14513,display link interval ending,inactive,113.7
+Control,14645,scene,active,
+Control,15227,speech,Fiction Heading,1014.9
+Control,15278,tree,true,
+Control,15791,speech,Top shows Heading,509.9
+Control,16305,speech,Fixture show 0,514.0
+Control,20826,speech,Fixture show 1,517.7
+Control,20872,settled,true,
+Control,20878,scene,inactive,
+Control,21693,scene,background,
+Control,22115,display link interval ending,background,434.5
+Control,33031,activate returned,,59.9
+Control,33039,scene,inactive,
+Control,33482,scene,active,
+Control,33540,speech,Settings,509.1
+Control,33595,tree,true,
+Control,33647,display link interval ending,active,183.1
+Control,34103,speech,Settings,506.4
+Control,34611,speech,Settings,508.8
+Control,39127,speech,Fiction Heading,512.0
+Control,39176,settled,true,
+Control,40463,display link interval ending,active,282.9
+Control,40463,counter flush,art 25 library 2 lookup 50 new 50 search 1,
+ControlSmall,0,scene,inactive,
+ControlSmall,658,seeded,,
+ControlSmall,778,scene,active,
+ControlSmall,908,counter flush,accessory 3 badge 2 indexRequest 1 library 10 libraryLoad 1 save 1,
+ControlSmall,1252,display link interval ending,active,347.7
+ControlSmall,1252,counter flush,art 5 badge 2 library 4 libraryLoad 1 save 3 underlyingRow 10,
+ControlSmall,1369,display link interval ending,active,116.5
+ControlSmall,1514,counter flush,library 4 underlyingRow 10,
+ControlSmall,3572,display link interval ending,active,124.6
+ControlSmall,4048,display link interval ending,active,198.6
+ControlSmall,4839,display link interval ending,active,324.6
+ControlSmall,5031,display link interval ending,active,162.8
+ControlSmall,5348,display link interval ending,active,164.3
+ControlSmall,5928,display link interval ending,active,112.3
+ControlSmall,6544,enter,,
+ControlSmall,6850,chart,,
+ControlSmall,6854,prefix,25,
+ControlSmall,6913,library index,5 subscriptions / 25 results,14.21
+ControlSmall,6914,display link interval ending,active,130.8
+ControlSmall,6981,counter flush,art 25 lookup 50 new 25 search 1,
+ControlSmall,8534,rss,4 4,
+ControlSmall,8548,counter flush,library 2 lookup 25 new 25 search 1 underlyingRow 5,
+ControlSmall,8579,changed,,
+ControlSmall,8579,rss,25 21,
+ControlSmall,8798,counter flush,art 4 lookup 25 new 25,
+ControlSmall,8823,changed,,
+ControlSmall,9048,counter flush,art 21 lookup 25 new 25,
+ControlSmall,11619,speech,Fiction Heading,525.1
+ControlSmall,12128,speech,Top shows Heading,508.8
+ControlSmall,12642,speech,Fixture show 0,514.4
+ControlSmall,12671,scene,inactive,
+ControlSmall,13493,scene,background,
+ControlSmall,13799,activate returned,,24.4
+ControlSmall,13834,scene,inactive,
+ControlSmall,13883,display link interval ending,inactive,418.8
+ControlSmall,14247,scene,active,
+ControlSmall,14564,speech,Fiction Heading,764.7
+ControlSmall,14619,tree,true,
+ControlSmall,15142,speech,Top shows Heading,514.9
+ControlSmall,15658,speech,Fixture show 0,516.4
+ControlSmall,20169,speech,Fixture show 1,509.1
+ControlSmall,20219,settled,true,
+ControlSmall,20226,scene,inactive,
+ControlSmall,21040,scene,background,
+ControlSmall,21343,display link interval ending,background,312.2
+ControlSmall,32363,activate returned,,49.7
+ControlSmall,32367,scene,inactive,
+ControlSmall,32804,scene,active,
+ControlSmall,32872,speech,Settings,509.0
+ControlSmall,32912,tree,true,
+ControlSmall,32931,display link interval ending,active,133.3
+ControlSmall,33423,speech,Settings,509.6
+ControlSmall,33937,speech,Settings,513.8
+ControlSmall,38456,speech,Fiction Heading,517.0
+ControlSmall,38502,settled,true,
+ControlSmall,39682,counter flush,art 25 library 2 lookup 50 new 50 search 1 underlyingRow 5,
+ControlAuto,0,scene,inactive,
+ControlAuto,1287,seeded,,
+ControlAuto,1416,scene,active,
+ControlAuto,1529,counter flush,accessory 3 badge 2 indexRequest 1 library 10 libraryLoad 1 save 1,
+ControlAuto,1805,display link interval ending,active,279.5
+ControlAuto,1805,counter flush,art 8 badge 2 library 4 libraryLoad 1 save 3 underlyingRow 600,
+ControlAuto,2085,counter flush,library 4 underlyingRow 300,
+ControlAuto,4067,display link interval ending,active,132.4
+ControlAuto,4587,display link interval ending,active,200.9
+ControlAuto,5379,display link interval ending,active,326.4
+ControlAuto,5613,display link interval ending,active,192.4
+ControlAuto,5885,display link interval ending,active,164.5
+ControlAuto,6485,display link interval ending,active,116.7
+ControlAuto,7108,enter,,
+ControlAuto,7207,display link interval ending,active,105.8
+ControlAuto,7420,chart,,
+ControlAuto,7423,prefix,25,
+ControlAuto,7485,library index,300 subscriptions / 25 results,20.69
+ControlAuto,7487,display link interval ending,active,132.9
+ControlAuto,7551,counter flush,art 25 lookup 50 new 25 search 1,
+ControlAuto,9105,counter flush,library 2 search 1 underlyingRow 300,
+ControlAuto,9156,rss,4 4,
+ControlAuto,9200,changed,,
+ControlAuto,9221,rss,25 21,
+ControlAuto,9368,counter flush,art 4 lookup 50 new 50,
+ControlAuto,9459,changed,,
+ControlAuto,9618,counter flush,art 21 lookup 25 new 25,
+ControlAuto,12112,speech,Fiction Heading,527.4
+ControlAuto,12628,speech,Top shows Heading,516.5
+ControlAuto,13140,speech,Fixture show 0,511.8
+ControlAuto,13154,scene,inactive,
+ControlAuto,13248,display link interval ending,inactive,113.8
+ControlAuto,13368,display link interval ending,inactive,119.6
+ControlAuto,13990,scene,background,
+ControlAuto,14307,activate returned,,30.1
+ControlAuto,14391,display link interval ending,background,423.3
+ControlAuto,14399,scene,inactive,
+ControlAuto,14750,scene,active,
+ControlAuto,14914,display link interval ending,active,105.9
+ControlAuto,15079,speech,Fiction Heading,771.7
+ControlAuto,15119,tree,true,
+ControlAuto,15636,speech,Top shows Heading,512.5
+ControlAuto,16151,speech,Fixture show 0,515.0
+ControlAuto,16664,speech,Fixture show 1,513.3
+ControlAuto,17176,speech,Fixture show 2,511.6
+ControlAuto,17929,grace,,
+ControlAuto,17936,refreshStart,,
+ControlAuto,18003,counter flush,library 2 save 1 underlyingRow 492,
+ControlAuto,18123,display link interval ending,active,120.8
+ControlAuto,18272,counter flush,library 2 lookup 50 new 50 progress 9 underlyingRow 300,
+ControlAuto,18582,display link interval ending,active,147.3
+ControlAuto,18582,counter flush,library 8 lookup 150 new 139 progress 22 underlyingRow 1500,
+ControlAuto,18741,display link interval ending,active,139.3
+ControlAuto,18835,counter flush,library 6 lookup 100 new 94 progress 23 underlyingRow 900,
+ControlAuto,18980,display link interval ending,active,145.1
+ControlAuto,19133,counter flush,library 8 lookup 125 new 125 progress 26 underlyingRow 1200,
+ControlAuto,19470,counter flush,library 8 lookup 125 new 125 progress 21 underlyingRow 1200,
+ControlAuto,19631,display link interval ending,active,160.9
+ControlAuto,19796,counter flush,library 8 lookup 100 new 100 progress 20 underlyingRow 1200,
+ControlAuto,20051,counter flush,library 6 lookup 100 new 100 progress 22 underlyingRow 900,
+ControlAuto,20401,display link interval ending,active,164.5
+ControlAuto,20401,counter flush,library 8 lookup 125 new 114 progress 18 underlyingRow 1800,
+ControlAuto,20565,display link interval ending,active,147.3
+ControlAuto,20723,display link interval ending,active,138.6
+ControlAuto,20723,counter flush,library 8 lookup 100 new 69 progress 20 underlyingRow 1500,
+ControlAuto,21051,display link interval ending,active,163.7
+ControlAuto,21051,counter flush,library 8 lookup 100 new 100 progress 21 underlyingRow 1200,
+ControlAuto,21215,display link interval ending,active,163.6
+ControlAuto,21318,counter flush,library 6 lookup 100 new 100 progress 22 underlyingRow 900,
+ControlAuto,21561,display link interval ending,active,143.0
+ControlAuto,21628,counter flush,library 8 lookup 125 new 125 progress 25 underlyingRow 1200,
+ControlAuto,21693,speech,Fixture show 3,512.4
+ControlAuto,21749,settled,true,
+ControlAuto,21758,display link interval ending,active,129.3
+ControlAuto,21760,scene,inactive,
+ControlAuto,21885,counter flush,library 2 lookup 25 new 25 progress 5 underlyingRow 300,
+ControlAuto,21966,finish,254,
+ControlAuto,21994,display link interval ending,inactive,108.5
+ControlAuto,22052,maintenanceEnd,,
+ControlAuto,22127,display link interval ending,inactive,132.9
+ControlAuto,22151,counter flush,badge 1 library 6 libraryLoad 1 lookup 50 new 41 save 1 underlyingRow 900,
+ControlAuto,22574,scene,background,
+ControlAuto,22968,display link interval ending,background,400.0
+ControlAuto,33914,activate returned,,39.5
+ControlAuto,33919,scene,inactive,
+ControlAuto,34360,scene,active,
+ControlAuto,34423,speech,Settings,509.2
+ControlAuto,34464,tree,true,
+ControlAuto,34558,display link interval ending,active,206.6
+ControlAuto,35223,speech,Settings,758.3
+ControlAuto,35737,speech,Fiction Heading,513.4
+ControlAuto,36250,speech,Top shows Heading,513.4
+ControlAuto,36762,speech,Fixture show 0,511.9
+ControlAuto,37686,grace,,
+ControlAuto,37687,refreshStart,,
+ControlAuto,37830,display link interval ending,active,145.3
+ControlAuto,37830,counter flush,library 2 save 1 underlyingRow 364,
+ControlAuto,37989,display link interval ending,active,159.2
+ControlAuto,38152,counter flush,library 8 lookup 100 new 100 progress 21 underlyingRow 1200,
+ControlAuto,38321,display link interval ending,active,169.0
+ControlAuto,38411,counter flush,library 6 lookup 100 new 100 progress 19 underlyingRow 900,
+ControlAuto,38622,display link interval ending,active,153.6
+ControlAuto,38692,counter flush,library 8 lookup 100 new 91 progress 20 underlyingRow 1200,
+ControlAuto,38966,counter flush,library 6 lookup 150 new 150 progress 31 underlyingRow 1200,
+ControlAuto,39264,counter flush,library 6 lookup 150 new 141 progress 30 underlyingRow 1500,
+ControlAuto,39524,counter flush,library 6 lookup 175 new 168 progress 38 underlyingRow 900,
+ControlAuto,39802,counter flush,library 6 lookup 150 new 124 progress 22 underlyingRow 1500,
+ControlAuto,40124,counter flush,library 6 lookup 150 new 124 progress 38 underlyingRow 1500,
+ControlAuto,40424,counter flush,library 6 lookup 150 new 124 progress 30 underlyingRow 1500,
+ControlAuto,40702,counter flush,library 6 lookup 150 new 124 progress 22 underlyingRow 1500,
+ControlAuto,40918,display link interval ending,active,100.3
+ControlAuto,40996,finish,300,
+ControlAuto,41056,display link interval ending,active,137.8
+ControlAuto,41056,counter flush,library 8 lookup 150 new 132 progress 29 save 2 underlyingRow 1500,
+ControlAuto,41086,maintenanceEnd,,
+ControlAuto,41277,speech,Fixture show 1,512.4
+ControlAuto,41307,settled,true,
+ControlAuto,41318,counter flush,badge 1 library 2 libraryLoad 1 underlyingRow 300,
+ControlAuto,42437,display link interval ending,active,135.2
+ControlAuto,42437,counter flush,library 2 search 1 underlyingRow 300,
+ControlAuto,42551,display link interval ending,active,114.8
+ControlAuto,42701,counter flush,art 25 lookup 50 new 50,
+Idle,0,scene,inactive,
+Idle,1121,seeded,,
+Idle,1174,scene,active,
+Idle,1254,counter flush,accessory 3 badge 4 indexRequest 1 library 8 libraryLoad 1 save 4,
+Idle,1486,display link interval ending,active,234.9
+Idle,1555,counter flush,art 8 library 4 libraryLoad 1,
+Idle,3785,display link interval ending,active,119.2
+Idle,3886,display link interval ending,active,101.1
+Idle,4299,display link interval ending,active,215.5
+Idle,5001,display link interval ending,active,234.3
+Idle,5151,display link interval ending,active,150.0
+Idle,5318,display link interval ending,active,166.4
+Idle,5616,display link interval ending,active,180.6
+Idle,6826,enter,,
+Idle,6935,display link interval ending,active,119.0
+Idle,7155,chart,,
+Idle,7156,prefix,25,
+Idle,7231,library index,300 subscriptions / 25 results,25.1
+Idle,7232,display link interval ending,active,146.2
+Idle,7483,counter flush,art 25 lookup 50 new 25,
+Idle,7910,display link interval ending,active,293.3
+Idle,10794,display link interval ending,active,194.4
+Idle,12527,rss,4 4,
+Idle,12533,display link interval ending,active,165.0
+Idle,12572,changed,,
+Idle,12573,rss,25 21,
+Idle,12633,counter flush,art 4 library 2 lookup 50 new 50 search 1,
+Idle,12809,changed,,
+Idle,12900,counter flush,art 21 lookup 25 new 25,
+Idle,20571,tap,25,
+Idle,21089,page handler,25,
+Idle,21092,prefix,50,
+Idle,21167,rss,4 0,
+Idle,21168,rss,50 25,
+Idle,21250,counter flush,art 25 lookup 75 new 25 old 25,
+Idle,21447,changed,,
+Idle,21533,counter flush,art 25 lookup 50 new 25 old 25,
+Idle,21618,double tap returned,,1046.6
+Idle,21621,output after activation,"25 more results loaded, 50 results available",
+Idle,22135,speech,Fixture show 24,514.3
+Idle,22648,speech,Fixture show 25,512.4
+Idle,33207,move forward,Fixture show 45,787.8
+Idle,35777,move forward,Load 25 more results,511.9
+Idle,35779,tap,50,
+Idle,35907,display link interval ending,active,124.1
+Idle,36354,page handler,50,
+Idle,36357,prefix,75,
+Idle,36429,rss,4 0,
+Idle,36431,rss,75 25,
+Idle,36500,counter flush,art 25 lookup 100 new 25 old 50,
+Idle,36713,changed,,
+Idle,36800,display link interval ending,active,101.0
+Idle,36801,counter flush,art 25 lookup 75 new 25 old 50,
+Idle,36885,double tap returned,,1105.6
+Idle,36885,output after activation,"25 more results loaded, 75 results available",
+Idle,37397,speech,Preview paging show,511.8
+Idle,37914,speech,Fixture show 50,516.9
+Idle,50776,move forward,Load 25 more results,515.7
+Idle,50779,tap,75,
+Idle,50939,display link interval ending,active,156.6
+Idle,51420,page handler,75,
+Idle,51426,prefix,100,
+Idle,51513,rss,4 0,
+Idle,51516,double tap returned,,737.1
+Idle,51516,rss,100 25,
+Idle,51517,counter flush,art 25 lookup 125 new 25 old 75,
+Idle,51517,output after activation,"25 more results loaded, 100 results available",
+Idle,51797,changed,,
+Idle,52023,speech,Fixture show 74,506.2
+Idle,52033,counter flush,art 25 lookup 100 new 25 old 75,
+Idle,52539,speech,Fixture show 75,515.6
+Idle,52566,scene,inactive,
+Idle,52669,display link interval ending,inactive,119.9
+Idle,52800,display link interval ending,inactive,130.1
+Idle,53408,scene,background,
+Idle,53636,activate returned,,25.0
+Idle,53927,scene,inactive,
+Idle,54008,display link interval ending,inactive,624.8
+Idle,54083,scene,active,
+Idle,54142,display link interval ending,active,134.5
+Idle,54905,speech,Fixture show 76,1269.0
+Idle,54958,tree,true,
+Idle,55473,speech,Fixture show 77,514.3
+Idle,55992,speech,Fixture show 78,518.5
+Idle,60518,speech,Fixture show 79,520.9
+Idle,60579,settled,true,
+Idle,60589,scene,inactive,
+Idle,61412,scene,background,
+Idle,62037,display link interval ending,background,637.1
+Idle,72775,activate returned,,53.6
+Idle,72780,scene,inactive,
+Idle,72891,display link interval ending,inactive,124.7
+Idle,73224,scene,active,
+Idle,73287,speech,Settings,512.5
+Idle,73363,tree,true,
+Idle,73450,display link interval ending,active,233.3
+Idle,74389,speech,Settings,1024.7
+Idle,74899,speech,Fiction Heading,510.2
+Idle,79422,speech,Top shows Heading,517.3
+Idle,79491,settled,true,
+Idle,81033,display link interval ending,active,532.7
+Idle,81033,counter flush,art 100 library 2 lookup 200 new 50 old 150 search 1,
+Small,0,scene,inactive,
+Small,682,seeded,,
+Small,779,scene,active,
+Small,924,counter flush,accessory 3 badge 2 indexRequest 1 library 10 libraryLoad 1 save 1,
+Small,1258,display link interval ending,active,337.8
+Small,1258,counter flush,art 5 badge 2 library 4 libraryLoad 1 save 3 underlyingRow 10,
+Small,1511,counter flush,library 2 underlyingRow 5,
+Small,3521,display link interval ending,active,110.8
+Small,3691,display link interval ending,active,114.5
+Small,4077,display link interval ending,active,232.1
+Small,4889,display link interval ending,active,344.6
+Small,5110,display link interval ending,active,181.9
+Small,5427,display link interval ending,active,164.1
+Small,6027,display link interval ending,active,116.7
+Small,6641,enter,,
+Small,6745,display link interval ending,active,101.6
+Small,6953,chart,,
+Small,6955,prefix,25,
+Small,7003,library index,5 subscriptions / 25 results,14.45
+Small,7005,display link interval ending,active,109.4
+Small,7110,counter flush,art 25 lookup 50 new 25 search 1,
+Small,7611,display link interval ending,active,201.3
+Small,10432,display link interval ending,active,172.0
+Small,12014,rss,4 4,
+Small,12057,changed,,
+Small,12058,rss,25 21,
+Small,12093,counter flush,art 4 library 2 lookup 50 new 50 search 1 underlyingRow 5,
+Small,12296,changed,,
+Small,12360,counter flush,art 21 lookup 25 new 25,
+Small,20085,tap,25,
+Small,20177,display link interval ending,active,100.5
+Small,20613,page handler,25,
+Small,20616,prefix,50,
+Small,20685,rss,4 0,
+Small,20692,rss,50 25,
+Small,20695,counter flush,art 25 lookup 75 new 25 old 25,
+Small,20976,changed,,
+Small,21062,display link interval ending,active,102.2
+Small,21129,double tap returned,,1043.4
+Small,21131,output after activation,"25 more results loaded, 50 results available",
+Small,21210,counter flush,art 25 lookup 50 new 25 old 25,
+Small,21646,speech,Fixture show 24,514.8
+Small,22158,speech,Fixture show 25,512.1
+Small,35057,move forward,Load 25 more results,512.6
+Small,35061,tap,50,
+Small,35191,display link interval ending,active,130.5
+Small,35648,page handler,50,
+Small,35653,prefix,75,
+Small,35729,rss,4 0,
+Small,35732,rss,75 25,
+Small,35761,counter flush,art 25 lookup 100 new 25 old 50,
+Small,36016,changed,,
+Small,36179,double tap returned,,1117.9
+Small,36180,output after activation,"25 more results loaded, 75 results available",
+Small,36294,counter flush,art 25 lookup 75 new 25 old 50,
+Small,36692,speech,Preview paging show,512.2
+Small,37209,speech,Fixture show 50,516.8
+Small,50161,move forward,Load 25 more results,520.2
+Small,50164,tap,75,
+Small,50314,display link interval ending,active,153.6
+Small,50781,page handler,75,
+Small,50787,prefix,100,
+Small,50870,rss,4 0,
+Small,50883,double tap returned,,719.2
+Small,50884,rss,100 25,
+Small,50884,output after activation,"25 more results loaded, 100 results available",
+Small,50894,display link interval ending,active,111.8
+Small,50894,counter flush,art 25 lookup 125 new 25 old 75,
+Small,51166,changed,,
+Small,51399,speech,Fixture show 74,514.1
+Small,51435,counter flush,art 25 lookup 100 new 25 old 75,
+Small,51915,speech,Fixture show 75,516.6
+Small,51939,scene,inactive,
+Small,52752,scene,background,
+Small,53068,activate returned,,30.5
+Small,53274,scene,inactive,
+Small,53336,display link interval ending,inactive,609.2
+Small,53514,scene,active,
+Small,54093,speech,Fixture show 69,1024.6
+Small,54127,tree,true,
+Small,54646,speech,Fixture show 70,517.5
+Small,55160,speech,Fixture show 71,514.7
+Small,59681,speech,Fixture show 72,519.4
+Small,59731,settled,true,
+Small,59738,scene,inactive,
+Small,60568,scene,background,
+Small,61013,display link interval ending,background,453.1
+Small,71884,activate returned,,56.0
+Small,71889,scene,inactive,
+Small,72319,scene,active,
+Small,72392,speech,Settings,507.4
+Small,72429,tree,true,
+Small,72443,display link interval ending,active,133.3
+Small,72941,speech,Settings,510.4
+Small,73457,speech,Settings,515.8
+Small,77982,speech,Fiction Heading,520.9
+Small,78030,settled,true,
+Small,79113,counter flush,library 2 search 1 underlyingRow 5,
+Small,79360,display link interval ending,active,247.6
+Small,79377,counter flush,art 100 lookup 200 new 50 old 150,
+Held,0,scene,inactive,
+Held,1195,seeded,,
+Held,1232,scene,active,
+Held,1320,counter flush,accessory 3 badge 4 indexRequest 1 library 8 libraryLoad 1 save 4,
+Held,1632,display link interval ending,active,314.2
+Held,1632,counter flush,art 8 library 4 libraryLoad 1,
+Held,3838,display link interval ending,active,105.5
+Held,3943,display link interval ending,active,104.8
+Held,4152,refreshStart,,
+Held,4550,counter flush,progress 113,
+Held,4816,counter flush,progress 139,
+Held,5083,counter flush,progress 47,
+Held,6633,display link interval ending,active,232.3
+Held,7383,display link interval ending,active,275.6
+Held,7684,display link interval ending,active,301.0
+Held,8000,display link interval ending,active,164.5
+Held,8587,display link interval ending,active,104.2
+Held,9227,enter,,
+Held,9332,display link interval ending,active,115.1
+Held,9535,chart,,
+Held,9538,prefix,25,
+Held,9613,library index,300 subscriptions / 25 results,25.08
+Held,9615,display link interval ending,active,145.3
+Held,9700,counter flush,art 25 lookup 50 new 25 search 1,
+Held,10213,display link interval ending,active,213.5
+Held,12981,display link interval ending,active,165.0
+Held,14683,rss,4 4,
+Held,14700,display link interval ending,active,150.0
+Held,14725,changed,,
+Held,14727,rss,25 21,
+Held,14800,counter flush,art 4 library 2 lookup 50 new 50 search 1,
+Held,14964,changed,,
+Held,15051,counter flush,art 21 lookup 25 new 25,
+Held,22393,tap,25,
+Held,22547,display link interval ending,active,162.5
+Held,22939,page handler,25,
+Held,22945,prefix,50,
+Held,23063,rss,4 0,
+Held,23064,rss,50 25,
+Held,23066,display link interval ending,active,150.1
+Held,23067,counter flush,art 25 lookup 75 new 25 old 25,
+Held,23347,changed,,
+Held,23468,display link interval ending,active,133.4
+Held,23518,double tap returned,,1124.6
+Held,23521,output after activation,"25 more results loaded, 50 results available",
+Held,23583,counter flush,art 25 lookup 50 new 25 old 25,
+Held,24044,speech,Fixture show 24,522.8
+Held,24571,speech,Fixture show 25,527.3
+Held,37523,move forward,Load 25 more results,519.8
+Held,37525,tap,50,
+Held,37669,display link interval ending,active,152.5
+Held,38155,page handler,50,
+Held,38160,prefix,75,
+Held,38246,rss,4 0,
+Held,38249,rss,75 25,
+Held,38250,display link interval ending,active,198.3
+Held,38250,counter flush,art 25 lookup 100 new 25 old 50,
+Held,38531,changed,,
+Held,38652,display link interval ending,active,134.1
+Held,38701,double tap returned,,1176.6
+Held,38702,output after activation,"25 more results loaded, 75 results available",
+Held,38766,counter flush,art 25 lookup 75 new 25 old 50,
+Held,39222,speech,Preview paging show,520.0
+Held,39732,speech,Fixture show 50,509.7
+Held,39767,scene,inactive,
+Held,39943,display link interval ending,inactive,193.5
+Held,40136,display link interval ending,inactive,193.1
+Held,40237,finish,300,
+Held,40322,display link interval ending,inactive,185.5
+Held,40322,counter flush,library 4 lookup 225 new 75 old 150 progress 1 save 2,
+Held,40466,display link interval ending,inactive,144.4
+Held,40913,activate returned,,26.9
+Held,41510,scene,background,
+Held,41972,scene,inactive,
+Held,42053,display link interval ending,inactive,1486.3
+Held,42053,counter flush,badge 1 library 2 libraryLoad 2,
+Held,42141,scene,active,
+Held,42283,display link interval ending,active,230.5
+Held,42957,speech,Fixture show 51,2044.4
+Held,43004,tree,true,
+Held,43528,speech,Fixture show 52,523.3
+Held,44052,speech,Fixture show 53,523.9
+Held,48580,speech,Fixture show 54,521.4
+Held,48643,settled,true,
+Held,50033,display link interval ending,active,382.0
+Held,50033,counter flush,art 75 library 2 lookup 150 new 50 old 100 search 1,
+Art,0,scene,inactive,
+Art,1331,seeded,,
+Art,1468,scene,active,
+Art,1574,counter flush,accessory 4 badge 2 indexRequest 1 library 10 libraryLoad 1 save 1,
+Art,1747,display link interval ending,active,177.2
+Art,1957,display link interval ending,active,209.8
+Art,1957,counter flush,accessory 3 art 8 badge 2 library 6 libraryLoad 1 save 3 underlyingRow 900,
+Art,2216,counter flush,library 2 underlyingRow 300,
+Art,3785,display link interval ending,active,118.4
+Art,3904,display link interval ending,active,118.9
+Art,4302,display link interval ending,active,200.8
+Art,5094,display link interval ending,active,325.2
+Art,5280,display link interval ending,active,186.5
+Art,5600,display link interval ending,active,181.2
+Art,6169,display link interval ending,active,102.9
+Art,6804,enter,,
+Art,7095,chart,,
+Art,7097,prefix,25,
+Art,7151,library index,300 subscriptions / 25 results,20.42
+Art,7153,display link interval ending,active,117.6
+Art,7237,counter flush,art 25 image 25 lookup 50 new 25 search 1,
+Art,7779,display link interval ending,active,229.8
+Art,10556,display link interval ending,active,173.4
+Art,12309,rss,4 4,
+Art,12316,display link interval ending,active,150.0
+Art,12316,counter flush,library 2 lookup 25 new 25 search 1 underlyingRow 300,
+Art,12352,changed,,
+Art,12353,rss,25 21,
+Art,12582,counter flush,art 4 image 4 lookup 25 new 25,
+Art,12595,changed,,
+Art,12832,counter flush,art 21 image 21 lookup 25 new 25,
+Art,20286,tap,25,
+Art,20485,display link interval ending,active,203.3
+Art,20918,page handler,25,
+Art,20921,prefix,50,
+Art,20986,rss,4 0,
+Art,21001,counter flush,art 25 image 25 lookup 75 new 25 old 25,
+Art,21103,rss,50 25,
+Art,21417,changed,,
+Art,21505,double tap returned,,1218.8
+Art,21508,output after activation,"25 more results loaded, 50 results available",
+Art,21522,counter flush,art 25 image 25 lookup 50 new 25 old 25,
+Art,22019,speech,Fixture show 24,511.4
+Art,22533,speech,Fixture show 25,513.1
+Art,35408,move forward,Load 25 more results,516.0
+Art,35411,tap,50,
+Art,35536,display link interval ending,active,121.2
+Art,35987,page handler,50,
+Art,35991,prefix,75,
+Art,36084,rss,4 0,
+Art,36098,display link interval ending,active,109.9
+Art,36098,counter flush,art 25 image 25 lookup 100 new 25 old 50,
+Art,36101,rss,75 25,
+Art,36389,changed,,
+Art,36515,display link interval ending,active,133.6
+Art,36533,double tap returned,,1122.5
+Art,36534,output after activation,"25 more results loaded, 75 results available",
+Art,36615,counter flush,art 25 image 25 lookup 75 new 25 old 50,
+Art,37052,speech,Preview paging show,518.1
+Art,37564,speech,Fixture show 50,511.6
+Art,50441,move forward,Load 25 more results,519.5
+Art,50444,tap,75,
+Art,50603,display link interval ending,active,155.8
+Art,51070,page handler,75,
+Art,51077,prefix,100,
+Art,51174,rss,4 0,
+Art,51208,double tap returned,,764.0
+Art,51209,rss,100 25,
+Art,51209,output after activation,"25 more results loaded, 100 results available",
+Art,51221,display link interval ending,active,150.1
+Art,51221,counter flush,art 25 image 25 lookup 125 new 25 old 75,
+Art,51488,changed,,
+Art,51614,display link interval ending,active,116.7
+Art,51723,speech,"Vertical scroll bar, 11 pages 73%",513.3
+Art,51748,counter flush,art 25 image 25 lookup 100 new 25 old 75,
+Art,54024,speech,"Vertical scroll bar, 11 pages 73%",2301.6
+Art,54541,speech,Fixture show 99,516.6
+Art,54567,scene,inactive,
+Art,54663,display link interval ending,inactive,115.8
+Art,54781,display link interval ending,inactive,117.7
+Art,55387,scene,background,
+Art,55634,activate returned,,26.8
+Art,55984,scene,inactive,
+Art,56057,display link interval ending,inactive,692.5
+Art,56122,scene,active,
+Art,56178,display link interval ending,active,121.2
+Art,56907,speech,All available results loaded,1273.2
+Art,56961,tree,true,
+Art,57479,speech,"Vertical scroll bar, 11 pages 100%",516.4
+Art,59780,speech,"Vertical scroll bar, 11 pages 100%",2300.8
+Art,62086,speech,"Vertical scroll bar, 11 pages 100%",2306.4
+Art,64388,speech,"Vertical scroll bar, 11 pages 100%",2301.5
+Art,70690,speech,"Vertical scroll bar, 11 pages 100%",2298.8
+Art,70741,settled,true,
+Art,70751,scene,inactive,
+Art,71590,scene,background,
+Art,72098,display link interval ending,background,516.4
+Art,82986,activate returned,,70.4
+Art,82990,scene,inactive,
+Art,83098,display link interval ending,inactive,116.5
+Art,83427,scene,active,
+Art,83499,speech,Settings,512.6
+Art,83557,tree,true,
+Art,84070,speech,Settings,512.1
+Art,84587,speech,Settings,517.0
+Art,85100,speech,"Vertical scroll bar, 11 pages 100%",513.1
+Art,87402,speech,"Vertical scroll bar, 11 pages 100%",2301.5
+Art,93710,speech,"Vertical scroll bar, 11 pages 100%",2303.5
+Art,93762,settled,true,
+Art,95214,display link interval ending,active,449.6
+Art,95214,counter flush,art 100 image 100 library 2 lookup 200 new 50 old 150 search 1 underlyingRow 582,
+Forward,0,scene,inactive,
+Forward,1300,seeded,,
+Forward,1412,scene,active,
+Forward,1540,counter flush,accessory 3 badge 4 indexRequest 1 library 8 libraryLoad 1 save 4,
+Forward,1856,display link interval ending,active,319.6
+Forward,1856,counter flush,art 8 library 4 libraryLoad 1 underlyingRow 600,
+Forward,2115,counter flush,library 2 underlyingRow 300,
+Forward,4059,display link interval ending,active,127.3
+Forward,4615,display link interval ending,active,215.0
+Forward,5401,display link interval ending,active,317.3
+Forward,5624,display link interval ending,active,188.3
+Forward,5882,display link interval ending,active,164.5
+Forward,6463,display link interval ending,active,112.3
+Forward,7074,enter,,
+Forward,7175,display link interval ending,active,109.5
+Forward,7373,chart,,
+Forward,7375,prefix,25,
+Forward,7432,library index,300 subscriptions / 25 results,22.49
+Forward,7433,display link interval ending,active,116.1
+Forward,7498,counter flush,art 25 lookup 50 new 25 search 1,
+Forward,8036,display link interval ending,active,204.1
+Forward,10818,display link interval ending,active,169.9
+Forward,12510,rss,4 4,
+Forward,12515,display link interval ending,active,150.0
+Forward,12515,counter flush,library 2 lookup 25 new 25 search 1 underlyingRow 300,
+Forward,12555,changed,,
+Forward,12557,rss,25 21,
+Forward,12766,counter flush,art 4 lookup 25 new 25,
+Forward,12795,changed,,
+Forward,13032,counter flush,art 21 lookup 25 new 25,
+Forward,20390,tap,25,
+Forward,20903,page handler,25,
+Forward,20908,prefix,50,
+Forward,20982,rss,4 0,
+Forward,20984,rss,50 25,
+Forward,21065,counter flush,art 25 lookup 75 new 25 old 25,
+Forward,21265,changed,,
+Forward,21350,counter flush,art 25 lookup 50 new 25 old 25,
+Forward,21434,double tap returned,,1043.3
+Forward,21948,speech,"Vertical scroll bar, 6 pages 41%",514.8
+Forward,24252,speech,"Vertical scroll bar, 6 pages 41%",2303.4
+Forward,24769,speech,Preview paging show,517.0
+Forward,24896,display link interval ending,active,131.4
+Forward,25032,display link interval ending,active,135.2
+Forward,25032,counter flush,art 50 library 2 lookup 100 new 50 old 50 search 1 underlyingRow 300,
+Library,0,scene,inactive,
+Library,1127,seeded,,
+Library,1437,scene,active,
+Library,2226,display link interval ending,active,476.0
+Library,2226,counter flush,art 18 library 6 libraryLoad 2,
+Library,2569,display link interval ending,active,165.0
+Library,4719,display link interval ending,active,234.5
+Library,9936,display link interval ending,active,231.3
+Library,12100,scene,inactive,
+Library,15988,scene,background,
+Library,16732,display link interval ending,background,762.7
+Library,18812,scene,inactive,
+Library,18914,display link interval ending,inactive,111.9
+Library,18921,activate returned,,142.1
+Library,19019,display link interval ending,inactive,100.0
+Library,19252,scene,active,
+Library,19344,display link interval ending,active,108.4
+Library,19690,speech,Settings,768.7
+Library,19754,tree,true,
+Library,22364,grace,,
+Library,22369,refreshStart,,
+Library,22571,display link interval ending,active,121.4
+Library,22571,counter flush,library 2 progress 1 save 1,
+Library,22836,counter flush,progress 108,
+Library,23086,counter flush,progress 114,
+Library,23249,finish,300,
+Library,23314,maintenanceEnd,,
+Library,23386,counter flush,badge 1 library 4 libraryLoad 1 progress 77 save 2,
+Library,24262,speech,Folders Button,507.5
+Library,24319,settled,true,
+Library,24325,scene,inactive,
+Library,24543,display link interval ending,inactive,139.8
+Library,25138,scene,background,
+Library,25611,display link interval ending,background,491.6
+Library,36456,activate returned,,34.1
+Library,36461,scene,inactive,
+Library,36564,display link interval ending,inactive,111.8
+Library,36669,display link interval ending,inactive,100.0
+Library,36904,scene,active,
+Library,36969,speech,Settings,513.4
+Library,37037,tree,true,
+Library,37147,display link interval ending,active,261.5
+Library,40067,grace,,
+Library,40152,maintenanceEnd,,
+Library,40253,counter flush,library 4 libraryLoad 1 save 1,
+Library,41560,speech,Folders Button,513.1
+Library,41613,settled,true,
+Library,42869,display link interval ending,active,248.4
+LibrarySmall,0,scene,inactive,
+LibrarySmall,507,seeded,,
+LibrarySmall,606,scene,active,
+LibrarySmall,746,counter flush,accessory 4 badge 2 indexRequest 1 library 10 libraryLoad 1 save 1,
+LibrarySmall,1066,display link interval ending,active,323.8
+LibrarySmall,1066,counter flush,accessory 2 art 5 badge 2 library 4 libraryLoad 1 save 3,
+LibrarySmall,1179,display link interval ending,active,112.9
+LibrarySmall,5735,scene,inactive,
+LibrarySmall,6550,scene,background,
+LibrarySmall,6852,activate returned,,25.8
+LibrarySmall,6902,display link interval ending,background,368.5
+LibrarySmall,6912,scene,inactive,
+LibrarySmall,7297,scene,active,
+LibrarySmall,7643,speech,Folders Button,791.2
+LibrarySmall,7720,tree,true,
+LibrarySmall,8240,speech,Refresh library Button,518.0
+LibrarySmall,8747,speech,Library Heading,506.8
+LibrarySmall,10440,grace,,
+LibrarySmall,10460,refreshStart,,
+LibrarySmall,10570,finish,5,
+LibrarySmall,10585,counter flush,library 4 progress 5 save 3,
+LibrarySmall,10593,maintenanceEnd,,
+LibrarySmall,10851,counter flush,badge 1 library 2 libraryLoad 1,
+LibrarySmall,13282,speech,Library options Button,525.1
+LibrarySmall,13359,settled,true,
+LibrarySmall,13364,scene,inactive,
+LibrarySmall,14168,scene,background,
+LibrarySmall,14441,display link interval ending,background,290.6
+LibrarySmall,25456,activate returned,,52.5
+LibrarySmall,25459,scene,inactive,
+LibrarySmall,25893,scene,active,
+LibrarySmall,25969,speech,Settings,513.5
+LibrarySmall,26051,tree,true,
+LibrarySmall,26064,display link interval ending,active,180.3
+LibrarySmall,26568,speech,Settings,515.8
+LibrarySmall,27092,speech,Folders Button,523.8
+LibrarySmall,29355,grace,,
+LibrarySmall,29389,maintenanceEnd,,
+LibrarySmall,29468,counter flush,library 4 libraryLoad 1 save 1,
+LibrarySmall,31619,speech,Refresh library Button,521.9
+LibrarySmall,31686,settled,true,
+LibrarySmall,32817,display link interval ending,active,131.8
+Warm,0,scene,inactive,
+Warm,1306,seeded,,
+Warm,1437,scene,active,
+Warm,1536,counter flush,accessory 3 badge 2 indexRequest 1 library 8 libraryLoad 1 save 1,
+Warm,1714,display link interval ending,active,182.4
+Warm,1852,display link interval ending,active,138.1
+Warm,1852,counter flush,art 8 badge 2 library 4 libraryLoad 1 save 3 underlyingRow 600,
+Warm,2111,counter flush,library 2 underlyingRow 300,
+Warm,3934,display link interval ending,active,172.8
+Warm,4477,display link interval ending,active,215.5
+Warm,5198,display link interval ending,active,242.2
+Warm,5499,display link interval ending,active,301.2
+Warm,5811,display link interval ending,active,164.5
+Warm,6379,display link interval ending,active,113.9
+Warm,7010,enter,,
+Warm,7302,chart,,
+Warm,7304,prefix,25,
+Warm,7357,library index,300 subscriptions / 25 results,20.17
+Warm,7359,display link interval ending,active,113.1
+Warm,7427,counter flush,art 25 lookup 50 new 25 search 1,
+Warm,9055,rss,4 4,
+Warm,9061,display link interval ending,active,150.0
+Warm,9061,counter flush,library 2 lookup 25 new 25 search 1 underlyingRow 300,
+Warm,9100,changed,,
+Warm,9101,rss,25 21,
+Warm,9327,counter flush,art 4 lookup 25 new 25,
+Warm,9337,changed,,
+Warm,9578,counter flush,art 21 lookup 25 new 25,
+Warm,11976,speech,Fiction Heading,520.7
+Warm,12484,speech,Top shows Heading,507.5
+Warm,12996,speech,Fixture show 0,512.1
+Warm,13028,scene,inactive,
+Warm,13142,display link interval ending,inactive,131.4
+Warm,13261,display link interval ending,inactive,118.5
+Warm,13865,scene,background,
+Warm,14105,activate returned,,29.0
+Warm,14261,display link interval ending,background,417.4
+Warm,14268,scene,inactive,
+Warm,14554,scene,active,
+Warm,15122,speech,Fiction Heading,1016.8
+Warm,15152,tree,true,
+Warm,15665,speech,Top shows Heading,511.1
+Warm,16179,speech,Fixture show 0,513.3
+Warm,16696,speech,Fixture show 1,517.0
+Warm,17211,speech,Fixture show 2,515.2
+Warm,17930,grace,,
+Warm,17943,refreshStart,,
+Warm,18243,display link interval ending,active,221.1
+Warm,18243,counter flush,library 4 lookup 75 new 75 progress 3 save 1 underlyingRow 792,
+Warm,18535,counter flush,library 6 lookup 125 new 117 progress 28 underlyingRow 1200,
+Warm,18794,counter flush,library 6 lookup 175 new 148 progress 30 underlyingRow 1200,
+Warm,19111,counter flush,library 6 lookup 150 new 117 progress 32 underlyingRow 1500,
+Warm,19377,counter flush,library 6 lookup 150 new 141 progress 32 underlyingRow 1200,
+Warm,19661,counter flush,library 6 lookup 150 new 122 progress 33 underlyingRow 1500,
+Warm,19911,counter flush,library 6 lookup 150 new 140 progress 31 underlyingRow 1200,
+Warm,20168,counter flush,library 6 lookup 150 new 139 progress 30 underlyingRow 1200,
+Warm,20491,counter flush,library 8 lookup 175 new 159 progress 32 underlyingRow 1800,
+Warm,20777,counter flush,library 6 lookup 175 new 155 progress 33 underlyingRow 1200,
+Warm,20955,finish,300,
+Warm,21014,maintenanceEnd,,
+Warm,21079,counter flush,badge 1 library 8 libraryLoad 1 lookup 100 new 90 progress 16 save 2 underlyingRow 1500,
+Warm,27736,speech,Fixture show 3,519.5
+Warm,27787,settled,true,
+Warm,29094,display link interval ending,active,299.4
+Warm,29094,counter flush,art 25 library 2 lookup 50 new 50 search 1 underlyingRow 300,
+Compare,0,scene,inactive,
+Compare,1208,seeded,,
+Compare,1316,scene,active,
+Compare,1388,counter flush,accessory 3 badge 2 indexRequest 1 library 8 libraryLoad 1 save 1,
+Compare,1755,display link interval ending,active,371.3
+Compare,1755,counter flush,art 8 badge 2 library 4 libraryLoad 1 save 3 underlyingRow 600,
+Compare,2015,counter flush,library 2 underlyingRow 300,
+Compare,3970,display link interval ending,active,122.0
+Compare,4079,display link interval ending,active,108.8
+Compare,4471,display link interval ending,active,188.3
+Compare,5181,display link interval ending,active,231.0
+Compare,5318,display link interval ending,active,137.0
+Compare,5507,display link interval ending,active,188.4
+Compare,5781,display link interval ending,active,164.2
+Compare,6381,display link interval ending,active,116.0
+Compare,7012,enter,,
+Compare,7304,chart,,
+Compare,7305,prefix,25,
+Compare,7354,library index,300 subscriptions / 25 results,19.08
+Compare,7355,display link interval ending,active,105.7
+Compare,7431,counter flush,art 25 lookup 50 new 25 search 1,
+Compare,8979,counter flush,library 2 search 1 underlyingRow 300,
+Compare,9026,rss,4 4,
+Compare,9069,changed,,
+Compare,9070,rss,25 21,
+Compare,9231,counter flush,art 4 lookup 50 new 50,
+Compare,9309,changed,,
+Compare,9481,counter flush,art 21 lookup 25 new 25,
+Compare,11815,speech,Fiction Heading,528.3
+Compare,12327,speech,Top shows Heading,511.5
+Compare,12842,speech,Fixture show 0,515.0
+Compare,12863,scene,inactive,
+Compare,13001,display link interval ending,inactive,153.5
+Compare,13244,display link interval ending,inactive,242.3
+Compare,13697,scene,background,
+Compare,14028,activate returned,,33.9
+Compare,14182,scene,inactive,
+Compare,14227,display link interval ending,inactive,546.2
+Compare,14469,scene,active,
+Compare,15043,speech,Fixture show 1,1014.9
+Compare,15072,tree,true,
+Compare,15580,speech,Fixture show 2,505.8
+Compare,16092,speech,Fixture show 3,512.2
+Compare,16605,speech,Fixture show 4,512.8
+Compare,17114,speech,Fixture show 5,508.8
+Compare,17893,grace,,
+Compare,17900,refreshStart,,
+Compare,17961,counter flush,library 2 save 1 underlyingRow 492,
+Compare,18087,display link interval ending,active,126.7
+Compare,18190,display link interval ending,active,102.3
+Compare,18215,counter flush,library 2 lookup 50 new 50 progress 9 underlyingRow 300,
+Compare,18465,counter flush,progress 165,
+Compare,18666,finish,300,
+Compare,18728,maintenanceEnd,,
+Compare,18801,display link interval ending,active,100.2
+Compare,18801,counter flush,badge 1 library 4 libraryLoad 1 progress 126 save 2 underlyingRow 600,
+Compare,27626,speech,Fixture show 6,511.9
+Compare,27667,settled,true,
+Compare,28825,display link interval ending,active,143.9
+Compare,28825,counter flush,library 2 search 1 underlyingRow 300,
+Compare,28948,display link interval ending,active,122.7
+Compare,29081,counter flush,art 25 lookup 50 new 50,
+Guarded,0,scene,inactive,
+Guarded,1372,seeded,,
+Guarded,1510,scene,active,
+Guarded,1624,counter flush,accessory 4 badge 2 indexRequest 1 library 10 libraryLoad 1 save 1,
+Guarded,1820,display link interval ending,active,199.7
+Guarded,1954,display link interval ending,active,133.8
+Guarded,1954,counter flush,accessory 3 art 8 badge 2 library 4 libraryLoad 1 save 3 underlyingRow 600,
+Guarded,2216,counter flush,library 2 underlyingRow 300,
+Guarded,3869,display link interval ending,active,137.0
+Guarded,4046,display link interval ending,active,113.6
+Guarded,4416,display link interval ending,active,215.1
+Guarded,5137,display link interval ending,active,252.0
+Guarded,5446,display link interval ending,active,308.2
+Guarded,5782,display link interval ending,active,180.9
+Guarded,6349,display link interval ending,active,113.4
+Guarded,6963,enter,,
+Guarded,7069,display link interval ending,active,102.9
+Guarded,7276,chart,,
+Guarded,7278,prefix,25,
+Guarded,7335,library index,300 subscriptions / 25 results,19.05
+Guarded,7336,display link interval ending,active,118.3
+Guarded,7416,counter flush,art 25 lookup 50 new 25 search 1,
+Guarded,9015,rss,4 4,
+Guarded,9016,display link interval ending,active,133.4
+Guarded,9016,counter flush,library 2 lookup 25 new 25 search 1 underlyingRow 300,
+Guarded,9060,changed,,
+Guarded,9061,rss,25 21,
+Guarded,9282,counter flush,art 4 lookup 25 new 25,
+Guarded,9302,changed,,
+Guarded,9532,counter flush,art 21 lookup 25 new 25,
+Guarded,12127,speech,Fiction Heading,523.5
+Guarded,12642,speech,Top shows Heading,515.4
+Guarded,13157,speech,Fixture show 0,515.4
+Guarded,13187,scene,inactive,
+Guarded,13293,display link interval ending,inactive,127.8
+Guarded,13416,display link interval ending,inactive,122.2
+Guarded,14023,scene,background,
+Guarded,14323,activate returned,,26.9
+Guarded,14487,display link interval ending,background,488.4
+Guarded,14495,scene,inactive,
+Guarded,14768,scene,active,
+Guarded,14828,display link interval ending,active,111.5
+Guarded,14930,display link interval ending,active,102.6
+Guarded,15488,speech,Fiction Heading,511.4
+Guarded,15519,tree,true,
+Guarded,16031,speech,Top shows Heading,509.2
+Guarded,16541,speech,Fixture show 0,509.7
+Guarded,17051,speech,Fixture show 1,510.1
+Guarded,17565,speech,Fixture show 2,514.0
+Guarded,18080,speech,Fixture show 3,515.2
+Guarded,18223,grace,,
+Guarded,18226,refreshStart,,
+Guarded,18475,display link interval ending,active,197.6
+Guarded,18475,counter flush,library 4 lookup 50 new 50 progress 2 save 1 underlyingRow 728,
+Guarded,18650,speech,Fixture show 4,569.9
+Guarded,18732,counter flush,lookup 25 new 25 progress 78,
+Guarded,18999,counter flush,progress 208,
+Guarded,19018,finish,300,
+Guarded,19082,maintenanceEnd,,
+Guarded,19163,speech,Fixture show 5,512.5
+Guarded,19249,counter flush,badge 1 library 4 libraryLoad 1 progress 12 save 2 underlyingRow 600,
+Guarded,19671,speech,Fixture show 6,508.4
+Guarded,20187,speech,Fixture show 7,515.7
+Guarded,20700,speech,Fixture show 8,513.3
+Guarded,21212,speech,Fixture show 9,511.9
+Guarded,21728,speech,Fixture show 10,516.1
+Guarded,22245,speech,Fixture show 11,516.4
+Guarded,22758,speech,Fixture show 12,512.9
+Guarded,23270,speech,Fixture show 13,511.7
+Guarded,23778,speech,Fixture show 14,508.6
+Guarded,24294,speech,Fixture show 15,515.7
+Guarded,24342,settled,true,
+Guarded,25504,display link interval ending,active,154.6
+Guarded,25504,counter flush,library 2 search 1 underlyingRow 300,
+Guarded,25616,display link interval ending,active,112.1
+Guarded,25766,counter flush,art 25 lookup 50 new 50,
+Moving,0,scene,inactive,
+Moving,1285,seeded,,
+Moving,1395,scene,active,
+Moving,1480,counter flush,accessory 3 badge 2 indexRequest 1 library 10 libraryLoad 1 save 1,
+Moving,1797,display link interval ending,active,256.3
+Moving,1797,counter flush,art 8 badge 2 library 4 libraryLoad 1 save 3 underlyingRow 600,
+Moving,1908,display link interval ending,active,110.7
+Moving,2054,counter flush,library 4 underlyingRow 600,
+Moving,4079,display link interval ending,active,125.3
+Moving,4195,display link interval ending,active,115.4
+Moving,4317,display link interval ending,active,113.5
+Moving,4621,display link interval ending,active,215.6
+Moving,5396,display link interval ending,active,297.8
+Moving,5577,display link interval ending,active,180.4
+Moving,5887,display link interval ending,active,164.4
+Moving,6487,display link interval ending,active,116.6
+Moving,7110,enter,,
+Moving,7214,display link interval ending,active,109.7
+Moving,7419,chart,,
+Moving,7421,prefix,25,
+Moving,7478,library index,300 subscriptions / 25 results,20.93
+Moving,7479,display link interval ending,active,123.0
+Moving,7554,counter flush,art 25 lookup 50 new 25 search 1,
+Moving,9175,rss,4 4,
+Moving,9187,display link interval ending,active,149.7
+Moving,9187,counter flush,library 2 lookup 25 new 25 search 1 underlyingRow 300,
+Moving,9220,changed,,
+Moving,9243,rss,25 21,
+Moving,9438,counter flush,art 4 lookup 25 new 25,
+Moving,9483,changed,,
+Moving,9688,counter flush,art 21 lookup 25 new 25,
+Moving,12088,speech,Fiction Heading,525.2
+Moving,12604,speech,Top shows Heading,516.0
+Moving,13122,speech,Fixture show 0,517.2
+Moving,13149,scene,inactive,
+Moving,13246,display link interval ending,inactive,108.7
+Moving,13354,display link interval ending,inactive,108.0
+Moving,13979,scene,background,
+Moving,14273,activate returned,,27.7
+Moving,14410,display link interval ending,background,456.5
+Moving,14419,scene,inactive,
+Moving,14527,display link interval ending,inactive,102.0
+Moving,14721,scene,active,
+Moving,15437,speech,Fiction Heading,511.4
+Moving,15476,tree,true,
+Moving,15993,speech,Top shows Heading,514.1
+Moving,16514,speech,Fixture show 0,520.9
+Moving,17030,speech,Fixture show 1,515.9
+Moving,17544,speech,Fixture show 2,513.3
+Moving,17809,grace,,
+Moving,17819,refreshStart,,
+Moving,17876,counter flush,library 2 save 1 underlyingRow 364,
+Moving,18053,speech,Fixture show 3,509.5
+Moving,18074,display link interval ending,active,197.7
+Moving,18194,counter flush,library 4 lookup 100 new 100 progress 9 underlyingRow 600,
+Moving,18489,counter flush,library 6 lookup 175 new 163 progress 40 underlyingRow 1200,
+Moving,18564,speech,Fixture show 4,510.8
+Moving,18754,counter flush,library 6 lookup 150 new 142 progress 27 underlyingRow 1200,
+Moving,19025,counter flush,library 6 lookup 150 new 141 progress 33 underlyingRow 1200,
+Moving,19073,speech,Fixture show 5,508.7
+Moving,19306,counter flush,library 6 lookup 150 new 141 progress 30 underlyingRow 1200,
+Moving,19565,counter flush,library 6 lookup 125 new 116 progress 22 underlyingRow 1500,
+Moving,19584,speech,Fixture show 6,511.7
+Moving,19868,counter flush,library 6 lookup 150 new 142 progress 30 underlyingRow 1200,
+Moving,20097,speech,Fixture show 7,512.1
+Moving,20162,counter flush,library 6 lookup 150 new 119 progress 30 underlyingRow 1500,
+Moving,20446,counter flush,library 6 lookup 150 new 144 progress 30 underlyingRow 1200,
+Moving,20607,speech,Fixture show 8,510.2
+Moving,20705,counter flush,library 6 lookup 175 new 167 progress 32 underlyingRow 900,
+Moving,20807,display link interval ending,active,101.6
+Moving,20909,finish,300,
+Moving,20920,maintenanceEnd,,
+Moving,20987,counter flush,badge 1 library 6 libraryLoad 1 lookup 100 new 100 progress 17 save 2 underlyingRow 900,
+Moving,21119,speech,Fixture show 9,512.2
+Moving,21634,speech,Fixture show 10,515.4
+Moving,22156,speech,Fixture show 11,521.2
+Moving,22667,speech,Fixture show 12,511.1
+Moving,23182,speech,Fixture show 13,514.8
+Moving,23699,speech,Fixture show 14,517.3
+Moving,24214,speech,Fixture show 15,514.6
+Moving,24262,settled,true,
+Moving,25419,display link interval ending,active,148.7
+Moving,25419,counter flush,library 2 search 1 underlyingRow 300,
+Moving,25537,display link interval ending,active,118.0
+Moving,25671,counter flush,art 25 lookup 50 new 50,
+Offscreen,0,scene,inactive,
+Offscreen,1115,seeded,,
+Offscreen,1382,scene,active,
+Offscreen,2113,counter flush,accessory 3 art 18 badge 4 indexRequest 1 library 12 libraryLoad 2 save 4,
+Offscreen,2257,display link interval ending,active,143.6
+Offscreen,2453,display link interval ending,active,161.2
+Offscreen,4622,display link interval ending,active,215.1
+Offscreen,9974,display link interval ending,active,184.0
+Offscreen,10873,display link interval ending,active,410.6
+Offscreen,11091,display link interval ending,active,217.1
+Offscreen,11289,display link interval ending,active,198.5
+Offscreen,11589,display link interval ending,active,197.8
+Offscreen,12149,display link interval ending,active,109.0
+Offscreen,12761,enter,,
+Offscreen,13048,chart,,
+Offscreen,13050,prefix,25,
+Offscreen,13104,library index,300 subscriptions / 25 results,20.65
+Offscreen,13105,display link interval ending,active,114.5
+Offscreen,13206,counter flush,art 25 lookup 50 new 25 search 1,
+Offscreen,13689,display link interval ending,active,183.3
+Offscreen,14883,display link interval ending,active,177.6
+Offscreen,16112,display link interval ending,active,220.7
+Offscreen,18858,display link interval ending,active,184.9
+Offscreen,20012,display link interval ending,active,156.0
+Offscreen,21182,display link interval ending,active,160.0
+Offscreen,23324,rss,4 4,
+Offscreen,23339,display link interval ending,active,216.7
+Offscreen,23339,counter flush,library 2 lookup 25 new 25 search 1,
+Offscreen,23365,changed,,
+Offscreen,23367,rss,25 21,
+Offscreen,23604,changed,,
+Offscreen,23606,counter flush,art 4 lookup 25 new 25,
+Offscreen,23856,counter flush,art 21 lookup 25 new 25,
+Offscreen,25768,display link interval ending,active,126.9
+Offscreen,31095,tap,25,
+Offscreen,31593,page handler,25,
+Offscreen,31596,prefix,50,
+Offscreen,31657,rss,4 0,
+Offscreen,31659,rss,50 25,
+Offscreen,31739,counter flush,art 25 lookup 75 new 25 old 25,
+Offscreen,31943,changed,,
+Offscreen,32023,counter flush,art 25 lookup 50 new 25 old 25,
+Offscreen,32107,double tap returned,,1012.0
+Offscreen,32108,output after activation,"25 more results loaded, 50 results available",
+Offscreen,32193,query,true,
+Offscreen,32468,display link interval ending,active,278.8
+Offscreen,33794,display link interval ending,active,321.6
+Offscreen,35121,tap,50,
+Offscreen,35122,display link interval ending,active,315.8
+Offscreen,35406,display link interval ending,active,283.3
+Offscreen,36722,display link interval ending,active,316.6
+Offscreen,38209,display link interval ending,active,469.1
+vo,0,scene,inactive,
+vo,1180,seeded,,
+vo,1261,scene,active,
+vo,2137,counter flush,accessory 3 art 18 badge 4 indexRequest 1 library 12 libraryLoad 2 save 4,
+vo,2444,display link interval ending,active,247.0
+vo,4369,display link interval ending,active,100.4
+vo,4635,display link interval ending,active,266.1
+vo,9669,display link interval ending,active,100.5
+vo,9952,display link interval ending,active,198.6
+vo,10527,display link interval ending,active,308.4
+vo,11336,display link interval ending,active,741.4
+vo,11818,display link interval ending,active,312.9
+vo,12352,display link interval ending,active,133.3
+vo,12997,enter,,
+vo,13126,display link interval ending,active,139.5
+vo,13397,chart,,
+vo,13400,prefix,25,
+vo,13496,library index,300 subscriptions / 25 results,33.57
+vo,13499,display link interval ending,active,209.8
+vo,13602,display link interval ending,active,103.3
+vo,13752,counter flush,art 25 lookup 50 new 25,
+vo,14096,display link interval ending,active,244.3
+vo,16974,display link interval ending,active,222.3
+vo,18343,display link interval ending,active,108.0
+vo,19311,rss,4 4,
+vo,19318,display link interval ending,active,800.0
+vo,19318,counter flush,library 2 lookup 25 new 25 search 1,
+vo,19352,changed,,
+vo,19377,rss,25 21,
+vo,19570,counter flush,art 4 lookup 25 new 25,
+vo,19617,changed,,
+vo,19820,counter flush,art 21 lookup 25 new 25,
+vo,26440,tap,25,
+vo,26552,display link interval ending,active,117.0
+vo,26991,page handler,25,
+vo,26996,prefix,50,
+vo,27078,rss,4 0,
+vo,27081,rss,50 25,
+vo,27087,counter flush,art 25 lookup 75 new 25 old 25,
+vo,27366,changed,,
+vo,27521,display link interval ending,active,167.2
+vo,27538,double tap returned,,1098.1
+vo,27539,output after activation,"25 more results loaded, 50 results available",
+vo,27634,display link interval ending,active,113.2
+vo,27634,counter flush,art 25 lookup 50 new 25 old 25,
+vo,27639,query,true,
+vo,28161,move forward,"Vertical scroll bar, 6 pages 41%",521.4
+vo,30494,move forward,"Vertical scroll bar, 6 pages 41%",2332.8
+vo,32802,move forward,"Vertical scroll bar, 6 pages 41%",2308.0
+vo,35130,move forward,"Vertical scroll bar, 6 pages 41%",2328.0
+vo,37450,move forward,"Vertical scroll bar, 6 pages 41%",2319.4
+vo,39793,move forward,"Vertical scroll bar, 6 pages 41%",2343.3
+vo,42124,move forward,"Vertical scroll bar, 6 pages 41%",2331.0
+vo,44449,move forward,"Vertical scroll bar, 6 pages 41%",2324.9
+vo,46776,move forward,"Vertical scroll bar, 6 pages 41%",2326.8
+vo,49108,move forward,"Vertical scroll bar, 6 pages 41%",2331.8
+vo,51440,move forward,"Vertical scroll bar, 6 pages 41%",2331.5
+vo,53769,move forward,"Vertical scroll bar, 6 pages 41%",2329.2
+vo,56094,move forward,"Vertical scroll bar, 6 pages 41%",2324.5
+vo,58398,move forward,"Vertical scroll bar, 6 pages 41%",2304.0
+vo,60722,move forward,"Vertical scroll bar, 6 pages 41%",2323.8
+vo,63040,move forward,"Vertical scroll bar, 6 pages 41%",2317.8
+vo,65350,move forward,"Vertical scroll bar, 6 pages 41%",2309.9
+vo,67670,move forward,"Vertical scroll bar, 6 pages 41%",2320.4
+vo,69972,move forward,"Vertical scroll bar, 6 pages 41%",2301.8
+vo,72287,move forward,"Vertical scroll bar, 6 pages 41%",2314.9
+vo,74586,move forward,"Vertical scroll bar, 6 pages 41%",2298.7
+vo,74868,display link interval ending,active,116.7
+vo,75316,display link interval ending,active,314.1
+vo,76898,move forward,"Vertical scroll bar, 6 pages 41%",2312.3
+vo,79202,move forward,"Vertical scroll bar, 6 pages 41%",2303.9
+vo,81523,move forward,"Vertical scroll bar, 6 pages 41%",2320.7
+vo,83957,move forward,"Vertical scroll bar, 6 pages 41%",2434.5
+vo,86278,move forward,"Vertical scroll bar, 6 pages 41%",2320.2
+vo,88609,move forward,"Vertical scroll bar, 6 pages 41%",2331.5
+vo,90931,move forward,"Vertical scroll bar, 6 pages 41%",2321.4
+vo,93244,move forward,"Vertical scroll bar, 6 pages 41%",2313.2
+vo,95579,move forward,"Vertical scroll bar, 6 pages 41%",2334.7
+vo,95669,display link interval ending,active,450.0
+vo,97906,move forward,"Vertical scroll bar, 6 pages 41%",2326.9
+vo,100222,move forward,"Vertical scroll bar, 6 pages 41%",2316.1
+vo,102531,move forward,"Vertical scroll bar, 6 pages 41%",2309.4
+vo,104845,move forward,"Vertical scroll bar, 6 pages 41%",2313.7
+vo,107158,move forward,"Vertical scroll bar, 6 pages 41%",2312.6
+vo,109492,move forward,"Vertical scroll bar, 6 pages 41%",2334.0
+vo,109497,tap,50,
+vo,110152,display link interval ending,active,633.3
+vo,111869,display link interval ending,active,716.9
+vo,113302,display link interval ending,active,415.1
+vo,113485,display link interval ending,active,183.3
+Wheel,0,scene,inactive,
+Wheel,696,seeded,,
+Wheel,1098,scene,active,
+Wheel,1941,counter flush,accessory 6 art 5 badge 4 indexRequest 1 library 14 libraryLoad 2 save 4,
+Wheel,2063,display link interval ending,active,122.1
+Wheel,2226,display link interval ending,active,129.9
+Wheel,4339,display link interval ending,active,127.6
+Wheel,9773,display link interval ending,active,198.7
+Wheel,10583,display link interval ending,active,357.5
+Wheel,10807,display link interval ending,active,182.4
+Wheel,11239,display link interval ending,active,280.8
+Wheel,11807,display link interval ending,active,117.0
+Wheel,12462,enter,,
+Wheel,12558,display link interval ending,active,102.1
+Wheel,12788,chart,,
+Wheel,12791,prefix,25,
+Wheel,12855,library index,5 subscriptions / 25 results,18.13
+Wheel,12857,display link interval ending,active,132.0
+Wheel,13123,counter flush,art 25 lookup 50 new 25,
+Wheel,13440,display link interval ending,active,200.4
+Wheel,16230,display link interval ending,active,173.5
+Wheel,18009,rss,4 4,
+Wheel,18052,changed,,
+Wheel,18053,rss,25 21,
+Wheel,18139,counter flush,art 4 library 2 lookup 50 new 50 search 1,
+Wheel,18286,changed,,
+Wheel,18406,counter flush,art 21 lookup 25 new 25,
+Wheel,26225,tap,25,
+Wheel,26776,page handler,25,
+Wheel,26779,prefix,50,
+Wheel,26845,rss,4 0,
+Wheel,26856,counter flush,art 25 lookup 75 new 25 old 25,
+Wheel,26857,rss,50 25,
+Wheel,27139,changed,,
+Wheel,27223,display link interval ending,active,100.2
+Wheel,27294,double tap returned,,1069.0
+Wheel,27297,output after activation,"25 more results loaded, 50 results available",
+Wheel,27373,counter flush,art 25 lookup 50 new 25 old 25,
+Wheel,27822,speech,Fixture show 24,524.7
+Wheel,28336,speech,Fixture show 25,514.0
+Wheel,28424,display link interval ending,active,101.6
+Wheel,28430,query,true,
+Wheel,28759,display link interval ending,active,334.5
+setup,0,scene,inactive,
+setup,1109,seeded,,
+setup,1188,scene,active,
+setup,2116,display link interval ending,active,566.7
+setup,2116,counter flush,art 8 library 6 libraryLoad 2,
+setup,4322,display link interval ending,active,135.1
+setup,4671,display link interval ending,active,256.8
+setup,13725,display link interval ending,active,188.0
+setup,14904,display link interval ending,active,165.1
+setup,16217,display link interval ending,active,311.6
