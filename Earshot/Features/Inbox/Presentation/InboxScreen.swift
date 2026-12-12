@@ -181,7 +181,11 @@ struct InboxScreen: View {
                     if selection.isSelecting && ScreenshotHarness.isSeeding &&
                         CommandLine.arguments.contains("-inboxSelectionRefreshTest") {
                         Button("Simulate Inbox update") {
-                            if let episode = visible.first(where: { selection.isSelected($0.persistentModelID) }) {
+                            if CommandLine.arguments.contains("-emptyInboxSelection") {
+                                for episode in visible { episode.inboxDismissed = true }
+                                try? context.save()
+                                NotificationCenter.default.post(name: .earshotInboxDidChange, object: nil)
+                            } else if let episode = visible.first(where: { selection.isSelected($0.persistentModelID) }) {
                                 InboxRepository(context: context).dismiss(episode)
                             }
                         }
