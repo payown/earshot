@@ -581,8 +581,9 @@ final class WatchLibrary {
     }
 
     var inbox: [WatchEpisode] {
-        episodes.filter { episode in
-            !episode.isPlayed && !episode.inboxDismissed && podcasts.contains { $0.feedURL == episode.feedURL }
+        let followed = Set(podcasts.map(\.feedURL))
+        return episodes.filter { episode in
+            !episode.isPlayed && !episode.inboxDismissed && followed.contains(episode.feedURL)
         }
     }
 

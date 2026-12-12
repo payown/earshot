@@ -396,3 +396,39 @@ extension WatchCloudSyncTests {
         }
     }
 }
+
+extension WatchCloudSyncTests {
+    func testSubscriptionTitlesRespectAliasesAndNewerLocalEdits() throws {
+        let library = try WatchLibrary(inMemory: true)
+        let cloud = try WatchCloudSync(library: library, inMemory: true, deviceID: "watch")
+        let episode = makeEpisode()
+        episode.inboxDismissed = false
+        let local = WatchPodcast(feedURL: episode.feedURL, title: "Local")
+        local.modifiedAt = Date(timeIntervalSince1970: 150)
+        let other = WatchEpisode(feedURL: "https://example.com/Feed", guid: episode.guid,
+                                 title: "Other", podcastTitle: "Orphan", audioURL: episode.audioURL)
+        other.inboxDismissed = false
+        library.context.insert(local)
+        library.context.insert(episode)
+        library.context.insert(other)
+        try library.context.save()
+        library.reload()
+        let row = CloudPodcastProjection()
+        row.feedURL = "https://EXAMPLE.COM:443/feed#fragment"
+        row.title = "Remote"
+        row.modifiedAt = Date(timeIntervalSince1970: 100)
+        try cloud.insertForTesting(row)
+        cloud.reconcile()
+        XCTAssertNil(cloud.lastError)
+        XCTAssertEqual(episode.podcastTitle, "Local")
+        XCTAssertEqual(other.podcastTitle, "Orphan")
+        XCTAssertEqual(library.inbox.map(\.identity), [episode.identity])
+        row.modifiedAt = Date(timeIntervalSince1970: 200)
+        try row.modelContext?.save()
+        cloud.reconcile()
+        XCTAssertNil(cloud.lastError)
+        XCTAssertEqual(episode.podcastTitle, "Remote")
+        XCTAssertEqual(other.podcastTitle, "Orphan")
+        XCTAssertEqual(library.podcasts.count, 1)
+    }
+}
