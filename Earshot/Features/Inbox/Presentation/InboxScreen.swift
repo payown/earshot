@@ -818,8 +818,15 @@ struct InboxScreen: View {
     }
 
     static func markSelectedPlayed(_ episodes: [Episode], using repository: InboxRepository) -> String {
-        for episode in episodes { repository.markPlayed(episode) }
-        return "Marked \(EpisodeBatchLabel.episodePhrase(episodes.count)) as played"
+        var saved = 0
+        for episode in episodes {
+            if repository.markPlayed(episode) { saved += 1 }
+        }
+        guard saved > 0 else { return "No episodes were marked as played. Please try again." }
+        let total = EpisodeBatchLabel.episodePhrase(episodes.count)
+        guard saved != episodes.count else { return "Marked \(total) as played" }
+        let failed = EpisodeBatchLabel.episodePhrase(episodes.count - saved)
+        return "Marked \(saved) of \(total) as played. \(failed) could not be saved."
     }
 
     private func clearInbox(_ episodes: [Episode]) {

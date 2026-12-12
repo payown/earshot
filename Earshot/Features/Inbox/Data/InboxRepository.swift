@@ -394,25 +394,86 @@ final class InboxRepository {
     /// drops it from the membership filter, but also setting `inboxDismissed`
     /// makes the removal sticky, so later marking it unplayed can't resurface a
     /// finished episode. Idempotent.
-    func markPlayed(_ episode: Episode) {
+    @discardableResult
+    func markPlayed(_ episode: Episode) -> Bool {
+        guard episode.modelContext === context, !episode.isDeleted else { return false }
         let queue = QueueRepository(context: context)
         let queueChanged: Bool
+        // A failed selection write must never roll back unrelated pending edits.
+        // Establish a clean boundary before touching Queue or Played state.
+        if context.hasChanges {
+            do {
+                try ListeningPlacesEventJournal.stageCurrentLocalMutationsBeforeSave(in: context)
+                try context.save()
+            } catch {
+                AppLog.data.error("Could not save pending edits before marking played")
+                return false
+            }
+        }
+        guard episode.modelContext === context, !episode.isDeleted else { return false }
         do {
             queueChanged = try queue.stageManualPlayedQueuePolicy(for: [episode])
         } catch {
+            if context.hasChanges { context.rollback() }
             AppLog.data.error("Could not inspect Queue before marking played: \(error.localizedDescription, privacy: .public)")
-            return
+            return false
         }
+        let attempt = episode.downloadAttemptID
+        let path = episode.downloadPath
+        let status = episode.downloadStatus
         episode.isPlayed = true
         episode.inboxDismissed = true
-        // Auto-delete the download once played, when the user opted in (#downloads).
-        DownloadCleanup.removeDownloadAfterPlayedIfEnabled(episode, in: context)
-        if save(
+        guard save(
             changedEpisodes: [episode],
             playedChangedExplicitly: true,
             inboxDismissedChangedExplicitly: true
-        ), queueChanged {
-            queue.postCommittedCatalogQueueChange()
+        ) else { return false }
+        if queueChanged { queue.postCommittedCatalogQueueChange() }
+        if status != .none || path != nil {
+            cleanupPlayedDownload(episode, attempt: attempt, status: status, path: path)
+        }
+        return true
+    }
+
+    private func cleanupPlayedDownload(_ episode: Episode, attempt: String?, status: DownloadStatus, path: String?) {
+        guard episode.modelContext === context, !episode.isDeleted, episode.isPlayed,
+              episode.downloadAttemptID == attempt, episode.downloadStatus == status, episode.downloadPath == path,
+              DownloadCleanup.deleteAfterPlayedEnabled(context) else { return }
+        let local = ModelContext(context.container)
+        local.autosaveEnabled = false
+        do {
+            if status == .downloading, attempt == nil, LocalStateStore.key(for: episode) == nil { return }
+            if let feed = episode.podcast?.feedURL {
+                let setting = SettingsKey.keepDownloadUntilRemoved(feedURL: feed, guid: episode.guid)
+                let kept = try LocalAppSettingIdentity.rows(for: setting, in: local).first?.value
+                    ?? AppSettingIdentity.valueThrowing(for: setting, in: local)
+                guard !(kept.map { ($0 as NSString).boolValue } ?? false) else { return }
+            }
+            if let key = LocalStateStore.key(for: episode) {
+                let rows = try LocalStateStore.episodeRowsThrowing(for: key, in: local)
+                guard !rows.isEmpty, rows.allSatisfy({
+                    $0.downloadAttemptID == attempt && $0.downloadPath == path && $0.downloadStatus == status
+                }) else { return }
+                for row in rows {
+                    if row.volumeBoost == nil { local.delete(row) }
+                    else {
+                        row.downloadPath = nil
+                        row.downloadStatus = .none
+                        row.downloadAttemptID = nil
+                    }
+                }
+                try local.save()
+            }
+            if status == .downloading {
+                let identity = DownloadTaskKey.key(feedURL: episode.podcast?.feedURL, guid: episode.guid)
+                DownloadManager.cancelDownload(identityKey: identity, attemptID: attempt)
+            }
+            episode.downloadAttemptID = nil
+            episode.downloadPath = nil
+            episode.downloadStatus = .none
+            try DownloadPaths.removeIfUnshared(storedValue: path, excluding: [], in: ModelContext(context.container))
+        } catch {
+            AppLog.data.error("Could not finish post-commit Inbox download cleanup")
         }
     }
 
@@ -481,6 +542,7 @@ final class InboxRepository {
             )
             return true
         } catch {
+            context.processPendingChanges()
             context.rollback()
             AppLog.data.error("Inbox save failed: \(error.localizedDescription, privacy: .public)")
             return false

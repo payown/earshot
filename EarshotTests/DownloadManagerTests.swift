@@ -2846,3 +2846,31 @@ extension DownloadManagerTests {
         XCTAssertEqual(try reader.fetchCount(FetchDescriptor<ListeningSession>()), 1)
     }
 }
+
+extension DownloadManagerTests {
+    func testInboxCommitPrecedesCleanupAndProtectsSharedFile() throws {
+        let context = TestStore.freshContext()
+        AppSettingsStore(context: context).setBool(true, for: SettingsKey.deleteDownloadAfterPlayed)
+        let name = "inbox-\(UUID()).mp3"
+        let file = try plantDownloadFile(named: name)
+        let items = ["one", "two"].map {
+            Episode(guid: $0, title: $0, audioURL: "https://example.test/test",
+                    downloadStatus: .downloaded, downloadPath: name)
+        }
+        try persistLocalDownloadState(for: items, in: context)
+        context.insert(QueueItem(episode: items[0], position: 0))
+        try context.save()
+        let repo = InboxRepository(context: context)
+        repo.beforeSave = { throw CocoaError(.fileWriteUnknown) }
+        XCTAssertFalse(repo.markPlayed(items[0]))
+        let reader = ModelContext(context.container)
+        XCTAssertEqual(QueueRepository(context: reader).queue().first?.guid, "one")
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<LocalEpisodeState>()), 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        repo.beforeSave = nil
+        XCTAssertTrue(repo.markPlayed(items[0]))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(repo.markPlayed(items[1]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+}
