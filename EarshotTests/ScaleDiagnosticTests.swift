@@ -162,10 +162,17 @@ extension ScaleDiagnosticTests {
             let start = ProcessInfo.processInfo.systemUptime
             let outcome = await service.importOPML(opml)
             let middle = ProcessInfo.processInfo.systemUptime
-            _ = await repo.refreshAll()
+            let report = await repo.refreshAllReport()
             let end = ProcessInfo.processInfo.systemUptime
             XCTAssertEqual(outcome.importedCount, 50)
+            XCTAssertEqual(report.succeeded, 50)
+            XCTAssertEqual(report.failed, 0)
             XCTAssertEqual(try context.fetchCount(FetchDescriptor<Episode>()), 500)
+            let batch = try context.fetch(FetchDescriptor<Episode>(sortBy: [SortDescriptor(\.guid)]))
+            let queue = QueueRepository(context: context)
+            let bulk = measureMs { queue.add(batch) }
+            XCTAssertEqual(queue.queue().map(\.guid), batch.map(\.guid))
+            print("BULK_AUDIT \(bulk)")
             print("IMPORT_AUDIT import=\((middle-start)*1000) refresh=\((end-middle)*1000)")
         }
     }
@@ -175,6 +182,7 @@ extension ScaleDiagnosticTests {
         let store = try ModelContainerFactory.makeInMemory()
         let context = store.mainContext
         context.autosaveEnabled = false
+        let legacy = ProcessInfo.processInfo.environment["EARSHOT_LEGACY_SORT"] == "1"
         let folder = PodcastFolder(name: "News")
         context.insert(folder)
         var shows: [Podcast] = []
@@ -215,7 +223,9 @@ extension ScaleDiagnosticTests {
             for _ in 0..<5 {
                 var sorted: [Podcast] = []
                 let sort = measureMs {
-                    sorted = input.sorted { LibrarySort.titlesInOrder($0.displayName, $1.displayName) }
+                    sorted = legacy
+                        ? input.sorted { LibrarySort.titlesInOrder($0.displayName, $1.displayName) }
+                        : LibrarySort.alphabetical(input) { $0.displayName }
                 }
                 XCTAssertEqual(sorted.count, count)
                 let start = ProcessInfo.processInfo.systemUptime
@@ -230,5 +240,53 @@ extension ScaleDiagnosticTests {
                 print("MIXED_AUDIT \(count) \(sort) \(elapsed) \(queueMS) \(episodes) \(search) \(Self.residentMemoryMB())")
             }
         }
+    }
+}
+
+extension ScaleDiagnosticTests {
+    func testLibrarySortMetrics() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
+        let shows = (0..<1_000).map {
+            Podcast(feedURL: "https://audit.test/\($0)", title: "The " + Self.title(for: $0 * 37))
+        }
+        let legacy = ProcessInfo.processInfo.environment["EARSHOT_LEGACY_SORT"] == "1"
+        measure(metrics: [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric(), XCTStorageMetric()]) {
+            let sorted = legacy
+                ? shows.sorted { LibrarySort.titlesInOrder($0.displayName, $1.displayName) }
+                : LibrarySort.alphabetical(shows) { $0.displayName }
+            XCTAssertEqual(sorted.count, shows.count)
+        }
+    }
+}
+
+private struct InterruptedAuditFeed: FeedFetching {
+    func fetch(_ urlString: String) async throws -> ParsedFeed {
+        throw URLError(urlString.hasSuffix("0") ? .notConnectedToInternet : .networkConnectionLost)
+    }
+}
+
+extension ScaleDiagnosticTests {
+    func testOfflineAndInterruptedRefreshPreserveQueueAndProgress() async throws {
+        let store = try ModelContainerFactory.makeInMemory()
+        let context = store.mainContext
+        for index in 0..<2 {
+            let show = Podcast(feedURL: "https://audit.test/\(index)", title: "Show \(index)")
+            let item = Episode(guid: "\(index)", title: "Story", audioURL: "https://audit.test/\(index).mp3",
+                               status: .inQueue, positionSeconds: 45, inboxDismissed: true)
+            context.insert(show)
+            item.podcast = show
+            context.insert(item)
+            context.insert(QueueItem(episode: item, position: index))
+        }
+        try context.save()
+        let repo = SubscriptionRepository(context: context, feed: InterruptedAuditFeed())
+        let report = await repo.refreshAllReport()
+        XCTAssertEqual(report.failed, 2)
+        XCTAssertEqual(report.durableInsertions, 0)
+        let reader = ModelContext(store)
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<Episode>()), 2)
+        let queued = QueueRepository(context: reader).queue()
+        XCTAssertEqual(queued.map(\.guid), ["0", "1"])
+        XCTAssertTrue(queued.allSatisfy { $0.inboxDismissed && $0.positionSeconds == 45 })
     }
 }

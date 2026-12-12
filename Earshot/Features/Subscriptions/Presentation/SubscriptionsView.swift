@@ -129,7 +129,7 @@ struct SubscriptionsView: View {
     private var sortedPodcasts: [Podcast] {
         switch settings.librarySortOrder {
         case .alphabetical:
-            return podcasts.sorted { LibrarySort.titlesInOrder($0.displayName, $1.displayName) }
+            return LibrarySort.alphabetical(podcasts) { $0.displayName }
         case .lastPublished:
             // Sort by the stored `lastSeenPubDate` (maintained on each refresh as
             // the newest episode's pubDate) — NOT by faulting each podcast's

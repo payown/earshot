@@ -78,3 +78,19 @@ final class LibrarySortTests: XCTestCase {
         }
     }
 }
+
+extension LibrarySortTests {
+    func testAlphabeticalOrderReadsEachTitleOnceAndKeepsStableTies() {
+        let titles = ["The Écho", "echo", "An Echo", "A Story", "Story", "Show 10", "Show 2", "", "The"]
+        let input = Array(0..<1_000)
+        var reads = 0
+        let result = LibrarySort.alphabetical(input) { index in
+            reads += 1
+            return titles[index % titles.count]
+        }
+        XCTAssertEqual(reads, input.count)
+        XCTAssertEqual(result, input.sorted {
+            LibrarySort.titlesInOrder(titles[$0 % titles.count], titles[$1 % titles.count])
+        })
+    }
+}

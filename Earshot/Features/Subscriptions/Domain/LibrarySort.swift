@@ -31,10 +31,26 @@ enum LibrarySort {
     /// and deterministic. Uses `localizedStandardCompare` for Finder-like,
     /// locale-aware ordering (case-insensitive, diacritic-aware, numbers natural).
     static func titlesInOrder(_ lhs: String, _ rhs: String) -> Bool {
-        let keyComparison = sortKey(for: lhs).localizedStandardCompare(sortKey(for: rhs))
-        if keyComparison == .orderedSame {
+        precedes(title: lhs, key: sortKey(for: lhs), title: rhs, key: sortKey(for: rhs))
+    }
+
+    /// Resolve overrides and article-stripped keys once per show. Keep the
+    /// snapshot local to this sort so a rename or locale change is never stale.
+    static func alphabetical<Item>(_ items: [Item], title: (Item) -> String) -> [Item] {
+        let keyed = items.map { item in
+            let name = title(item)
+            return (item: item, name: name, key: sortKey(for: name))
+        }
+        return keyed.sorted { lhs, rhs in
+            precedes(title: lhs.name, key: lhs.key, title: rhs.name, key: rhs.key)
+        }.map(\.item)
+    }
+
+    private static func precedes(title lhs: String, key left: String, title rhs: String, key right: String) -> Bool {
+        let comparison = left.localizedStandardCompare(right)
+        if comparison == .orderedSame {
             return lhs.localizedStandardCompare(rhs) == .orderedAscending
         }
-        return keyComparison == .orderedAscending
+        return comparison == .orderedAscending
     }
 }
