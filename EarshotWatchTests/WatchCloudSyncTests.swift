@@ -484,6 +484,38 @@ extension WatchCloudSyncTests {
         XCTAssertEqual(library.podcasts.first?.title, "Extra")
     }
 
+    func testFailedPlayedDoesNotResetNextListeningPositionEvent() async throws {
+        let library = try WatchLibrary(inMemory: true)
+        let item = makeEpisode()
+        item.positionSeconds = 600
+        item.inboxDismissed = false
+        library.context.insert(item)
+        try library.context.save()
+        library.reload()
+        let player = WatchPlayer(library: library)
+        player.simulatedSeek = { _ in }
+        await player.play(item, announce: false)
+        library.beforePersist = { throw CocoaError(.fileWriteUnknown) }
+        library.markPlayed(item, played: true)
+        XCTAssertFalse(item.isPlayed)
+        XCTAssertFalse(item.inboxDismissed)
+        XCTAssertEqual(item.positionSeconds, 600)
+        XCTAssertNil(item.positionResetAt)
+        XCTAssertEqual(item.playedUpdatedAt, .distantPast)
+        XCTAssertFalse(library.context.hasChanges)
+        library.beforePersist = nil
+        await player.seek(to: 615)
+        let reader = ModelContext(library.container)
+        let events = try reader.fetch(FetchDescriptor<WatchPendingSyncEvent>())
+        XCTAssertEqual(events.count, 1)
+        let payload = try JSONDecoder().decode(WatchSyncPayload.self, from: XCTUnwrap(events.first).payload)
+        XCTAssertEqual(payload.position, 615)
+        XCTAssertNil(payload.positionResetAt)
+        XCTAssertFalse(payload.isPlayed)
+        XCTAssertFalse(payload.inboxDismissed)
+        XCTAssertEqual(payload.playedUpdatedAt, .distantPast)
+    }
+
     func testAuditFailedEnqueueDoesNotSignalPeerSuccess() throws {
         let library = try WatchLibrary(inMemory: true)
         let item = makeEpisode()
