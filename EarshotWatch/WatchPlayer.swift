@@ -101,7 +101,12 @@ final class WatchPlayer {
     private(set) var routeDescription = "Route unavailable"
     private(set) var chapters: [Chapter] = []
 
-    var hasLoadedItem: Bool { player.currentItem != nil }
+    var hasLoadedItem: Bool {
+        #if DEBUG
+        if simulatedSeek != nil, episode != nil { return true }
+        #endif
+        return player.currentItem != nil
+    }
     var currentChapterIndex: Int? { chapters.activeChapterIndex(at: positionSeconds) }
 
     #if DEBUG
@@ -310,7 +315,7 @@ final class WatchPlayer {
         if isPlaying || isBuffering { pause() }
         else if let episode {
             await play(episode, at: WatchResumePosition.select(
-                hasLoadedItem: hasLoadedItem, cached: positionSeconds, persisted: episode.positionSeconds))
+                hasLoadedItem: hasLoadedItem && !needsInitialSeek, cached: positionSeconds, persisted: episode.positionSeconds))
         }
     }
 
@@ -533,7 +538,7 @@ final class WatchPlayer {
                 guard let self, let episode = self.episode else { return }
                 if let runtime = WatchRuntimeRegistry.runtime, runtime.player === self {
                     await runtime.playOnWatch(episode, at: self.positionSeconds)
-                } else { await self.play(episode, at: self.positionSeconds) }
+                } else { await self.play(episode, at: self.needsInitialSeek ? episode.positionSeconds : self.positionSeconds) }
             }
             return .success
         }
