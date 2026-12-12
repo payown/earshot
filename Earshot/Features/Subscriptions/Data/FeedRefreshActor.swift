@@ -1884,7 +1884,12 @@ actor FeedRefreshActor {
 
         // Advance the mark to the newest non-future pub date; never retreat, never
         // to a future date (#296).
-        podcast.lastSeenPubDate = max(mark, Self.latestNonFuturePubDate(parsedEpisodes, now: now) ?? mark)
+        let nextMark = max(mark, Self.latestNonFuturePubDate(parsedEpisodes, now: now) ?? mark)
+        // SwiftData reports even an equal assignment as a Podcast update,
+        // causing Library and Discover rows to rebuild during refresh.
+        if podcast.lastSeenPubDate != nextMark {
+            podcast.lastSeenPubDate = nextMark
+        }
         LocalStateStore.setRefreshedAt(now, on: podcast, in: modelContext)
 
         // Enroll auto-queue episodes on this same background context, replicating
