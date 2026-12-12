@@ -920,6 +920,10 @@ actor FeedRefreshActor {
         ).results
     }
 
+    #if DEBUG
+    private(set) var preflightVisits = 0
+    #endif
+
     func subscribeAllReport(
         feedURLs: [String],
         feed: FeedFetching,
@@ -967,7 +971,14 @@ actor FeedRefreshActor {
         var nextCandidate = 0
         while nextCandidate < candidates.count {
             guard !isCancelled() else { break }
-            let remaining = Array(candidates[nextCandidate...])
+            // Capped imports still need to find every concurrently followed
+            // show before reporting skipped entries, even with zero slots.
+            let limit = maximumFollowedCount == nil
+                ? min(nextCandidate + fetchChunkSize, candidates.count) : candidates.count
+            let remaining = candidates[nextCandidate..<limit]
+            #if DEBUG
+            preflightVisits += remaining.count
+            #endif
             let capacitySnapshot: BulkCapacitySnapshot
             do {
                 capacitySnapshot = try await authoritativeBulkCapacitySnapshot(
@@ -977,7 +988,7 @@ actor FeedRefreshActor {
             } catch is CancellationError {
                 break
             } catch {
-                failed += remaining.count
+                failed += candidates.count - nextCandidate
                 break
             }
             var stillNeedsFetch: [(Int, String)] = []
@@ -990,7 +1001,10 @@ actor FeedRefreshActor {
                     stillNeedsFetch.append(candidate)
                 }
             }
-            candidates.replaceSubrange(nextCandidate..., with: stillNeedsFetch)
+            if remaining.count != stillNeedsFetch.count {
+                candidates.replaceSubrange(nextCandidate..<limit, with: stillNeedsFetch)
+            }
+            if stillNeedsFetch.isEmpty { continue }
             guard nextCandidate < candidates.count, !isCancelled() else { break }
 
             let availableSlots = capacitySnapshot.availableSlots
@@ -999,7 +1013,7 @@ actor FeedRefreshActor {
                 break
             }
             let end = min(
-                nextCandidate + min(fetchChunkSize, availableSlots), candidates.count
+                nextCandidate + min(fetchChunkSize, availableSlots), nextCandidate + stillNeedsFetch.count
             )
             let chunk = Array(candidates[
                 nextCandidate..<end

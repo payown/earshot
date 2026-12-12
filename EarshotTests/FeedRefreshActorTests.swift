@@ -2176,6 +2176,23 @@ final class FeedRefreshActorTests: XCTestCase {
         XCTAssertEqual(try episodes(container).count, 2, "No duplicate episode rows")
     }
 
+    func testUnlimitedPreflightVisitsEachCandidateOnceAcrossWindows() async throws {
+        let container = cleanContainer()
+        let actor = FeedRefreshActor(modelContainer: container)
+        let urls = (0..<50).map { "https://example.test/\($0)" }
+            + ["HTTPS://EXAMPLE.TEST:443/0#duplicate"]
+        let feed = RecordingFeed(parsedFeed([parsedEpisode("one", d1)]))
+        let results = await actor.subscribeAll(feedURLs: urls, feed: feed, inboxSeedCount: 3)
+        let requests = await feed.allURLs()
+        XCTAssertEqual(requests.sorted(), urls.dropLast().sorted())
+        XCTAssertEqual(results.map(\.feedURL), urls.map(FeedURLIdentity.canonical))
+        let visits = await actor.preflightVisits
+        XCTAssertEqual(visits, urls.count)
+        XCTAssertEqual(results.count, urls.count)
+        XCTAssertEqual(results.last?.alreadySubscribed, true)
+        XCTAssertEqual(try ModelContext(container).fetchCount(FetchDescriptor<Podcast>()), 50)
+    }
+
     /// Canonical variants resolve through the bulk identity map without another
     /// network request or a duplicate podcast row.
     func testActorSubscribeAllBulkIdentityMatchesCanonicalVariants() async throws {
