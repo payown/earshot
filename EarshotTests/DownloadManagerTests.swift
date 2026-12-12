@@ -2848,6 +2848,26 @@ extension DownloadManagerTests {
 }
 
 extension DownloadManagerTests {
+    func testInboxPlayedRetainsLegacyTransferWithEmptyFeedAndNoAttempt() throws {
+        let context = TestStore.freshContext()
+        AppSettingsStore(context: context).setBool(true, for: SettingsKey.deleteDownloadAfterPlayed)
+        let podcast = Podcast(feedURL: "", title: "Legacy")
+        let item = Episode(guid: UUID().uuidString, title: "Legacy", audioURL: "https://example.test/legacy",
+                           downloadStatus: .downloading)
+        context.insert(podcast)
+        item.podcast = podcast
+        context.insert(item)
+        LocalStateStore.persist(item, in: context)
+        try context.save()
+        XCTAssertNil(item.downloadAttemptID)
+        XCTAssertTrue(InboxRepository(context: context).markPlayed(item))
+        let reader = ModelContext(context.container)
+        XCTAssertEqual(try reader.fetch(FetchDescriptor<Episode>()).first?.isPlayed, true)
+        let rows = try reader.fetch(FetchDescriptor<LocalEpisodeState>())
+        XCTAssertEqual(rows.first?.downloadStatus, .downloading)
+        XCTAssertEqual(item.downloadStatus, .downloading)
+    }
+
     func testInboxCommitPrecedesCleanupAndProtectsSharedFile() throws {
         let context = TestStore.freshContext()
         AppSettingsStore(context: context).setBool(true, for: SettingsKey.deleteDownloadAfterPlayed)

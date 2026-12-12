@@ -449,7 +449,8 @@ final class InboxRepository {
         let local = ModelContext(context.container)
         local.autosaveEnabled = false
         do {
-            if status == .downloading, attempt == nil, LocalStateStore.key(for: episode) == nil { return }
+            // An absent or empty feed would cancel by bare GUID alone.
+            if status == .downloading, attempt == nil, episode.podcast?.feedURL.isEmpty != false { return }
             if let feed = episode.podcast?.feedURL {
                 let setting = SettingsKey.keepDownloadUntilRemoved(feedURL: feed, guid: episode.guid)
                 let kept = try LocalAppSettingIdentity.rows(for: setting, in: local).first?.value
