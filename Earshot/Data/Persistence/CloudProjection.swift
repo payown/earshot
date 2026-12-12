@@ -2344,7 +2344,9 @@ actor CloudProjectionCoordinator: ModelActor {
             guard followedFeeds.contains(key.feedURL) else { continue }
             latestByKey[key] = snapshot
         }
-        let currentEpisodes = applicationEpisodes(matching: Set(latestByKey.keys))
+        // Only explicit Played snapshots need the superseded-action check.
+        let explicit = latestByKey.compactMap { $0.value.playedChangedExplicitly ? $0.key : nil }
+        let currentEpisodes = applicationEpisodes(matching: Set(explicit))
         for key in latestByKey.keys.sorted() {
             guard let snapshot = latestByKey[key] else { continue }
             let eventTime = now ?? snapshot.capturedAt
@@ -3014,6 +3016,9 @@ actor CloudProjectionCoordinator: ModelActor {
 
     private func applicationEpisodes(matching keys: Set<EpisodeKey>) -> [EpisodeKey: Episode] {
         guard !keys.isEmpty else { return [:] }
+        #if DEBUG
+        episodeLookupPasses += 1
+        #endif
         let keysByFeed = Dictionary(grouping: keys, by: \.feedURL)
         let context = modelContext
         let podcasts = (
@@ -3739,6 +3744,9 @@ actor CloudProjectionCoordinator: ModelActor {
         }
         var changed = false
         var locallyPresentIDs: Set<String> = []
+        // This synchronous pass mutates bookmarks only. Reuse successful
+        // matches locally, never a miss or fetch failure.
+        var resolved: [EpisodeKey: Episode] = [:]
         for row in newestByID.values.sorted(by: Self.bookmarkProjectionOrder) {
             let key = Self.bookmarkSemanticKey(row)
             if row.deletedAt != nil {
@@ -3748,12 +3756,11 @@ actor CloudProjectionCoordinator: ModelActor {
                 }
                 continue
             }
-            guard let episode = applicationEpisodes(matching: [
-                EpisodeKey(
-                    feedURL: FeedURLIdentity.canonical(row.feedURL),
-                    guid: row.episodeGUID
-                )
-            ]).values.first else { continue }
+            let identity = EpisodeKey(feedURL: FeedURLIdentity.canonical(row.feedURL), guid: row.episodeGUID)
+            guard let episode = resolved[identity] ?? applicationEpisodes(matching: [identity])[identity] else {
+                continue
+            }
+            if resolved.count < 128 { resolved[identity] = episode }
             if let bookmark = localBySemanticKey[key] {
                 locallyPresentIDs.insert(row.bookmarkID)
                 if bookmark.note != row.note {

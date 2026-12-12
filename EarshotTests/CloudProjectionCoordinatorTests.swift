@@ -3241,6 +3241,8 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
             now: Date(timeIntervalSince1970: 200)
         )
 
+        let passes = await coordinator.episodeLookupPasses
+        XCTAssertEqual(passes, 0)
         XCTAssertEqual(episode.positionSeconds, 10,
                        "compact publication must not mutate the application store")
         let row = try XCTUnwrap(projection.mainContext.fetch(
@@ -4365,6 +4367,31 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
             AppSettingsStore(context: app.mainContext).grandfatheredPodcastCount(),
             662
         )
+    }
+
+    func testBookmarksShareEpisodeLookupAcrossAliases() async throws {
+        let app = try makeApplicationContainerWithEpisode(position: 0)
+        let cloud = try makeProjectionContainer()
+        for index in 1...25 {
+            let row = CloudBookmarkProjection()
+            row.bookmarkID = "bookmark-\(index)"
+            row.feedURL = index.isMultiple(of: 2) ? "HTTPS://EXAMPLE.COM:443/feed#alias" : "https://example.com/feed"
+            row.episodeGUID = "episode"
+            row.positionSeconds = index
+            row.createdAt = Date(timeIntervalSince1970: Double(index))
+            row.modifiedAt = row.createdAt
+            row.sourceDeviceID = "peer"
+            cloud.mainContext.insert(row)
+        }
+        try cloud.mainContext.save()
+        let coordinator = await CloudProjectionCoordinator.makeForTesting(
+            applicationContainer: app, projectionContainer: cloud, center: NotificationCenter()
+        )
+        try await coordinator.reconcile()
+        let passes = await coordinator.episodeLookupPasses
+        let bookmarks = try ModelContext(app).fetch(FetchDescriptor<Bookmark>())
+        XCTAssertEqual(bookmarks.map(\.positionSeconds).sorted(), Array(1...25))
+        XCTAssertEqual(passes, 1)
     }
 
     func testBookmarksArriveAfterCatalogAndDeletionPropagates() async throws {
