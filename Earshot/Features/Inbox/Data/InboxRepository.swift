@@ -418,6 +418,7 @@ final class InboxRepository {
             AppLog.data.error("Could not inspect Queue before marking played: \(error.localizedDescription, privacy: .public)")
             return false
         }
+        let id = episode.persistentModelID
         let attempt = episode.downloadAttemptID
         let path = episode.downloadPath
         let status = episode.downloadStatus
@@ -427,7 +428,13 @@ final class InboxRepository {
             changedEpisodes: [episode],
             playedChangedExplicitly: true,
             inboxDismissedChangedExplicitly: true
-        ) else { return false }
+        ) else {
+            // iOS 26 can leave stale Played values on a retained model after
+            // rollback. Refetch just this row so retry sees the durable state.
+            let descriptor = FetchDescriptor<Episode>(predicate: #Predicate { $0.persistentModelID == id })
+            _ = try? context.fetch(descriptor)
+            return false
+        }
         if queueChanged { queue.postCommittedCatalogQueueChange() }
         if status != .none || path != nil {
             cleanupPlayedDownload(episode, attempt: attempt, status: status, path: path)
@@ -542,7 +549,7 @@ final class InboxRepository {
             )
             return true
         } catch {
-            context.processPendingChanges()
+            if playedChangedExplicitly { context.processPendingChanges() }
             context.rollback()
             AppLog.data.error("Inbox save failed: \(error.localizedDescription, privacy: .public)")
             return false

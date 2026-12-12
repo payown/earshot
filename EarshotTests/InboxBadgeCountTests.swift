@@ -435,6 +435,8 @@ extension InboxBadgeCountTests {
             XCTAssertEqual(message, allFail ? "No episodes were marked as played. Please try again."
                 : "Marked 2 of 3 episodes as played. 1 episode could not be saved.")
             repository.beforeSave = nil
+            XCTAssertFalse(items[1].isPlayed)
+            XCTAssertFalse(items[1].inboxDismissed)
             let retry = InboxScreen.markSelectedPlayed(items.filter { !$0.isPlayed }, using: repository)
             XCTAssertEqual(retry, allFail ? "Marked 3 episodes as played" : "Marked 1 episode as played")
         }
