@@ -432,3 +432,27 @@ extension WatchCloudSyncTests {
         XCTAssertEqual(library.podcasts.count, 1)
     }
 }
+
+extension WatchCloudSyncTests {
+    func testUndatedQueuedDuplicateSurvivesOnlyWithoutDatedRemoval() throws {
+        for removed in [false, true] {
+            let library = try WatchLibrary(inMemory: true)
+            let keeper = makeEpisode()
+            if removed { keeper.queueMembershipUpdatedAt = Date(timeIntervalSince1970: 100) }
+            let legacy = makeEpisode()
+            legacy.identity = "legacy"
+            legacy.queuePosition = 2
+            legacy.queueOrderUpdatedAt = Date(timeIntervalSince1970: 300)
+            library.context.insert(keeper)
+            library.context.insert(legacy)
+            try library.context.save()
+            try library.repairLegacyIdentities()
+            let reader = ModelContext(library.context.container)
+            let rows = try reader.fetch(FetchDescriptor<WatchEpisode>())
+            XCTAssertEqual(rows.count, 1)
+            XCTAssertEqual(rows.first?.queuePosition, removed ? nil : 2)
+            let events = try reader.fetch(FetchDescriptor<WatchPendingSyncEvent>()).filter { $0.kind == "queue" }
+            XCTAssertEqual(events.count, removed ? 0 : 1)
+        }
+    }
+}

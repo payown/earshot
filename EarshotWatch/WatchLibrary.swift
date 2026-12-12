@@ -260,21 +260,25 @@ final class WatchLibrary {
                                             by: { WatchEpisode.key(feedURL: $0.feedURL, guid: $0.guid) }) {
             guard let keeper = group.first(where: { $0.identity == identity }) ??
                     group.max(by: { $0.updatedAt < $1.updatedAt }) else { continue }
-            // Select membership before merging any order. A later reorder from
-            // an offline duplicate must not resurrect a local removal.
-            let membership = group.reduce(keeper) {
-                $1.queueMembershipUpdatedAt > $0.queueMembershipUpdatedAt ? $1 : $0
-            }
-            let newestOrder = group.reduce(membership) {
-                $1.queuePosition != nil && $1.queueOrderUpdatedAt > $0.queueOrderUpdatedAt ? $1 : $0
-            }
-            let position = membership.queuePosition == nil ? nil : newestOrder.queuePosition
-            if keeper.queuePosition != position { keeper.queuePosition = position }
-            if keeper.queueMembershipUpdatedAt != membership.queueMembershipUpdatedAt {
+            if group.count > 1 {
+                // An undated queued row outranks a never-queued row but loses
+                // to an explicit removal. Leave its stored clock undated so
+                // the bootstrap below still stages its membership.
+                func membershipDate(_ item: WatchEpisode) -> Date {
+                    item.queuePosition != nil && item.queueMembershipUpdatedAt == .distantPast
+                        ? WatchQueueResolution.legacyMembershipDate : item.queueMembershipUpdatedAt
+                }
+                let membership = group.reduce(keeper) {
+                    membershipDate($1) > membershipDate($0) ? $1 : $0
+                }
+                let newestOrder = group.reduce(membership) {
+                    $1.queuePosition != nil && $1.queueOrderUpdatedAt > $0.queueOrderUpdatedAt ? $1 : $0
+                }
+                let winner = membership.queuePosition == nil ? membership : newestOrder
+                keeper.queuePosition = winner.queuePosition
                 keeper.queueMembershipUpdatedAt = membership.queueMembershipUpdatedAt
+                keeper.queueOrderUpdatedAt = winner.queueOrderUpdatedAt
             }
-            let orderDate = membership.queuePosition == nil ? membership.queueOrderUpdatedAt : newestOrder.queueOrderUpdatedAt
-            if keeper.queueOrderUpdatedAt != orderDate { keeper.queueOrderUpdatedAt = orderDate }
             for episode in group {
                 for bookmark in bookmarks where bookmark.episodeIdentity == episode.identity {
                     bookmark.episodeIdentity = identity
