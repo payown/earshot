@@ -2614,8 +2614,24 @@ extension EarshotUITests {
             }
             app.terminate()
         }
+    }
+
+    func testSeededLibraryAccessibilityAudit() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-heldRefreshUITest"]
         app.launch()
+        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Our Perspective")).firstMatch
         XCTAssertTrue(show.waitForExistence(timeout: 30))
+        // Collect all findings, including any failures on system elements.
+        continueAfterFailure = true
         try app.performAccessibilityAudit()
+    }
+
+    func testSeededLibraryLaunchMetric() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-heldRefreshUITest"]
+        measure(metrics: [XCTApplicationLaunchMetric()]) { app.launch() }
     }
 }
