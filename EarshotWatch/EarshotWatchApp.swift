@@ -498,6 +498,7 @@ struct WatchPlayableEpisodeRow: View {
     let runtime: WatchRuntime
     let episode: WatchEpisode
     var context: Context = .library
+    var orderedQueue: [WatchEpisode] = []
     var afterRemoval: (() -> Void)? = nil
 
     var body: some View {
@@ -543,7 +544,7 @@ struct WatchPlayableEpisodeRow: View {
         .accessibilityLabel(context == .queue
                             ? "Play \(episode.title), \(episode.podcastTitle)"
                             : "Play \(episode.title)")
-        .accessibilityValue(spokenValue)
+        .accessibilityValue(Self.spokenValue(for: episode, in: orderedQueue))
         .accessibilityHint("Plays on Apple Watch")
         .accessibilityActions {
             ForEach(orderedActions, id: \.self) { action in
@@ -552,13 +553,12 @@ struct WatchPlayableEpisodeRow: View {
         }
     }
 
-    private var spokenValue: String {
+    static func spokenValue(for episode: WatchEpisode, in queue: [WatchEpisode]) -> String {
         let state = episode.isPlayed ? "Played" : episode.positionSeconds > 0 ? "Partly played" : "Unplayed"
-        guard context == .queue,
-              let position = runtime.library.queue.firstIndex(where: { $0.identity == episode.identity }) else {
+        guard let position = queue.firstIndex(where: { $0.identity == episode.identity }) else {
             return state
         }
-        return "\(state), position \(position + 1) of \(runtime.library.queue.count)"
+        return "\(state), position \(position + 1) of \(queue.count)"
     }
 
     private var orderedActions: [String] {
@@ -713,8 +713,9 @@ struct WatchQueueView: View {
                 runtime.syncNow()
                 runtime.phone.refreshQueue(announce: true)
             }
-            ForEach(runtime.library.queue) { episode in
-                WatchPlayableEpisodeRow(runtime: runtime, episode: episode, context: .queue,
+            let queue = runtime.library.queue
+            ForEach(queue) { episode in
+                WatchPlayableEpisodeRow(runtime: runtime, episode: episode, context: .queue, orderedQueue: queue,
                                         afterRemoval: {
                                             Task { @MainActor in
                                                 try? await Task.sleep(for: .milliseconds(350))
@@ -722,7 +723,7 @@ struct WatchQueueView: View {
                                             }
                                         })
             }
-            if runtime.library.queue.isEmpty { Text("Your queue is empty") }
+            if queue.isEmpty { Text("Your queue is empty") }
         }
         .watchMagicTap(runtime)
         .navigationTitle("Up Next")

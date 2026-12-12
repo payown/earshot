@@ -504,3 +504,33 @@ extension WatchCloudSyncTests {
         XCTAssertNil(spoken)
     }
 }
+
+extension WatchCloudSyncTests {
+    func testQueueRowValuesMatchOrderedSnapshot() throws {
+        let library = try WatchLibrary(inMemory: true)
+        let audit = ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1"
+        let size = audit ? 100 : 4
+        for i in 0..<size {
+            let row = WatchEpisode(feedURL: "https://example.test/feed", guid: "\(i)", title: "Episode",
+                                   podcastTitle: "Show", audioURL: "https://example.test/audio")
+            row.queuePosition = size - i
+            row.positionSeconds = i == 0 ? 15 : 0
+            library.context.insert(row)
+        }
+        try library.context.save()
+        library.reload()
+        for _ in 0..<(audit ? 3 : 1) {
+            let start = ProcessInfo.processInfo.systemUptime
+            let queue = library.queue
+            let values = queue.map { WatchPlayableEpisodeRow.spokenValue(for: $0, in: queue) }
+            if audit { print("QUEUE_ROWS_MS", (ProcessInfo.processInfo.systemUptime - start) * 1000) }
+            XCTAssertEqual(values.first, "Unplayed, position 1 of \(size)")
+            XCTAssertEqual(values.last, "Partly played, position \(size) of \(size)")
+        }
+        let last = try XCTUnwrap(library.queue.last)
+        library.moveQueue(last, offset: -1)
+        XCTAssertEqual(WatchPlayableEpisodeRow.spokenValue(for: last, in: library.queue),
+                       "Partly played, position \(size - 1) of \(size)")
+        XCTAssertEqual(WatchPlayableEpisodeRow.spokenValue(for: last, in: []), "Partly played")
+    }
+}
