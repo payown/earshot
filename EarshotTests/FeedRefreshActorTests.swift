@@ -728,6 +728,34 @@ final class FeedRefreshActorTests: XCTestCase {
         XCTAssertEqual(stored.audioURL, "https://x/repaired.mp3")
     }
 
+    func testFailedMediaCorrectionKeepsLiveTransferOwner() async throws {
+        let store = cleanContainer()
+        let context = ModelContext(store)
+        let show = Podcast(feedURL: "https://example.test/feed", title: "Show", lastSeenPubDate: d2)
+        let item = Episode(guid: "same", title: "Episode", audioURL: "https://example.test/old", pubDate: d2)
+        item.podcast = show
+        context.insert(show)
+        context.insert(item)
+        try context.save()
+        item.downloadAttemptID = "original"
+        LocalStateStore.setDownloadStatus(.downloading, on: item, in: context)
+        try context.save()
+        let actor = FeedRefreshActor(modelContainer: store)
+        await actor.forceNextSaveFailureForTesting()
+        do {
+            _ = try await actor.refreshOne(feedURL: show.feedURL, feed: FakeFeed(parsedFeed([
+                parsedEpisode("same", d2, audioURL: "https://example.test/new")
+            ])), autoQueueEnabled: false)
+            XCTFail("Expected save failure")
+        } catch { XCTAssertEqual((error as NSError).domain, "FeedRefreshActor.ForcedSaveFailure") }
+        let reader = ModelContext(store)
+        let row = try XCTUnwrap(reader.fetch(FetchDescriptor<LocalEpisodeState>()).first)
+        XCTAssertEqual(row.downloadAttemptID, "original")
+        XCTAssertEqual(row.downloadStatus, .downloading)
+        XCTAssertEqual(item.downloadAttemptID, "original")
+        XCTAssertEqual(item.downloadStatus, .downloading)
+    }
+
     func testCorrectedDownloadedMediaRequestsReplacementWithoutNewEpisodeEffects() async throws {
         let container = cleanContainer()
         let feedURL = "https://x/downloaded-correction.xml"

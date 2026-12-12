@@ -1569,6 +1569,14 @@ actor FeedRefreshActor {
             outcome.inboxReentryEpisodeIDs = inboxReentryEpisodes.map(\.persistentModelID)
             outcome.inboxDismissedEpisodeIDs = inboxDismissedEpisodes.map(\.persistentModelID)
             outcome.metadataUpdatedCount = metadataUpdatedCount
+            // Both callers resolve IDs here only after a successful save.
+            for repair in correctedMediaEpisodes {
+                if let token = repair.replacementID {
+                    LocalRuntimeState.shared.commitMediaCorrection(
+                        repair.episodeID, from: repair.attemptID, to: token
+                    )
+                }
+            }
             outcome.correctedMedia = correctedMediaEpisodes
             return outcome
         }
@@ -1809,10 +1817,12 @@ actor FeedRefreshActor {
                 ))
                 // Keep ownership through the durable reset, even for legacy
                 // transfers without a token. Explicit removal clears this ID.
-                localDownloadRows.first?.downloadAttemptID = replacementID
-                episode.downloadAttemptID = replacementID
-                episode.downloadPath = nil
-                ActiveDownload.setDownloadStatus(.none, on: episode, in: modelContext)
+                // Episode setters publish process-wide, beyond SwiftData rollback.
+                for row in localDownloadRows {
+                    row.downloadAttemptID = replacementID
+                    row.downloadPath = nil
+                    row.downloadStatus = .none
+                }
             }
         }
         for item in candidateEpisodes where !existingGUIDs.contains(item.guid) {
