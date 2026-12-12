@@ -2638,7 +2638,6 @@ extension EarshotUITests {
 
 extension EarshotUITests {
     func testAuditEmptySelectedFolderExit() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "queue",
             "-inboxSelectionRefreshTest", "-inboxSelectionFolderScopeTest", "-emptyInboxSelection"]
@@ -2652,5 +2651,10 @@ extension EarshotUITests {
         app.buttons["Simulate Inbox update"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["No new episodes"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(done.exists && done.isEnabled, "Selection needs an exit after the folder empties")
+        done.tap()
+        XCTAssertFalse(done.exists)
+        XCTAssertFalse(select.exists)
+        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Inbox filter,")).firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5) && picker.isEnabled)
     }
 }

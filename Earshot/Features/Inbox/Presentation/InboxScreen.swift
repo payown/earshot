@@ -437,10 +437,9 @@ struct InboxScreen: View {
             }
             // Select / Done toggles selection mode (#758). "Select" enters and
             // moves VoiceOver focus to the first row; "Done" exits and announces
-            // the change. Only offered when there's something to select; hidden
-            // while the inbox is empty just like Clear inbox. The batch actions
-            // themselves live in the bottom MultiSelectBar, not the toolbar.
-            if !inbox.isEmpty {
+            // the change. Keep the exit when a refresh empties the scope
+            // while the folder picker is disabled.
+            if selection.isSelecting || !inbox.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
                     if selection.isSelecting {
                         Button("Done") { exitSelection(announce: true) }
