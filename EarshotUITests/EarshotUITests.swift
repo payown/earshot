@@ -2568,3 +2568,54 @@ final class EarshotUITests: XCTestCase {
     }
 
 }
+
+extension EarshotUITests {
+    func testLargeLibraryTabAudit() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-heldRefreshUITest"]
+        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Our Perspective")).firstMatch
+        func sample(_ name: String, _ work: () -> Void) {
+            let start = ProcessInfo.processInfo.systemUptime
+            work()
+            print("TAB_AUDIT \(name) \((ProcessInfo.processInfo.systemUptime - start) * 1000)")
+        }
+        for _ in 0..<3 {
+            sample("launch") {
+                app.launch()
+                XCTAssertTrue(show.waitForExistence(timeout: 30))
+            }
+            XCUIDevice.shared.press(.home)
+            sample("activate") {
+                app.activate()
+                XCTAssertTrue(show.waitForExistence(timeout: 10))
+            }
+            for tab in ["Inbox", "Settings", "Queue", "Library"] {
+                let button = app.tabBars.buttons[tab].firstMatch
+                XCTAssertTrue(button.exists)
+                sample(tab) {
+                    button.tap()
+                    XCTAssertTrue(button.isSelected)
+                    switch tab {
+                    case "Inbox":
+                        let row = app.descendants(matching: .any).matching(
+                            NSPredicate(format: "label CONTAINS %@", "Apple's Price Hikes")
+                        ).firstMatch
+                        XCTAssertTrue(row.waitForExistence(timeout: 10))
+                    case "Settings": XCTAssertTrue(app.buttons["Playback"].waitForExistence(timeout: 10))
+                    case "Queue": XCTAssertTrue(app.navigationBars["Queue"].waitForExistence(timeout: 10))
+                    default: XCTAssertTrue(show.waitForExistence(timeout: 10))
+                    }
+                }
+            }
+            sample("episodes") {
+                show.tap()
+                XCTAssertTrue(app.navigationBars["Our Perspective"].waitForExistence(timeout: 10))
+            }
+            app.terminate()
+        }
+        app.launch()
+        XCTAssertTrue(show.waitForExistence(timeout: 30))
+        try app.performAccessibilityAudit()
+    }
+}

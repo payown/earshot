@@ -140,3 +140,95 @@ final class ScaleDiagnosticTests: XCTestCase {
         return result == KERN_SUCCESS ? Double(info.resident_size) / 1_048_576 : -1
     }
 }
+
+private struct AuditFeed: FeedFetching {
+    func fetch(_ urlString: String) async throws -> ParsedFeed {
+        ParsedFeed(title: urlString, episodes: (0..<10).map {
+            ParsedEpisode(guid: "\(urlString)-\($0)", title: "Story \($0)", audioURL: "\(urlString)/\($0).mp3",
+                          pubDate: Date(timeIntervalSince1970: Double(1_700_000_000 + $0)))
+        })
+    }
+}
+
+extension ScaleDiagnosticTests {
+    func testImportAndRefreshAudit() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
+        for _ in 0..<3 {
+            let store = try ModelContainerFactory.makeInMemory()
+            let context = store.mainContext
+            let repo = SubscriptionRepository(context: context, feed: AuditFeed(), isEntitled: true)
+            let service = OPMLImportService(context: context, subscriptions: repo)
+            let opml = OPMLDocument.export((0..<50).map { ("Feed \($0)", "https://example.test/\($0)") })
+            let start = ProcessInfo.processInfo.systemUptime
+            let outcome = await service.importOPML(opml)
+            let middle = ProcessInfo.processInfo.systemUptime
+            _ = await repo.refreshAll()
+            let end = ProcessInfo.processInfo.systemUptime
+            XCTAssertEqual(outcome.importedCount, 50)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<Episode>()), 500)
+            print("IMPORT_AUDIT import=\((middle-start)*1000) refresh=\((end-middle)*1000)")
+        }
+    }
+
+    func testMixedHistoryAudit() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
+        let store = try ModelContainerFactory.makeInMemory()
+        let context = store.mainContext
+        context.autosaveEnabled = false
+        let folder = PodcastFolder(name: "News")
+        context.insert(folder)
+        var shows: [Podcast] = []
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        for count in [10, 50, 100, 250, 300, 500, 1000] {
+            for i in shows.count..<count {
+                let title = Self.title(for: i * 37)
+                let podcast = Podcast(feedURL: "https://audit.test/\(i)", title: i % 2 == 0 ? "The " + title : title)
+                podcast.createdAt = now.addingTimeInterval(-Double(86400 * (i + 1)))
+                context.insert(podcast)
+                if i.isMultiple(of: 2) { podcast.refreshedAt = now }
+                if i.isMultiple(of: 3) { context.insert(FolderMembership(folder: folder, podcast: podcast)) }
+                shows.append(podcast)
+                for j in 0..<100 {
+                    let date = now.addingTimeInterval(-Double(j * 86400 + i))
+                    let status: EpisodeStatus = j == 0 ? .inQueue : j >= 50 ? .played : j >= 40 ? .expired : .newEpisode
+                    let episode = Episode(guid: "\(i)-\(j)", title: "Story \(j)", audioURL: "https://audit.test/\(i)/\(j)",
+                                          pubDate: date, status: status, downloadStatus: j == 0 ? .downloaded : .none,
+                                          positionSeconds: j == 1 ? 20 : 0, playedAt: j >= 50 ? date : nil,
+                                          inboxDismissed: j == 0 || j >= 6, createdAt: date)
+                    episode.podcast = podcast
+                    context.insert(episode)
+                    if j == 0 { context.insert(QueueItem(episode: episode, position: i)) }
+                    if j == 1 { context.insert(Bookmark(episode: episode, positionSeconds: 10)) }
+                    if j == 50 {
+                        context.insert(ListeningSession(episode: episode, podcast: podcast, durationSeconds: 1800, date: date))
+                    }
+                }
+                if i % 10 == 9 { try context.save() }
+            }
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<Episode>()), count * 100)
+            let descriptor = FetchDescriptor<Podcast>(sortBy: [SortDescriptor(\.title)])
+            let input = try context.fetch(descriptor)
+            XCTAssertEqual(input.count, count)
+            let page = EpisodeListDataSource(context: context, podcastID: input[0].persistentModelID,
+                                             podcastTitle: input[0].title)
+            let queue = QueueRepository(context: context)
+            for _ in 0..<5 {
+                var sorted: [Podcast] = []
+                let sort = measureMs {
+                    sorted = input.sorted { LibrarySort.titlesInOrder($0.displayName, $1.displayName) }
+                }
+                XCTAssertEqual(sorted.count, count)
+                let start = ProcessInfo.processInfo.systemUptime
+                let inbox = try await InboxSnapshotLoader.all(modelContainer: store, optInOnly: false)
+                let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                XCTAssertEqual(inbox.ids.count, count * 5)
+                let queueMS = measureMs { XCTAssertEqual(queue.queue().count, count) }
+                let episodes = measureMs { page.resetAndLoad(filter: .all, sort: .latestFirst, searchText: "") }
+                XCTAssertEqual(page.episodes.count, 100)
+                let search = measureMs { page.resetAndLoad(filter: .all, sort: .latestFirst, searchText: "Story 2") }
+                XCTAssertEqual(page.episodes.count, 11)
+                print("MIXED_AUDIT \(count) \(sort) \(elapsed) \(queueMS) \(episodes) \(search) \(Self.residentMemoryMB())")
+            }
+        }
+    }
+}
