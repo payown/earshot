@@ -290,6 +290,35 @@ final class ApplePodcastCategoryTests: XCTestCase {
     }
 
     @MainActor
+    func testLeavingChartBeforeResponseDoesNotPublishResultsOrBlockCachedReopen() async {
+        let cache = ApplePodcastCategoryCache()
+        let service = ApplePodcastCategoryService(session: MockURLProtocol.makeSession(), cache: cache)
+        for id in ["1483", "1512"] {
+            let url = "https://chart.invalid/\(id)"
+            let row = PodcastSearchResult(
+                id: url, title: "Sample", author: nil, artworkURL: nil, feedURL: url
+            )
+            let key = ApplePodcastCategoryCache.Key(
+                categoryID: id, storefront: "us", limit: CategoryResultPaging.maximumResults
+            )
+            await cache.store([row], for: key)
+
+            let leaving = PodcastCategoryResultsModel(
+                service: CancelOnResponse(service: service), storefront: "us"
+            )
+            let visit = Task { await leaving.load(categoryID: id) }
+            await visit.value
+            XCTAssertTrue(visit.isCancelled)
+            XCTAssertEqual(leaving.state, .loading)
+
+            let reopened = PodcastCategoryResultsModel(service: service, storefront: "us")
+            await reopened.load(categoryID: id)
+            XCTAssertEqual(reopened.state, .loaded([row]))
+        }
+        XCTAssertTrue(MockURLProtocol.requestedURLs.isEmpty)
+    }
+
+    @MainActor
     func testResultsModelRetriesFailure() async {
         let service = CountingCategoryService(outcome: .failure)
         let model = PodcastCategoryResultsModel(service: service, storefront: "us")
@@ -322,5 +351,17 @@ private struct StubApplePodcastCategoryService: ApplePodcastCategoryFetching {
         limit: Int
     ) async -> DirectorySearchOutcome {
         outcome
+    }
+}
+
+/// Model a view task cancelled just as a valid response returns. The caller
+/// runs the load in a separate task so the test itself remains active.
+private struct CancelOnResponse: ApplePodcastCategoryFetching {
+    let service: ApplePodcastCategoryService
+
+    func topPodcasts(categoryID: String, storefront: String, limit: Int) async -> DirectorySearchOutcome {
+        let result = await service.topPodcasts(categoryID: categoryID, storefront: storefront, limit: limit)
+        withUnsafeCurrentTask { $0?.cancel() }
+        return result
     }
 }
