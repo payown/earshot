@@ -417,11 +417,12 @@ final class WatchLibrary {
     }
 
     func unsubscribe(_ podcast: WatchPodcast) {
+        guard prepareAction(announce: true) else { return }
         let title = podcast.title
         // Keep downloads and listening history, as the phone app does.
         stagePodcast(podcast, deleted: true)
         context.delete(podcast)
-        persist()
+        guard commitAction(announce: true) else { return }
         message = "Unfollowed \(title)"
         AccessibilityNotification.Announcement(message ?? "Unfollowed").post()
     }
@@ -456,6 +457,7 @@ final class WatchLibrary {
     }
 
     func markPlayed(_ episode: WatchEpisode, played: Bool) {
+        guard prepareAction(announce: true) else { return }
         episode.isPlayed = played
         episode.inboxDismissed = played
         episode.updatedAt = .now
@@ -469,7 +471,7 @@ final class WatchLibrary {
         stageEpisode(episode)
         let removedFromQueue = played && episode.queuePosition != nil && !keepFinishedEpisodesInQueue
         if removedFromQueue { stageQueueRemoval(episode, at: episode.updatedAt) }
-        persist()
+        guard commitAction(announce: true) else { return }
         if removedFromQueue { onQueueChange?() }
         announceAfterCollapse(played ? "Marked \(episode.title) played" : "Marked \(episode.title) unplayed")
     }
@@ -477,6 +479,7 @@ final class WatchLibrary {
     /// Natural completion keeps the final position and stages Played plus any
     /// Queue removal in the same durable local save for offline reconciliation.
     func finishPlayback(_ episode: WatchEpisode, at position: Double) {
+        guard prepareAction(announce: false) else { return }
         let now = Date.now
         episode.positionSeconds = max(0, position)
         episode.positionUpdatedAt = now
@@ -488,7 +491,7 @@ final class WatchLibrary {
         stageEpisode(episode)
         let removedFromQueue = episode.queuePosition != nil && !keepFinishedEpisodesInQueue
         if removedFromQueue { stageQueueRemoval(episode, at: now) }
-        persist()
+        guard commitAction(announce: false) else { return }
         if removedFromQueue { onQueueChange?() }
     }
 
@@ -511,14 +514,16 @@ final class WatchLibrary {
     }
 
     func dismissFromInbox(_ episode: WatchEpisode) {
+        guard prepareAction(announce: true) else { return }
         episode.inboxDismissed = true
         episode.inboxDismissedUpdatedAt = .now
         stageEpisode(episode)
-        persist()
+        guard commitAction(announce: true) else { return }
         announceAfterCollapse("Removed \(episode.title) from Inbox")
     }
 
     func enqueue(_ episode: WatchEpisode, next: Bool) {
+        guard prepareAction(announce: true) else { return }
         let queued = episodes.filter { $0.queuePosition != nil }.sorted { ($0.queuePosition ?? 0) < ($1.queuePosition ?? 0) }
         let remaining = queued.filter { $0.identity != episode.identity }
         var reordered = remaining
@@ -527,18 +532,16 @@ final class WatchLibrary {
         episode.updatedAt = .now
         episode.queueMembershipUpdatedAt = episode.updatedAt
         for item in reordered { item.queueOrderUpdatedAt = .now; stageQueue(item) }
-        persist()
+        guard commitAction(announce: true) else { return }
         onQueueChange?()
         let result = "Added \(episode.title) to \(next ? "Play Next" : "Play Later")"
-        #if DEBUG
-        onEnqueueAnnouncement?(result)
-        #endif
-        AccessibilityNotification.Announcement(result).post()
+        postActionAnnouncement(result)
     }
 
     func removeFromQueue(_ episode: WatchEpisode, announce: Bool = true) {
+        guard prepareAction(announce: announce) else { return }
         stageQueueRemoval(episode, at: .now)
-        persist()
+        guard commitAction(announce: announce) else { return }
         onQueueChange?()
         if announce { announceAfterCollapse("Removed \(episode.title) from Queue") }
     }
@@ -557,28 +560,31 @@ final class WatchLibrary {
     func moveQueue(_ episode: WatchEpisode, offset: Int) {
         var list = queue
         guard let old = list.firstIndex(where: { $0.identity == episode.identity }), list.indices.contains(old + offset) else { return }
+        guard prepareAction(announce: true) else { return }
         list.swapAt(old, old + offset)
         for (index, item) in list.enumerated() { item.queuePosition = index }
         for item in list { item.queueOrderUpdatedAt = .now; stageQueue(item) }
-        persist()
+        guard commitAction(announce: true) else { return }
         onQueueChange?()
         announceAfterCollapse("Moved \(episode.title) \(offset < 0 ? "up" : "down") in Queue")
     }
 
     func addBookmark(_ episode: WatchEpisode) {
+        guard prepareAction(announce: true) else { return }
         let bookmark = WatchBookmark(episode: episode)
         context.insert(bookmark)
         stageBookmark(bookmark, deleted: false)
-        persist()
+        guard commitAction(announce: true) else { return }
         let minutes = Int(episode.positionSeconds) / 60
         let seconds = Int(episode.positionSeconds) % 60
-        AccessibilityNotification.Announcement("Bookmarked at \(minutes):\(String(format: "%02d", seconds))").post()
+        postActionAnnouncement("Bookmarked at \(minutes):\(String(format: "%02d", seconds))")
     }
 
     func removeBookmark(_ bookmark: WatchBookmark) {
+        guard prepareAction(announce: true) else { return }
         stageBookmark(bookmark, deleted: true)
         context.delete(bookmark)
-        persist()
+        guard commitAction(announce: true) else { return }
         announceAfterCollapse("Bookmark deleted")
     }
 
@@ -601,12 +607,59 @@ final class WatchLibrary {
     var downloads: [WatchEpisode] { episodes.filter { $0.downloadFilename != nil } }
 
     #if DEBUG
-    @ObservationIgnored var onEnqueueAnnouncement: ((String) -> Void)?
+    @ObservationIgnored var onActionAnnouncement: ((String) -> Void)?
     @ObservationIgnored var beforePersist: (() throws -> Void)?
     @ObservationIgnored private(set) var reloadCount = 0
     #endif
 
-    func persist(positionOnly: Bool = false) {
+    // Establish a clean boundary before the synchronous user action. If
+    // existing edits cannot save, leave them intact and do not stage more.
+    private func prepareAction(announce: Bool) -> Bool {
+        guard context.hasChanges else { return true }
+        do {
+            #if DEBUG
+            try beforePersist?()
+            #endif
+            try context.save()
+            return true
+        } catch {
+            reportActionFailure(announce: announce)
+            return false
+        }
+    }
+
+    private func commitAction(announce: Bool) -> Bool {
+        guard persist() else {
+            // No suspension or notification between prepareAction and save.
+            // The only changes since the clean boundary belong to this action.
+            context.processPendingChanges()
+            context.rollback()
+            // A retained SwiftData instance can expose its pre-rollback
+            // scalars until refetched, including a coalesced peer event.
+            reload()
+            do { _ = try context.fetch(FetchDescriptor<WatchPendingSyncEvent>()) }
+            catch { AppLog.data.error("Could not reload the Watch sync outbox") }
+            reportActionFailure(announce: announce)
+            return false
+        }
+        return true
+    }
+
+    private func reportActionFailure(announce: Bool) {
+        message = "Could not save this change. Please try again."
+        guard announce, let message else { return }
+        postActionAnnouncement(message)
+    }
+
+    private func postActionAnnouncement(_ message: String) {
+        #if DEBUG
+        onActionAnnouncement?(message)
+        #endif
+        AccessibilityNotification.Announcement(message).post()
+    }
+
+    @discardableResult
+    func persist(positionOnly: Bool = false) -> Bool {
         do {
             #if DEBUG
             try beforePersist?()
@@ -614,8 +667,11 @@ final class WatchLibrary {
             try context.save()
             if !positionOnly { reload() }
             if !isApplyingCloud { onLocalChange?() }
+            return true
+        } catch {
+            message = "Could not save this change. Please try again."
+            return false
         }
-        catch { message = "Could not save this change. Please try again." }
     }
 
     func stageListeningPosition(_ episode: WatchEpisode, previousPosition: Double? = nil) {
@@ -685,6 +741,9 @@ final class WatchLibrary {
     }
 
     private func announceAfterCollapse(_ message: String) {
+        #if DEBUG
+        onActionAnnouncement?(message)
+        #endif
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
             AccessibilityNotification.Announcement(message).post()

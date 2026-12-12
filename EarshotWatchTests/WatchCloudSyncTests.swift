@@ -485,7 +485,6 @@ extension WatchCloudSyncTests {
     }
 
     func testAuditFailedEnqueueDoesNotSignalPeerSuccess() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1")
         let library = try WatchLibrary(inMemory: true)
         let item = makeEpisode()
         library.context.insert(item)
@@ -493,15 +492,53 @@ extension WatchCloudSyncTests {
         library.reload()
         var callbacks = 0
         library.onQueueChange = { callbacks += 1 }
-        var spoken: String?
-        library.onEnqueueAnnouncement = { spoken = $0 }
+        var spoken: [String] = []
+        library.onActionAnnouncement = { spoken.append($0) }
         library.beforePersist = { throw CocoaError(.fileWriteUnknown) }
         library.enqueue(item, next: true)
         let reader = ModelContext(library.context.container)
         XCTAssertNil(try reader.fetch(FetchDescriptor<WatchEpisode>()).first?.queuePosition)
         XCTAssertEqual(try reader.fetchCount(FetchDescriptor<WatchPendingSyncEvent>()), 0)
         XCTAssertEqual(callbacks, 0)
-        XCTAssertNil(spoken)
+        let failure = "Could not save this change. Please try again."
+        XCTAssertEqual(spoken, [failure])
+        XCTAssertNil(item.queuePosition)
+        XCTAssertFalse(library.context.hasChanges)
+        library.markPlayed(item, played: true)
+        library.addBookmark(item)
+        XCTAssertFalse(item.isPlayed)
+        XCTAssertTrue(library.bookmarks.isEmpty)
+        library.finishPlayback(item, at: 77)
+        XCTAssertEqual(spoken, [failure, failure, failure])
+        let pending = WatchPodcast(feedURL: "https://example.test/pending", title: "Unrelated")
+        library.context.insert(pending)
+        library.enqueue(item, next: true)
+        XCTAssertTrue(library.context.hasChanges)
+        XCTAssertNil(item.queuePosition)
+        XCTAssertEqual(callbacks, 0)
+        library.beforePersist = nil
+        try library.context.save()
+        let check = ModelContext(library.container)
+        XCTAssertEqual(try check.fetchCount(FetchDescriptor<WatchPodcast>()), 1)
+        XCTAssertEqual(try check.fetchCount(FetchDescriptor<WatchPendingSyncEvent>()), 0)
+        XCTAssertEqual(try check.fetchCount(FetchDescriptor<WatchBookmark>()), 0)
+        library.enqueue(item, next: true)
+        XCTAssertEqual(callbacks, 1)
+        XCTAssertEqual(spoken, [failure, failure, failure, failure, "Added One to Play Next"])
+        XCTAssertEqual(try ModelContext(library.container).fetchCount(FetchDescriptor<WatchPendingSyncEvent>()), 1)
+        let event = try XCTUnwrap(library.context.fetch(FetchDescriptor<WatchPendingSyncEvent>()).first)
+        let payload = event.payload
+        let date = event.createdAt
+        let clock = item.queueMembershipUpdatedAt
+        library.beforePersist = { throw CocoaError(.fileWriteUnknown) }
+        library.removeFromQueue(item, announce: false)
+        XCTAssertEqual(item.queuePosition, 0)
+        XCTAssertEqual(item.queueMembershipUpdatedAt, clock)
+        XCTAssertEqual(event.payload, payload)
+        XCTAssertEqual(event.createdAt, date)
+        XCTAssertFalse(library.context.hasChanges)
+        XCTAssertEqual(callbacks, 1)
+        XCTAssertEqual(spoken.last, "Added One to Play Next")
     }
 }
 
