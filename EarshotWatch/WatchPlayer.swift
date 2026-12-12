@@ -524,6 +524,15 @@ final class WatchPlayer {
         center.changePlaybackPositionCommand.isEnabled = enabled
     }
 
+    func resumeFromRemoteCommand(_ episode: WatchEpisode) async {
+        let resume = needsInitialSeek ? episode.positionSeconds : positionSeconds
+        if let runtime = WatchRuntimeRegistry.runtime, runtime.player === self {
+            await runtime.playOnWatch(episode, at: resume)
+        } else {
+            await play(episode, at: resume)
+        }
+    }
+
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
@@ -540,9 +549,7 @@ final class WatchPlayer {
             guard let self else { return .commandFailed }
             Task { @MainActor [weak self] in
                 guard let self, let episode = self.episode else { return }
-                if let runtime = WatchRuntimeRegistry.runtime, runtime.player === self {
-                    await runtime.playOnWatch(episode, at: self.positionSeconds)
-                } else { await self.play(episode, at: self.needsInitialSeek ? episode.positionSeconds : self.positionSeconds) }
+                await self.resumeFromRemoteCommand(episode)
             }
             return .success
         }

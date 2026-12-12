@@ -669,6 +669,7 @@ extension EarshotWatchTests {
             player?.pause(announce: false)
         }
         await player.toggle()
+        await player.resumeFromRemoteCommand(episode)
         player.simulatedSeek = { XCTAssertEqual($0, 0) }
         await player.seek(to: 0)
         XCTAssertEqual(try stored().positionSeconds, 0)
