@@ -65,7 +65,6 @@ struct PodcastDescriptionView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
-                        .keyboardShortcut(.cancelAction)
                         .accessibilityHint("Closes the podcast description")
                 }
             }
