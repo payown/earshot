@@ -76,6 +76,10 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- Kashe listens to the opening seven seconds of an interview about a ferry
+  and its supper bell before a client visit. Renata recommended the episode
+  (Chapter 134, build 347).
+
 - Kashe opens a podcast from its folder, then returns to that row; a stale Inbox
   selection cannot mark a show Played after it leaves the chosen scope
   (Chapter 131).
@@ -4242,3 +4246,37 @@ What to try first:
 Kashe's story:
 
 Kashe opened a long-running show from Fiction. Its first episodes appeared without making her wait for the whole archive to become a list. She went back, returned to the show, and asked for more episodes when she was ready. The place she had come from was still close at hand.
+
+---
+
+Chapter 134 - The last word, build 347
+
+What to try first
+
+1. Update Earshot in place to 1.3.2 (347). Keep your library and downloads. With VoiceOver on and Larger Text at its largest setting, open a podcast you follow in Library. Pick one with a long description. From the description, flick right past “Read full description” and the episode controls. Can you reach the first two episodes without a three-finger swipe?
+
+2. In Library, open Discover Podcasts, then Browse Categories. Open a chart and pick a show you don’t follow. Try the same right flicks. If you hear “vertical scroll bar,” please tell us which screen you were on and what VoiceOver said just before it.
+
+3. Long descriptions now show a three-line preview at accessibility text sizes. VoiceOver should still read the whole description in one stop. Try “Read full description,” then Done. Where does focus land? If you use the mini-player, check that flicking left from it still takes you back into Discover. Please put your text size back where you like it afterward.
+
+Kashe’s story
+
+“Did you listen to the one about the ferry?” Renata asked.
+
+“I’m getting there.”
+
+“It’s eleven minutes.”
+
+“I know. I’ve been reading about the boat.”
+
+The last line of the description said the ferry captain’s daughter still had the bell. Kashe had a minute before her next visit. She flicked past the description, found the first episode and pressed Play.
+
+Two sharp rings. Then a woman said, “Dad used to do that to get us in for supper.”
+
+Kashe paused it and sent Renata a message.
+
+“You left out the best part.”
+
+“You’ve heard six seconds.”
+
+“Seven.”
