@@ -2506,6 +2506,180 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Science Fiction"].firstMatch.exists)
     }
 
+    #if targetEnvironment(simulator)
+    // A completed tap or navigation transition can still have the previous
+    // screen's utterance. Observe the transition without moving focus.
+    @available(iOS 27, *)
+    private func waitForShowSpeech(_ matches: (String) -> Bool) async throws -> String {
+        let vo = XCUIDevice.shared.voiceOverService
+        let deadline = ContinuousClock.now + .seconds(10)
+        var speech = ""
+        while ContinuousClock.now < deadline {
+            if vo.isEnabled {
+                speech = (try? vo.currentSpeech().utterance) ?? ""
+                if !speech.isEmpty && matches(speech) { return speech }
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("VoiceOver did not settle on the expected element. Last utterance \(speech.prefix(80))")
+        return speech
+    }
+
+    func testShowTextDiscoverMiniReturn() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshotSeed", "-screenshotScreen", "library", "-previewPagingTest",
+            "-showTextTest", "-showTextMini", "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+        ]
+        let vo = XCUIDevice.shared.voiceOverService
+        if vo.isEnabled { try vo.disable() }
+        app.launch()
+        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Mini player, ")).firstMatch
+        XCTAssertTrue(mini.waitForExistence(timeout: 20))
+        for label in ["Discover podcasts", "Browse categories", "Arts", "Top Arts shows"] {
+            let button = app.buttons[label].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15), "Missing \(label)")
+            button.tap()
+        }
+        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Fixture show 0")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        try vo.enable()
+        addTeardownBlock { @MainActor in try? XCUIDevice.shared.voiceOverService.disable() }
+        _ = try await waitForShowSpeech { _ in true }
+        first.tap()
+        _ = try await waitForShowSpeech { $0.contains("Fixture show 0") }
+        // Touch-explore the inline player, then flick left back into
+        // Discover. The forward path may also include a system scroll bar.
+        for attempt in 1...5 {
+            mini.tap()
+            _ = try await waitForShowSpeech { $0.contains("Mini player") }
+            let previous = try vo.moveBackward().utterance
+            print("DETAIL reverse \(attempt) \(previous.prefix(90))")
+            XCTAssertTrue(previous.contains("Load 25 more results"))
+        }
+        XCTAssertFalse(app.buttons["Close player"].exists)
+    }
+
+    func testFollowedShowTextLarge() async throws {
+        try await verifyShowText(preview: false, size: .large)
+    }
+
+    func testFollowedShowTextAXXXL() async throws {
+        try await verifyShowText(preview: false, size: .accessibilityExtraExtraExtraLarge)
+    }
+
+    func testPreviewShowTextLarge() async throws {
+        try await verifyShowText(preview: true, size: .large)
+    }
+
+    func testPreviewShowTextAXXXL() async throws {
+        try await verifyShowText(preview: true, size: .accessibilityExtraExtraExtraLarge)
+    }
+
+    func testShowTextReadFullDescription() async throws {
+        try await verifyShowText(preview: false, size: .accessibilityExtraExtraExtraLarge, readFull: true)
+    }
+
+    private func verifyShowText(preview: Bool, size: UIContentSizeCategory, readFull: Bool = false) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshotSeed", "-screenshotScreen", "library", "-previewPagingTest", "-showTextTest",
+            "-UIPreferredContentSizeCategoryName", size.rawValue
+        ]
+        let title = preview ? "Fixture show 0" : "Sample Stories"
+        let episodes = preview ? ["Preview episode 119", "Preview episode 118"] : ["River Episode 1", "River Episode 2"]
+        print("DETAIL \(preview ? "preview" : "followed") \(size.rawValue)")
+        let vo = XCUIDevice.shared.voiceOverService
+        if vo.isEnabled { try vo.disable() }
+        app.launch()
+        if preview {
+            for label in ["Discover podcasts", "Browse categories", "Arts", "Top Arts shows"] {
+                let button = app.buttons[label].firstMatch
+                XCTAssertTrue(button.waitForExistence(timeout: 15), "Missing \(label)")
+                button.tap()
+            }
+        }
+        let show = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 20), "Missing synthetic show")
+        try vo.enable()
+        addTeardownBlock { @MainActor in try? XCUIDevice.shared.voiceOverService.disable() }
+
+        _ = try await waitForShowSpeech { _ in true }
+        show.tap()
+        _ = try await waitForShowSpeech { $0.localizedCaseInsensitiveContains(title) }
+        show.doubleTap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 12))
+        // currentSpeech can retain the selected Library row (including a
+        // snippet) even after the navigation bar changes. Only the standalone
+        // detail description starts with the opening words of the fixture.
+        // Use forward moves exclusively from here until the requested target.
+        var speech = try vo.currentSpeech().utterance
+        var described = false, sorted = false, readButton = false
+        var reached = 0
+        for stop in 0..<24 {
+            if stop > 0 { speech = try vo.moveForward().utterance }
+            let lower = speech.lowercased()
+            print("DETAIL \(stop) \(speech.prefix(50)) length=\(speech.count)")
+            if lower.hasPrefix("a quiet morning") {
+                XCTAssertFalse(described, "Expected one description stop")
+                XCTAssertTrue(lower.contains("the final crossing"), "The spoken description was truncated")
+                described = true
+            }
+            if lower.contains("read full description") {
+                XCTAssertTrue(described && !sorted)
+                readButton = true
+                if readFull {
+                    try await verifyDescriptionSheet(app, title: title)
+                    return
+                }
+            }
+            if described {
+                XCTAssertFalse(lower.contains("scroll bar") || lower.contains("scrollbar"), "Stopped on \(speech)")
+            }
+            if lower.contains("sort oldest to newest") {
+                XCTAssertTrue(described)
+                sorted = true
+            }
+            for (index, name) in episodes.enumerated() {
+                guard speech.range(of: name + #"\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { continue }
+                XCTAssertTrue(sorted, "VoiceOver skipped the sort control")
+                XCTAssertEqual(index, reached, "Unexpected episode order")
+                reached += 1
+                break
+            }
+            if reached == episodes.count { break }
+        }
+        XCTAssertFalse(readFull, "Read full description was unreachable")
+        XCTAssertEqual(readButton, size.isAccessibilityCategory)
+        XCTAssertEqual(reached, episodes.count, "Forward navigation did not reach both episodes")
+    }
+
+    @available(iOS 27, *)
+    private func verifyDescriptionSheet(_ app: XCUIApplication, title: String) async throws {
+        app.buttons["Read full description"].firstMatch.doubleTap()
+        let sheet = app.navigationBars["Podcast Description"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        var speech = try XCUIDevice.shared.voiceOverService.currentSpeech().utterance
+        for _ in 0..<8 {
+            print("DETAIL sheet \(speech.prefix(50)) length=\(speech.count)")
+            if speech.contains("A quiet morning") && speech.contains("the final crossing") { break }
+            speech = try XCUIDevice.shared.voiceOverService.moveForward().utterance
+        }
+        XCTAssertTrue(speech.contains("A quiet morning") && speech.contains("the final crossing"))
+        let done = sheet.buttons["Done"].firstMatch
+        done.tap()
+        _ = try await waitForShowSpeech { $0.contains("Done") }
+        done.doubleTap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars[title].exists)
+        let restored = try await waitForShowSpeech { !$0.contains("Done") }
+        print("DETAIL restored \(restored.prefix(60))")
+    }
+    #endif
+
     func testUnfollowedPreviewPageExpansionKeepsBackAvailable() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-previewPagingTest"]
