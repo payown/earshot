@@ -65,6 +65,7 @@ struct PodcastDescriptionView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
                         .accessibilityHint("Closes the podcast description")
                 }
             }
@@ -93,6 +94,7 @@ struct ShowDetailDescription: View {
 
     @Environment(\.dynamicTypeSize) private var size
     @State private var showingDescription = false
+    @AccessibilityFocusState(for: .voiceOver) private var readButtonFocused: Bool
 
     static func needsPreview(_ text: String, at size: DynamicTypeSize) -> Bool {
         size.isAccessibilitySize && !text.dropFirst(80).isEmpty
@@ -108,8 +110,11 @@ struct ShowDetailDescription: View {
                 Button("Read full description") { showingDescription = true }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.tint)
+                    .accessibilityFocused($readButtonFocused)
             }
-            .sheet(isPresented: $showingDescription) {
+            .sheet(isPresented: $showingDescription, onDismiss: {
+                readButtonFocused = true
+            }) {
                 PodcastDescriptionView(title: title, plainText: text)
             }
         } else {

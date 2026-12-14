@@ -2740,7 +2740,17 @@ final class EarshotUITests: XCTestCase {
         try await verifyShowText(preview: false, size: .accessibilityExtraExtraExtraLarge, readFull: true)
     }
 
-    private func verifyShowText(preview: Bool, size: UIContentSizeCategory, readFull: Bool = false) async throws {
+    func testDiscoverReadFullDescription() async throws {
+        try await verifyShowText(preview: true, size: .accessibilityExtraExtraExtraLarge, readFull: true)
+    }
+
+    func testDiscoverDescriptionEscape() async throws {
+        try await verifyShowText(preview: true, size: .accessibilityExtraExtraExtraLarge, readFull: true, escape: true)
+    }
+
+    private func verifyShowText(
+        preview: Bool, size: UIContentSizeCategory, readFull: Bool = false, escape: Bool = false
+    ) async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
         let app = XCUIApplication()
         app.launchArguments = [
@@ -2790,7 +2800,7 @@ final class EarshotUITests: XCTestCase {
                 XCTAssertTrue(described && !sorted)
                 readButton = true
                 if readFull {
-                    try await verifyDescriptionSheet(app, title: title)
+                    try await verifyDescriptionSheet(app, title: title, escape: escape)
                     return
                 }
             }
@@ -2816,7 +2826,7 @@ final class EarshotUITests: XCTestCase {
     }
 
     @available(iOS 27, *)
-    private func verifyDescriptionSheet(_ app: XCUIApplication, title: String) async throws {
+    private func verifyDescriptionSheet(_ app: XCUIApplication, title: String, escape: Bool) async throws {
         app.buttons["Read full description"].firstMatch.doubleTap()
         let sheet = app.navigationBars["Podcast Description"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
@@ -2827,14 +2837,27 @@ final class EarshotUITests: XCTestCase {
             speech = try XCUIDevice.shared.voiceOverService.moveForward().utterance
         }
         XCTAssertTrue(speech.contains("A quiet morning") && speech.contains("the final crossing"))
-        let done = sheet.buttons["Done"].firstMatch
-        done.tap()
-        _ = try await waitForShowSpeech { $0.contains("Done") }
-        done.doubleTap()
+        if escape {
+            app.typeKey(.escape, modifierFlags: [])
+        } else {
+            let done = sheet.buttons["Done"].firstMatch
+            done.tap()
+            _ = try await waitForShowSpeech { $0.contains("Done") }
+            done.doubleTap()
+        }
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.navigationBars[title].exists)
-        let restored = try await waitForShowSpeech { !$0.contains("Done") }
-        print("DETAIL restored \(restored.prefix(60))")
+        // The sheet used to return to Back. Wait for actual VoiceOver output
+        // and verify the cursor by moving forward and back without touching.
+        let vo = XCUIDevice.shared.voiceOverService
+        let restored = try await waitForShowSpeech { $0.contains("Read full description") }
+        print("DETAIL restored \(title) \(restored.prefix(80))")
+        XCTAssertTrue(restored.contains("Read full description"))
+        let next = try vo.moveForward().utterance
+        let back = try vo.moveBackward().utterance
+        print("DETAIL next \(next.prefix(80)) reverse \(back.prefix(80))")
+        XCTAssertFalse(next.localizedCaseInsensitiveContains("scroll bar"))
+        XCTAssertTrue(back.contains("Read full description"))
     }
     #endif
 
