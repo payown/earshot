@@ -1426,6 +1426,56 @@ final class FeedRefreshActorTests: XCTestCase {
         XCTAssertTrue(a.inboxDismissed, "Not re-surfaced")
     }
 
+    func testForegroundRefreshSkipsUnchangedPublicationMarkButPersistsAdvance() async throws {
+        let container = try ModelContainerFactory.makeInMemory()
+        let context = ModelContext(container)
+        let url = "https://example.test/stable.xml"
+        let podcast = Podcast(feedURL: url, title: "Stable", lastSeenPubDate: d2)
+        context.insert(podcast)
+        let episode = Episode(guid: "known", title: "Known", audioURL: "https://example.test/audio", pubDate: d2)
+        episode.podcast = podcast
+        context.insert(episode)
+        try context.save()
+
+        let id = podcast.persistentModelID
+        let wrotePodcast = OSAllocatedUnfairLock(initialState: false)
+        let token = NotificationCenter.default.addObserver(
+            forName: ModelContext.didSave, object: nil, queue: nil
+        ) { note in
+            let key = ModelContext.NotificationKey.updatedIdentifiers
+            let value = note.userInfo?[key] ?? note.userInfo?[key.rawValue]
+            let updates = (value as? [PersistentIdentifier]) ?? Array(value as? Set<PersistentIdentifier> ?? [])
+            if updates.contains(id) {
+                wrotePodcast.withLock { $0 = true }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let actor = await FeedRefreshActor.makeBackground(modelContainer: container)
+        let report = await actor.refreshAllReport(
+            feed: FakeFeed(parsedFeed([parsedEpisode("known", d2)])),
+            autoQueueEnabled: false, trigger: .foreground,
+            isCancelled: { false }, onProgress: { _, _ in }
+        )
+        XCTAssertEqual(report.results.count, 1)
+        XCTAssertEqual(report.results.first?.outcome.added, 0)
+        let fresh = ModelContext(container)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<Podcast>()).first?.lastSeenPubDate, d2)
+        XCTAssertNotNil(try fresh.fetch(FetchDescriptor<LocalPodcastState>()).first?.refreshedAt)
+        XCTAssertFalse(wrotePodcast.withLock { $0 })
+
+        // A genuinely newer episode must still advance the mark and notify observers.
+        let advanced = await actor.refreshAllReport(
+            feed: FakeFeed(parsedFeed([parsedEpisode("new", d3), parsedEpisode("known", d2)])),
+            autoQueueEnabled: false, trigger: .foreground,
+            isCancelled: { false }, onProgress: { _, _ in }
+        )
+        XCTAssertEqual(advanced.results.first?.outcome.added, 1)
+        let updated = try ModelContext(container).fetch(FetchDescriptor<Podcast>())
+        XCTAssertEqual(updated.first?.lastSeenPubDate, d3)
+        XCTAssertTrue(wrotePodcast.withLock { $0 })
+    }
+
     /// A same-guid item whose pubDate is NOT newer than the stored value (or is
     /// future-dated) leaves the existing episode untouched.
     func testActorRefreshIgnoresNonNewerOrFutureDatedRepublish() async throws {
