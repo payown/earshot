@@ -76,6 +76,10 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- Renata sends Kashe a list of 83 podcasts. Kashe picks two about ferries
+  and one about a woman who repairs pianos out of a van. Renata listens to
+  four shows about tuning pianos (Chapter 135, build 348).
+
 - Kashe listens to the opening seven seconds of an interview about a ferry
   and its supper bell before a client visit. Renata recommended the episode
   (Chapter 134, build 347).
@@ -4280,3 +4284,43 @@ Kashe paused it and sent Renata a message.
 “You’ve heard six seconds.”
 
 “Seven.”
+
+---
+
+Chapter 135 - The short list, build 348
+
+What to try first
+
+Update Earshot in place to 1.3.2 (348).
+
+1. Choose podcasts before importing. In Library, open Discover Podcasts, then Import OPML file. Pick a file. You should start with zero selected and Import disabled. Try Select All, then Deselect All. Select one show, search for another and try Select Matching. Clear the search. Did the first show stay selected?
+
+Try Cancel first. Nothing should be added. Open the file again, choose a few shows and use the Import button with the count. Check that only those shows and their folders were added. If you use VoiceOver, can you tell which rows are selected?
+
+2. Review a feed address. Use a public show you don’t mind removing. Please leave private feeds out of this test. In its podcast settings, choose Find New Address. Check a public replacement or choose Keep Old Address. A suggestion needs your approval. If you approve one, refresh the show, check its folder and saved place, then use Find New Address, Undo address update, Restore address. Automatic searches are off by default. You can turn them on in Settings, Feed Refresh. Unavailable shows awaiting a decision appear under Needs Review in Library.
+
+3. Check where focus returns. With VoiceOver on and Larger Text at its largest setting, open a followed show with a long description. Choose Read full description, then Done. You should be back on Read full description. Flick right to the episode controls and the first two episodes. Try it again on a show in Discover Podcasts, Browse Categories, then a chart. Please tell us what you hear when the description closes.
+
+Kashe’s story
+
+Renata sent over the list she’d promised.
+
+“You said you’d send me a couple of shows.”
+
+“There are a couple in there you’ll like.”
+
+Kashe opened the file. Eighty-three.
+
+She typed ferry into the search field and picked two. Then she looked for the show Renata had mentioned about a woman who repaired pianos out of the back of a van.
+
+The button said “Import 3.”
+
+She was halfway through tying her shoe when she thought of something. She went back and searched for piano again.
+
+“Renata, how many shows do you listen to about tuning pianos?”
+
+“Four.”
+
+“You don’t have a piano.”
+
+“Neither does the woman in the van.”
