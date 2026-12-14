@@ -31,7 +31,7 @@ struct FeedRepairActions {
     func find(_ podcast: Podcast, automatic: Bool = false, title: String? = nil, manual: String? = nil) async throws {
         var info = try input(podcast)
         if automatic {
-            guard FeedRepair.automatic(in: context), info.repair.needsSearch && info.repair.pending,
+            guard !info.isPrivate, FeedRepair.automatic(in: context), info.repair.needsSearch && info.repair.pending,
                   Date.now.timeIntervalSince(info.repair.lastSearch ?? .distantPast) >= 30 * 86400 else { return }
             // Reserve before suspension so two active scenes cannot both search.
             try change(podcast, expected: info.repair) {
@@ -85,7 +85,7 @@ struct FeedRepairScheduler: View {
             guard let value = FeedRepair.decode(row.value), value.pending, value.needsSearch else { return nil }
             return row.key
         }
-        let enabled = !records.contains { $0.key == FeedRepair.automaticKey && $0.value == "off" }
+        let enabled = records.contains { $0.key == FeedRepair.automaticKey && $0.value == "on" }
         Color.clear.frame(width: 0, height: 0)
             .accessibilityHidden(true)
             .onChange(of: enabled ? jobs : [], initial: true) { _, ids in
@@ -118,7 +118,7 @@ struct FeedRepairsLink: View {
                 }
             case .settings:
                 Toggle("Automatic repair searches", isOn: Binding(get: {
-                    !records.contains { $0.key == FeedRepair.automaticKey && $0.value == "off" }
+                    records.contains { $0.key == FeedRepair.automaticKey && $0.value == "on" }
                 }, set: { value in
                     do {
                         try LocalAppSettingIdentity.setValue(value ? "on" : "off", for: FeedRepair.automaticKey, in: context)
@@ -500,7 +500,9 @@ private struct FeedRepairDetail: View {
             try actions.change(show, expected: record, action)
             announce(words)
             finish()
-        } catch { announce("Couldn’t save the change. Try again.") }
+        } catch {
+            announce((error as? FeedRepair.Problem)?.localizedDescription ?? "Couldn’t save the change. Try again.")
+        }
     }
 
     private func perform(_ work: @escaping @MainActor () async throws -> Void) {

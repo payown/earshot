@@ -643,7 +643,8 @@ actor FeedRefreshActor {
                             to: podcast,
                             autoQueueEnabled: autoQueueEnabled,
                             reconcileExistingEpisodeMetadata:
-                                trigger.reconcilesExistingEpisodeMetadata
+                                trigger.reconcilesExistingEpisodeMetadata,
+                            retainedFiles: record.retainedFiles
                         )
                         applyOutcome.inboxDismissedEpisodes = try enforceInboxLimits(for: podcast, now: .now)
                         try FeedRefreshValidatorStore.set(
@@ -813,7 +814,8 @@ actor FeedRefreshActor {
                 parsed,
                 to: podcast,
                 autoQueueEnabled: autoQueueEnabled,
-                reconcileExistingEpisodeMetadata: true
+                reconcileExistingEpisodeMetadata: true,
+                retainedFiles: record.retainedFiles
             )
             applyOutcome.inboxDismissedEpisodes = try enforceInboxLimits(for: podcast, now: .now)
             // Resolve IDs only after the inserts have permanent identities.
@@ -1751,7 +1753,8 @@ actor FeedRefreshActor {
         _ parsed: ParsedFeed,
         to podcast: Podcast,
         autoQueueEnabled: Bool,
-        reconcileExistingEpisodeMetadata: Bool
+        reconcileExistingEpisodeMetadata: Bool,
+        retainedFiles: [String: String]?
     ) throws -> ApplyOutcome {
         let now = Date.now
         // A malformed feed can contain the same natural key more than once in a
@@ -1877,7 +1880,10 @@ actor FeedRefreshActor {
             ) {
                 metadataUpdatedCount += 1
             }
-            if hadDownloadIntent
+            let retained = retainedFiles?[episode.guid].map { file in
+                localDownloadRows.contains { $0.downloadStatus == .downloaded && $0.downloadPath == file }
+            } ?? false
+            if hadDownloadIntent && !retained
                 && (oldAudioURL != episode.audioURL || lengthMismatch) {
                 // Existing episodes already have permanent IDs. Freeze the
                 // transfer owner here, before another refresh checkpoint.

@@ -49,6 +49,9 @@ final class FeedRepairTests: XCTestCase {
         let requests = await gone.calls
         XCTAssertEqual(requests, [old])
         let actions = FeedRepairActions(context: ctx, search: search(feed()))
+        XCTAssertFalse(FeedRepair.automatic(in: ctx))
+        try LocalAppSettingIdentity.setValue("on", for: FeedRepair.automaticKey, in: ctx)
+        try ctx.save()
         try await actions.find(show, automatic: true)
         let item = FeedRepair.get(old, in: ctx)
         XCTAssertTrue(item.candidates.isEmpty && item.notFound)
@@ -83,7 +86,6 @@ final class FeedRepairTests: XCTestCase {
         var value = FeedRepair()
         value.failed(404, new: true)
         try value.stage(old, in: ctx)
-        try LocalAppSettingIdentity.setValue("off", for: FeedRepair.automaticKey, in: ctx)
         try ctx.save()
         var service = search(feed())
         service.directory = { _, _ in XCTFail("Disabled directory lookup"); return [] }
@@ -92,7 +94,10 @@ final class FeedRepairTests: XCTestCase {
         try await actions.find(show, automatic: true)
         XCTAssertEqual(FeedRepair.get(old, in: ctx), value)
         try ListeningPlacesFeedPrivacy.stageDeviceOnly(feedURL: old, in: ctx)
+        try LocalAppSettingIdentity.setValue("on", for: FeedRepair.automaticKey, in: ctx)
         try ctx.save()
+        try await actions.find(show, automatic: true)
+        XCTAssertEqual(FeedRepair.get(old, in: ctx), value)
         try await actions.find(show, manual: new)
         let candidate = try XCTUnwrap(FeedRepair.get(old, in: ctx).candidates.first)
         XCTAssertTrue(candidate.privateSwitch)
@@ -195,6 +200,42 @@ final class FeedRepairTests: XCTestCase {
             XCTAssertFalse(item.report(index: 1).contains("shh"))
             XCTAssertFalse(item.report(index: 1).contains("example"))
         }
+    }
+
+    func testRefreshKeepsDownloadedFileWhenNewHostDeclaresDifferentLength() async throws {
+        let ctx = TestStore.freshContext()
+        let show = Podcast(feedURL: old, title: "River Stories", websiteURL: site)
+        ctx.insert(show)
+        let item = Episode(guid: "local", title: "Waves", audioURL: old + "/old.mp3", pubDate: date)
+        ctx.insert(item)
+        item.podcast = show
+        let file = try DownloadPaths.downloadsDirectory().appending(path: UUID().uuidString + ".mp3")
+        let bytes = Data(repeating: 37, count: 128)
+        try bytes.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        LocalStateStore.setDownloadStatus(.downloading, on: item, in: ctx)
+        try ctx.save()
+        var changed = feed()
+        changed.episodes[0].enclosureByteLength = 456
+        let actions = FeedRepairActions(context: ctx, search: search(changed))
+        try await actions.find(show)
+        let candidate = try XCTUnwrap(FeedRepair.get(old, in: ctx).suggested)
+        do {
+            try await actions.update(show, candidate: candidate, bulk: true)
+            XCTFail("A transfer in progress must keep its original source")
+        } catch FeedRepair.Problem.transferring {}
+        XCTAssertEqual(item.audioURL, old + "/old.mp3")
+        LocalStateStore.setDownloadPath(file.lastPathComponent, on: item, in: ctx)
+        LocalStateStore.setDownloadStatus(.downloaded, on: item, in: ctx)
+        try ctx.save()
+        try await actions.update(show, candidate: candidate, bulk: false)
+        let repo = SubscriptionRepository(context: ctx, feed: Fetcher(.success(changed)))
+        _ = try await repo.refresh(show)
+        let key = EpisodeLocalKey(feedURL: old, guid: "local")
+        let row = try XCTUnwrap(LocalStateStore.episodeRows(for: key, in: ModelContext(ctx.container)).first)
+        XCTAssertEqual(row.downloadPath, file.lastPathComponent)
+        XCTAssertEqual(row.downloadStatus, .downloaded)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
 
     func testMoveAndUndoAcrossDiskReopen() async throws {

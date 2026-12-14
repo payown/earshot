@@ -22,12 +22,16 @@ struct FeedRepair: Codable, Sendable, Equatable {
     var candidates: [Candidate] = []
     var destination: String?
     var aliases: [String: String] = [:]
+    // Only protect the exact local copy retained at approval. A new download
+    // has a new file name and follows the usual publisher correction policy.
+    var retainedFiles: [String: String]?
     var undo: Snapshot?
 
     struct Snapshot: Codable, Equatable {
         let destination: String?
         let aliases: [String: String]
         let audio: [String: String]
+        let retainedFiles: [String: String]?
         let title: String
         let author: String?
         let website: String?
@@ -93,7 +97,7 @@ struct FeedRepair: Codable, Sendable, Equatable {
     }
 
     static func automatic(in context: ModelContext) -> Bool {
-        LocalAppSettingIdentity.value(for: automaticKey, in: context) != "off"
+        LocalAppSettingIdentity.value(for: automaticKey, in: context) == "on"
     }
 
     mutating func failed(_ code: Int?, new: Bool = false, now: Date = .now) {
@@ -190,9 +194,10 @@ struct FeedRepair: Codable, Sendable, Equatable {
     }
 
     enum Problem: LocalizedError {
-        case unsafe, invalid, changed, conflict, unrelated, incomplete
+        case unsafe, invalid, changed, conflict, unrelated, incomplete, transferring
         var errorDescription: String? {
             switch self {
+            case .transferring: "Wait for this show’s downloads to finish, then try again."
             case .unsafe: "A public address is required for this check."
             case .invalid, .unrelated: "No new address found"
             case .incomplete: "No new address found. Some checks failed. Try again later."
@@ -202,9 +207,23 @@ struct FeedRepair: Codable, Sendable, Equatable {
         }
     }
 
+    // An in-flight transfer is also bound to its source enclosure URL.
+    // Changing the URL would make its completion fail the ownership check.
+    private func requireIdleDownloads(_ podcast: Podcast, in context: ModelContext) throws {
+        let feed = FeedURLIdentity.canonical(podcast.feedURL)
+        let states = try context.fetch(FetchDescriptor<LocalEpisodeState>(
+            predicate: #Predicate { $0.podcastFeedURL == feed }
+        ))
+        if states.contains(where: { ActiveDownloadState($0.downloadStatus) != nil }) ||
+            (podcast.episodes ?? []).contains(where: { ActiveDownloadState($0.downloadStatus) != nil }) {
+            throw Problem.transferring
+        }
+    }
+
     /// Caller saves this transaction with the repair record. No episode,
     /// Queue item or background download is deleted or assigned a new key.
     mutating func apply(_ verified: Verified, to podcast: Podcast, in context: ModelContext) throws {
+        try requireIdleDownloads(podcast, in: context)
         let source = podcast.feedURL
         let candidate = verified.candidate
         guard podcast.isFollowed, candidates.contains(candidate), candidate.id != (destination ?? source),
@@ -223,12 +242,18 @@ struct FeedRepair: Codable, Sendable, Equatable {
         }
         var saved: [String: String] = [:]
         for item in local where media[item.guid] != nil { saved[item.guid] = item.audioURL }
-        undo = Snapshot(destination: destination, aliases: aliases, audio: saved, title: podcast.title,
+        undo = Snapshot(destination: destination, aliases: aliases, audio: saved,
+                        retainedFiles: retainedFiles, title: podcast.title,
                         author: podcast.author, website: podcast.websiteURL, guid: podcastGUID)
         try FeedRefreshValidatorStore.remove(feedURL: source, in: context)
+        var files = [String: String]()
         for episode in local {
+            if let file = episode.downloadPath, episode.downloadStatus == .downloaded {
+                files[episode.guid] = file
+            }
             if let replacement = media[episode.guid] { episode.audioURL = replacement }
         }
+        retainedFiles = files.isEmpty ? nil : files
         podcast.title = verified.feed.title
         podcast.author = verified.feed.author
         podcast.websiteURL = verified.feed.websiteURL
@@ -240,6 +265,7 @@ struct FeedRepair: Codable, Sendable, Equatable {
 
     mutating func undoMove(_ podcast: Podcast, in context: ModelContext) throws {
         guard let snapshot = undo else { throw Problem.changed }
+        try requireIdleDownloads(podcast, in: context)
         try FeedRefreshValidatorStore.remove(feedURL: podcast.feedURL, in: context)
         for item in podcast.episodes ?? [] {
             if let original = snapshot.audio[item.guid] { item.audioURL = original }
@@ -249,6 +275,7 @@ struct FeedRepair: Codable, Sendable, Equatable {
         podcast.websiteURL = snapshot.website
         podcastGUID = snapshot.guid
         aliases = snapshot.aliases
+        retainedFiles = snapshot.retainedFiles
         destination = snapshot.destination
         undo = nil
         recovered()
