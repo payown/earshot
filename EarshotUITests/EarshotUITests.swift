@@ -2525,6 +2525,164 @@ final class EarshotUITests: XCTestCase {
         return speech
     }
 
+    private func launchOPMLPreview(size: UIContentSizeCategory = .large) throws -> XCUIApplication {
+        if #available(iOS 27, *), XCUIDevice.shared.voiceOverService.isEnabled {
+            try XCUIDevice.shared.voiceOverService.disable()
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshotSeed", "-screenshotScreen", "library", "-showTextTest", "-opmlPreviewTest",
+            "-UIPreferredContentSizeCategoryName", size.rawValue
+        ]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Import Podcasts"].waitForExistence(timeout: 25))
+        XCTAssertTrue(app.staticTexts["0 of 3 selected"].waitForExistence(timeout: 5))
+        let empty = app.buttons["Import 0"].firstMatch
+        XCTAssertTrue(empty.exists)
+        XCTAssertFalse(empty.isEnabled)
+        return app
+    }
+
+    private func opmlRow(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+    }
+
+    private func cancelOPMLPreview(_ app: XCUIApplication) {
+        let cancel = app.navigationBars["Import Podcasts"].buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
+        XCTAssertTrue(app.navigationBars["Import Podcasts"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(opmlRow("Sample Stories", in: app).waitForExistence(timeout: 10))
+        for title in ["River News", "Garden Hour", "City News"] {
+            XCTAssertFalse(opmlRow(title, in: app).exists, "Cancel must leave the library unchanged")
+        }
+    }
+
+    func testOPMLPickersFromSettingsAndDiscover() throws {
+        if #available(iOS 27, *), XCUIDevice.shared.voiceOverService.isEnabled {
+            try XCUIDevice.shared.voiceOverService.disable()
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-showTextTest"]
+        app.launch()
+        for settings in [true, false] {
+            let tab = app.tabBars.buttons[settings ? "Settings" : "Library"]
+            XCTAssertTrue(tab.waitForExistence(timeout: 15))
+            tab.tap()
+            let route = app.buttons[settings ? "Data" : "Discover podcasts"].firstMatch
+            for _ in 0..<5 where !route.isHittable { app.swipeUp() }
+            route.tap()
+            let pick = app.buttons[settings ? "Import podcasts (OPML)" : "Import OPML file"].firstMatch
+            for _ in 0..<4 where !pick.isHittable { app.swipeUp() }
+            pick.tap()
+            let cancel = app.buttons["Cancel"].firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+            cancel.tap()
+            XCTAssertTrue(pick.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.navigationBars["Import Podcasts"].exists)
+        }
+    }
+
+    func testOPMLPreviewImportMatching() throws {
+        let app = try launchOPMLPreview()
+        app.buttons["Select All"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["3 of 3 selected"].waitForExistence(timeout: 5))
+        app.buttons["Deselect All"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["0 of 3 selected"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Import 0"].firstMatch.isEnabled)
+        let field = app.textFields["Search podcasts"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("News\n")
+        let matching = app.buttons["Select Matching"].firstMatch
+        XCTAssertTrue(matching.waitForExistence(timeout: 5))
+        XCTAssertFalse(opmlRow("Garden Hour", in: app).exists)
+        matching.tap()
+        XCTAssertTrue(app.staticTexts["2 of 3 selected"].waitForExistence(timeout: 5))
+        let confirm = app.buttons["Import 2"].firstMatch
+        XCTAssertTrue(confirm.isEnabled && confirm.isHittable)
+        confirm.tap()
+        XCTAssertTrue(app.navigationBars["Import Podcasts"].waitForNonExistence(timeout: 10))
+        for title in ["River News", "City News"] {
+            XCTAssertTrue(opmlRow(title, in: app).waitForExistence(timeout: 15), "Missing \(title) in Library")
+        }
+        XCTAssertTrue(opmlRow("Sample Stories", in: app).exists)
+        XCTAssertFalse(opmlRow("Garden Hour", in: app).exists)
+        print("OPML confirmed two matching shows in Library")
+    }
+
+    func testOPMLPreviewSearchAndCancel() throws {
+        let app = try launchOPMLPreview()
+        let garden = opmlRow("Garden Hour", in: app)
+        garden.tap()
+        XCTAssertTrue(garden.isSelected)
+        let field = app.textFields["Search podcasts"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("News\n")
+        let matching = app.buttons["Select Matching"].firstMatch
+        XCTAssertTrue(matching.waitForExistence(timeout: 5))
+        matching.tap()
+        XCTAssertTrue(app.staticTexts["3 of 3 selected"].waitForExistence(timeout: 5))
+        app.buttons["Deselect Matching"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["1 of 3 selected"].waitForExistence(timeout: 5))
+        XCTAssertFalse(opmlRow("River News", in: app).isSelected)
+        XCTAssertFalse(opmlRow("City News", in: app).isSelected)
+        field.tap()
+        field.typeText("zzzz\n")
+        XCTAssertTrue(app.staticTexts["No matching podcasts"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Import 1"].exists, "The hidden selection must survive an empty result")
+        cancelOPMLPreview(app)
+    }
+
+    func testOPMLPreviewLargestText() throws {
+        let app = try launchOPMLPreview(size: .accessibilityExtraExtraExtraLarge)
+        let river = opmlRow("River News", in: app)
+        for _ in 0..<6 where !river.isHittable { app.swipeUp() }
+        XCTAssertTrue(river.isHittable)
+        river.tap()
+        XCTAssertTrue(river.isSelected)
+        let confirm = app.buttons["Import 1"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirm.isHittable && confirm.isEnabled)
+        cancelOPMLPreview(app)
+    }
+
+    func testOPMLPreviewVoiceOverSelection() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
+        let app = try launchOPMLPreview()
+        let garden = opmlRow("Garden Hour", in: app)
+        XCTAssertTrue(garden.waitForExistence(timeout: 5))
+        let vo = XCUIDevice.shared.voiceOverService
+        try vo.enable()
+        addTeardownBlock { @MainActor in try? XCUIDevice.shared.voiceOverService.disable() }
+        _ = try await waitForShowSpeech { _ in true }
+        garden.tap()
+        let before = try await waitForShowSpeech { $0.contains("Garden Hour") }
+        print("OPML initial \(before.prefix(100))")
+        XCTAssertFalse(garden.isSelected)
+        XCTAssertTrue(before.localizedCaseInsensitiveContains("not selected"))
+        for selected in [true, false] {
+            garden.doubleTap()
+            let count = selected ? "1 of 3 selected" : "0 of 3 selected"
+            XCTAssertTrue(app.staticTexts[count].waitForExistence(timeout: 5))
+            XCTAssertEqual(garden.isSelected, selected)
+            // currentSpeech may contain the count announcement. Without tapping
+            // or refocusing, the next row must still follow Garden Hour.
+            let current = try await waitForShowSpeech { _ in true }
+            print("OPML after toggle \(current.prefix(100))")
+            let next = try vo.moveForward().utterance
+            print("OPML next \(next.prefix(100))")
+            XCTAssertTrue(next.contains("City News"))
+            let returned = try vo.moveBackward().utterance
+            print("OPML re-entry \(returned.prefix(100))")
+            XCTAssertTrue(returned.contains("Garden Hour"))
+            XCTAssertTrue(returned.localizedCaseInsensitiveContains("selected"))
+            XCTAssertEqual(returned.localizedCaseInsensitiveContains("not selected"), !selected)
+        }
+        XCTAssertFalse(app.buttons["Import 0"].isEnabled)
+    }
+
     func testShowTextDiscoverMiniReturn() async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
         let app = XCUIApplication()

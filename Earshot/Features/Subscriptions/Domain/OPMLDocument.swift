@@ -127,12 +127,53 @@ enum OPMLDocument {
     /// Returns nil for an incomplete document or a non-OPML XML document.
     /// A valid OPML body with no outlines returns an empty array.
     static func validatedGroups(from opml: String) -> [OPMLGroup]? {
-        guard let data = opml.data(using: .utf8) else { return nil }
-        let parser = XMLParser(data: data)
+        guard let entries = validatedEntries(from: opml) else { return nil }
+        var order: [String?] = []
+        var grouped: [String?: [String]] = [:]
+        for entry in entries {
+            let folder = entry.path.last
+            if grouped[folder] == nil { order.append(folder) }
+            grouped[folder, default: []].append(entry.sourceURL)
+        }
+        return order.map { OPMLGroup(folder: $0, feedURLs: grouped[$0] ?? []) }
+    }
+
+    /// A canonical feed URL is the identity used by the bulk subscriber.
+    /// Do not display private feed URLs or use them as accessibility labels.
+    struct Entry: Identifiable, Equatable, Sendable {
+        let id: String
+        let sourceURL: String
+        let title: String
+        var path: [String]
+    }
+
+    static func validatedEntries(from opml: String) -> [Entry]? {
+        let parser = XMLParser(data: Data(opml.utf8))
+        parser.shouldResolveExternalEntities = false
+        parser.externalEntityResolvingPolicy = .never
         let delegate = OPMLGroupParser()
         parser.delegate = delegate
         guard parser.parse(), delegate.hasOPMLRoot, delegate.hasBody else { return nil }
-        return delegate.result()
+        return delegate.entries
+    }
+
+    /// Produce a complete, retryable document containing only confirmed rows.
+    /// Adjacent paths share their prefix. Reopened paths keep file order.
+    static func selectedDocument(_ entries: [Entry], ids: Set<String>) -> Data? {
+        var lines: [String] = []
+        var open: [String] = []
+        for entry in entries where ids.contains(entry.id) {
+            let common = zip(open, entry.path).prefix { $0 == $1 }.count
+            lines += Array(repeating: "</outline>", count: open.count - common)
+            for component in entry.path.dropFirst(common) {
+                lines.append("<outline text=\"\(escape(component))\">")
+            }
+            open = entry.path
+            lines.append(feedLine(for: OPMLFeed(title: entry.title, feedURL: entry.sourceURL), depth: 0))
+        }
+        guard !lines.isEmpty else { return nil }
+        lines += Array(repeating: "</outline>", count: open.count)
+        return Data(document(body: lines.joined(separator: "\n")).utf8)
     }
 
     private static func escape(_ s: String) -> String {
@@ -156,7 +197,8 @@ enum OPMLDocument {
 private final class OPMLGroupParser: NSObject, XMLParserDelegate {
     private var folderStack: [String] = []
     private var elementIsFolder: [Bool] = []
-    private var collected: [(folder: String?, url: String)] = []
+    private(set) var entries: [OPMLDocument.Entry] = []
+    private var positions: [String: Int] = [:]
     /// Only the body and its nested outlines may contain importable outlines.
     private var importableParents: [Bool] = []
     private(set) var hasOPMLRoot = false
@@ -178,12 +220,25 @@ private final class OPMLGroupParser: NSObject, XMLParserDelegate {
         guard isOutline else { return }
         let url = (attributeDict["xmlUrl"] ?? attributeDict["xmlurl"])?
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let outlineName = [attributeDict["text"], attributeDict["title"]]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
         if let url, !url.isEmpty {
-            collected.append((folder: folderStack.last, url: url))
             elementIsFolder.append(false)
+            let id = FeedURLIdentity.canonical(url)
+            guard !id.isEmpty else { return }
+            if let index = positions[id] {
+                // As before, the first named folder wins, even if an earlier
+                // occurrence of this feed was unfiled.
+                if entries[index].path.isEmpty { entries[index].path = folderStack }
+                return
+            }
+            positions[id] = entries.count
+            let fallback = URLComponents(string: id)?.host ?? "Untitled podcast"
+            entries.append(.init(id: id, sourceURL: url, title: outlineName ?? fallback, path: folderStack))
         } else {
-            folderStack.append(attributeDict["text"] ?? attributeDict["title"] ?? "")
-            elementIsFolder.append(true)
+            if let outlineName { folderStack.append(outlineName) }
+            elementIsFolder.append(outlineName != nil)
         }
     }
 
@@ -197,28 +252,6 @@ private final class OPMLGroupParser: NSObject, XMLParserDelegate {
         guard elementName.lowercased() == "outline", isImportable else { return }
         if elementIsFolder.popLast() == true, !folderStack.isEmpty {
             folderStack.removeLast()
-        }
-    }
-
-    func result() -> [OPMLDocument.OPMLGroup] {
-        var order: [String?] = []
-        var byFolder: [String: [String]] = [:]
-        var ungrouped: [String] = []
-        var seenUngrouped = false
-        for item in collected {
-            if let folder = item.folder, !folder.isEmpty {
-                if byFolder[folder] == nil { order.append(folder); byFolder[folder] = [] }
-                byFolder[folder]?.append(item.url)
-            } else {
-                if !seenUngrouped { order.append(nil); seenUngrouped = true }
-                ungrouped.append(item.url)
-            }
-        }
-        return order.map { folder in
-            if let folder {
-                return OPMLDocument.OPMLGroup(folder: folder, feedURLs: byFolder[folder] ?? [])
-            }
-            return OPMLDocument.OPMLGroup(folder: nil, feedURLs: ungrouped)
         }
     }
 }

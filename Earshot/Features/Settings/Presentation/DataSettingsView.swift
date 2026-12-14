@@ -153,7 +153,7 @@ struct DataSettingsView: View {
         // in-app picker, the share-sheet (onOpenURL), and onboarding all behave
         // identically (#OPML share sheet).
         Task {
-            await OPMLFileImporter.stageFile(at: url, coordinator: opmlImportCoordinator)
+            await OPMLFileImporter.previewFile(at: url, coordinator: opmlImportCoordinator)
         }
     }
 

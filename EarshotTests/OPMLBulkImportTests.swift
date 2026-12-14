@@ -55,6 +55,111 @@ final class OPMLBulkImportTests: XCTestCase {
 
     // MARK: All feeds subscribed
 
+    private actor RecordingFeed: FeedFetching {
+        let fetcher: FeedFetching
+        var calls: [String] = []
+        init(_ fetcher: FeedFetching) { self.fetcher = fetcher }
+        func fetch(_ urlString: String) async throws -> ParsedFeed {
+            calls.append(urlString)
+            return try await fetcher.fetch(urlString)
+        }
+    }
+
+    func testFilePreviewImportsAndRetriesOnlySelectedPaths() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "example.opml")
+        let document = """
+        <opml><body>
+          <outline text="West"><outline text="Daily">
+            <outline text="River &amp; News" xmlUrl="https://RIVER.example:443/feed?a=1&amp;b=2"/>
+            <outline text="Skip me" xmlUrl="https://skip.example/feed"/>
+          </outline></outline>
+          <outline text="East"><outline text="Daily">
+            <outline title="City News" xmlUrl="https://city.example/"/>
+          </outline></outline>
+          <outline text="Excluded">
+            <outline text="Duplicate" xmlUrl="https://city.example/"/>
+            <outline text="Garden" xmlUrl="https://garden.example/"/>
+          </outline>
+        </body></opml>
+        """
+        try Data(document.utf8).write(to: file)
+        let ctx = TestStore.freshContext()
+        let store = PendingOPMLImportStore(rootURL: root.appending(path: "pending"))
+        let coordinator = OPMLImportCoordinator(store: store)
+        let feed = RecordingFeed(fetcher())
+        let downloader = FakeDownloader()
+        AppSettingsStore(context: ctx).setInt(2, for: SettingsKey.autoDownloadCount)
+        let repo = SubscriptionRepository(context: ctx, feed: feed, downloader: downloader)
+        let service = OPMLImportService(context: ctx, subscriptions: repo)
+        await OPMLFileImporter.previewFile(at: file, coordinator: coordinator)
+        let review = try XCTUnwrap(coordinator.preview)
+        XCTAssertEqual(review.entries.count, 4)
+        XCTAssertTrue(review.selected.isEmpty)
+        XCTAssertFalse(review.confirm())
+        review.select(true, matchingOnly: false)
+        XCTAssertEqual(review.selected.count, 4)
+        review.select(false, matchingOnly: false)
+        review.query = "NEWS"
+        XCTAssertEqual(review.matches.map(\.title), ["River & News", "City News"])
+        review.select(true, matchingOnly: true)
+        review.query = "garden"
+        review.select(false, matchingOnly: true)
+        review.query = "absent"
+        XCTAssertTrue(review.matches.isEmpty)
+        XCTAssertEqual(review.selected.count, 2)
+        let pending = try await store.load()
+        XCTAssertNil(pending)
+        XCTAssertEqual(try ctx.fetchCount(FetchDescriptor<PodcastFolder>()), 0)
+        XCTAssertEqual(try ctx.fetchCount(FetchDescriptor<Podcast>()), 0)
+        let before = await feed.calls
+        XCTAssertTrue(before.isEmpty && downloader.downloaded.isEmpty)
+        XCTAssertTrue(review.confirm())
+        XCTAssertFalse(review.confirm())
+        await coordinator.finishPreview(review)
+        let staged = try await coordinator.beginContinuation()
+        let bytes = String(decoding: staged.data, as: UTF8.self)
+        XCTAssertFalse(bytes.contains("skip.example") || bytes.contains("garden.example") || bytes.contains("Excluded"))
+        let first = await service.importOPML(bytes)
+        XCTAssertEqual(first.addedCount, 2)
+        let calls = await feed.calls
+        XCTAssertEqual(calls.sorted(), ["https://city.example/", "https://river.example/feed?a=1&b=2"])
+        XCTAssertEqual(downloader.downloaded.count, 4)
+        XCTAssertTrue(downloader.downloaded.allSatisfy { calls.contains($0.podcast?.feedURL ?? "") })
+        try await coordinator.keepPending(result: .zero, reason: .cancelled)
+        let restored = OPMLImportCoordinator(store: store)
+        await restored.restorePendingImport()
+        let retry = try await restored.beginContinuation()
+        XCTAssertEqual(staged.data, retry.data)
+        let second = await service.importOPML(String(decoding: retry.data, as: UTF8.self))
+        XCTAssertEqual(second.alreadyPresentCount, 2)
+        let retryCalls = await feed.calls
+        XCTAssertEqual(retryCalls, calls)
+        XCTAssertEqual(try ctx.fetchCount(FetchDescriptor<PodcastFolder>()), 4)
+        let links = try ctx.fetch(FetchDescriptor<FolderMembership>())
+        XCTAssertEqual(links.count, 2)
+        XCTAssertEqual(links.compactMap { $0.folder?.parent?.name }.sorted(), ["East", "West"])
+        XCTAssertTrue(links.allSatisfy { $0.folder?.name == "Daily" })
+    }
+
+    func testLargeNestedPreviewFiltersWithoutReselectingHiddenFeeds() throws {
+        let feeds = (0..<3000).map { "<outline text=\"Show \($0)\" xmlUrl=\"https://test.example/\($0)\"/>" }
+        let xml = "<opml><body><outline text=\"A\"><outline text=\"B\">" + feeds.joined() + "</outline></outline></body></opml>"
+        let entries = try XCTUnwrap(OPMLDocument.validatedEntries(from: xml))
+        XCTAssertEqual(entries.count, 3000)
+        let review = OPMLImportPreview(displayName: "big.opml")
+        review.load(.ready(entries))
+        review.toggle(entries[0])
+        review.query = "show 2999"
+        review.select(true, matchingOnly: true)
+        review.query = ""
+        XCTAssertEqual(review.selected, [entries[0].id, entries[2999].id])
+        let output = try XCTUnwrap(OPMLDocument.selectedDocument(entries, ids: review.selected))
+        XCTAssertEqual(OPMLDocument.validatedEntries(from: String(decoding: output, as: UTF8.self)), [entries[0], entries[2999]])
+    }
+
     func testBulkImportSubscribesEveryFeed() async throws {
         let ctx = TestStore.freshContext()
         let repo = SubscriptionRepository(context: ctx, feed: fetcher())

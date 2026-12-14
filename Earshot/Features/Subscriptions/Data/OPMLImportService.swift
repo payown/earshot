@@ -71,7 +71,11 @@ final class OPMLImportService {
     private let context: ModelContext
     private let subscriptions: SubscriptionRepository
     private let beforeFolderOperation: ((FolderPersistenceOperation) throws -> Void)?
-    private var folderCache: [String: PodcastFolder] = [:]
+    private struct FolderKey: Hashable {
+        let parent: PersistentIdentifier?
+        let name: String
+    }
+    private var folderCache: [FolderKey: PodcastFolder] = [:]
     private struct MembershipKey: Hashable {
         let folderID: PersistentIdentifier
         let feedURL: String
@@ -86,6 +90,13 @@ final class OPMLImportService {
     /// (#635); `nil` (the default) means the cap isn't enforced.
     init(context: ModelContext, downloader: EpisodeDownloading? = nil, isEntitled: Bool? = nil) {
         self.context = context
+        #if DEBUG
+        if ScreenshotHarness.isOPMLTest {
+            self.subscriptions = SubscriptionRepository(context: context, feed: OPMLTestFeed(), isEntitled: isEntitled)
+            self.beforeFolderOperation = nil
+            return
+        }
+        #endif
         self.subscriptions = SubscriptionRepository(context: context, downloader: downloader, isEntitled: isEntitled)
         self.beforeFolderOperation = nil
     }
@@ -142,33 +153,22 @@ final class OPMLImportService {
             PerformanceSignposts.signposter.endInterval("WholeOPMLImport", wholeImport)
         }
         let parseInterval = PerformanceSignposts.signposter.beginInterval("OPMLParse")
-        let parsedGroups = await Task.detached(priority: .userInitiated) {
-            OPMLDocument.validatedGroups(from: opml)
+        let parsedEntries = await Task.detached(priority: .userInitiated) {
+            OPMLDocument.validatedEntries(from: opml)
         }.value
         PerformanceSignposts.signposter.endInterval(
             "OPMLParse",
             parseInterval,
-            "groupCount=\(parsedGroups?.count ?? 0)"
+            "feedCount=\(parsedEntries?.count ?? 0)"
         )
-        guard let groups = parsedGroups else {
+        guard let entries = parsedEntries else {
             return OPMLImportOutcome(importedCount: 0, skippedForCapCount: 0, invalidDocument: true)
         }
         // Flatten to an ordered list of feed URLs and a trimmed-URL -> folder-name
         // map. A URL keeps its FIRST folder if it somehow appears twice (mirrors the
         // old loop, which created the membership on first encounter).
-        var orderedURLs: [String] = []
-        var seenURLs: Set<String> = []
-        var folderForURL: [String: String] = [:]
-        for group in groups {
-            for feedURL in group.feedURLs {
-                let canonical = FeedURLIdentity.canonical(feedURL)
-                guard !canonical.isEmpty else { continue }
-                if seenURLs.insert(canonical).inserted { orderedURLs.append(canonical) }
-                if let folderName = group.folder, folderForURL[canonical] == nil {
-                    folderForURL[canonical] = folderName
-                }
-            }
-        }
+        let orderedURLs = entries.map(\.id)
+        let folderForURL = Dictionary(uniqueKeysWithValues: entries.filter { !$0.path.isEmpty }.map { ($0.id, $0.path) })
         guard !orderedURLs.isEmpty else { return OPMLImportOutcome(importedCount: 0, skippedForCapCount: 0) }
 
         // Report the resolved (de-duped) total up front so the progress screen
@@ -211,7 +211,7 @@ final class OPMLImportService {
 
     private func applyFolderAssignments(
         _ outcomes: [SubscriptionRepository.BulkSubscribeOutcome],
-        folderForURL: [String: String]
+        folderForURL: [String: [String]]
     ) throws {
         guard outcomes.contains(where: { folderForURL[FeedURLIdentity.canonical($0.feedURL)] != nil }) else { return }
         // Users can edit folders while feeds are being fetched. Build these
@@ -224,8 +224,9 @@ final class OPMLImportService {
             if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
             return String(describing: $0.persistentModelID) < String(describing: $1.persistentModelID)
         }
-        for folder in folders where folderCache[folder.name] == nil {
-            folderCache[folder.name] = folder
+        for folder in folders {
+            let key = FolderKey(parent: folder.parent?.persistentModelID, name: folder.name)
+            if folderCache[key] == nil { folderCache[key] = folder }
         }
         try beforeFolderOperation?(.fetchMemberships)
         membershipCache = Set(
@@ -240,9 +241,22 @@ final class OPMLImportService {
         // No suspension or save occurs during this pass, so temporary identifiers
         // remain stable while the caches are used. The next import rebuilds them.
         for outcome in outcomes {
-            guard let folderName = folderForURL[FeedURLIdentity.canonical(outcome.feedURL)] else { continue }
-            let folder = findOrCreateFolder(named: folderName, inserted: &insertedFolders)
-            addMembership(outcome.podcast, to: folder, inserted: &insertedMemberships)
+            guard let path = folderForURL[FeedURLIdentity.canonical(outcome.feedURL)] else { continue }
+            var parent: PodcastFolder?
+            for name in path {
+                let key = FolderKey(parent: parent?.persistentModelID, name: name)
+                if let existing = folderCache[key] {
+                    parent = existing
+                } else {
+                    let folder = PodcastFolder(name: name)
+                    folder.parent = parent
+                    context.insert(folder)
+                    insertedFolders.append(folder)
+                    folderCache[key] = folder
+                    parent = folder
+                }
+            }
+            if let parent { addMembership(outcome.podcast, to: parent, inserted: &insertedMemberships) }
         }
         do {
             if context.hasChanges {
@@ -258,15 +272,6 @@ final class OPMLImportService {
             membershipCache = []
             throw error
         }
-    }
-
-    private func findOrCreateFolder(named name: String, inserted: inout [PodcastFolder]) -> PodcastFolder {
-        if let existing = folderCache[name] { return existing }
-        let folder = PodcastFolder(name: name)
-        context.insert(folder)
-        inserted.append(folder)
-        folderCache[name] = folder
-        return folder
     }
 
     private func addMembership(_ podcast: Podcast, to folder: PodcastFolder, inserted: inout [FolderMembership]) {

@@ -14,6 +14,33 @@ final class OPMLImportCoordinatorTests: XCTestCase {
         )
     }
 
+    func testPreviewCancelEmptyAndInvalidKeepPreviousPendingFile() async throws {
+        let store = try makeStore()
+        let coordinator = OPMLImportCoordinator(store: store)
+        let original = try await coordinator.stage(Data("previous".utf8), displayName: "previous.opml")
+        let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).opml")
+        defer { try? FileManager.default.removeItem(at: file) }
+        for xml in ["<opml><body><outline xmlUrl='https://a.example/'/>", "<opml><body/></opml>", "<rss/>",
+                    "<opml><body><outline xmlUrl='https://a.example/'/></body></opml>"] {
+            try Data(xml.utf8).write(to: file)
+            await coordinator.previewFile(at: file)
+            let preview = try XCTUnwrap(coordinator.preview)
+            if xml.hasPrefix("<rss") || !xml.hasSuffix("</opml>") {
+                guard case .invalid = preview.result else { return XCTFail("Malformed input was accepted") }
+            } else if xml.contains("<body/>") {
+                XCTAssertTrue(preview.entries.isEmpty)
+            } else {
+                XCTAssertEqual(preview.entries.count, 1)
+                preview.select(true, matchingOnly: false)
+            }
+            await coordinator.finishPreview(preview)
+            XCTAssertNil(coordinator.preview)
+            let kept = try await store.load()
+            XCTAssertEqual(kept?.metadata, original)
+            XCTAssertEqual(coordinator.state, .pending(original))
+        }
+    }
+
     func testRestoreIsIdleWithoutPendingDocument() async throws {
         let coordinator = OPMLImportCoordinator(store: try makeStore())
 
