@@ -2648,6 +2648,61 @@ final class EarshotUITests: XCTestCase {
         cancelOPMLPreview(app)
     }
 
+    func testFeedRepairKeyboardDecision() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-showTextTest", "-repairTest"]
+        app.launch()
+        let review = app.buttons["Needs Review (2)"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 25))
+        review.tap()
+        let filter = app.textFields["Filter shows"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        filter.tap()
+        filter.typeText("Wave\n")
+        XCTAssertTrue(app.navigationBars["Feed repair report"].waitForExistence(timeout: 5))
+        app.typeKey("s", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.staticTexts["No matching podcasts"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Needs Review (1)"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testFeedRepairVoiceOverDecision() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-showTextTest", "-repairTest"]
+        app.launch()
+        let review = app.buttons["Needs Review (2)"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 25))
+        let vo = XCUIDevice.shared.voiceOverService
+        try vo.enable()
+        addTeardownBlock { @MainActor in try? XCUIDevice.shared.voiceOverService.disable() }
+        _ = try await waitForShowSpeech { _ in true }
+        for button in [review, app.buttons["Sample Stories"].firstMatch] {
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            button.tap()
+            _ = try await waitForShowSpeech { $0.contains(button.label) }
+            button.doubleTap()
+        }
+        XCTAssertTrue(app.navigationBars["Feed repair report"].waitForExistence(timeout: 5))
+        let report = app.staticTexts["The publisher returned HTTP 410."].firstMatch
+        report.tap()
+        _ = try await waitForShowSpeech { $0.contains("410") }
+        var headings = 0
+        for _ in 0..<28 {
+            let speech = try vo.moveForward().utterance
+            print("REPAIR \(speech.prefix(68))")
+            if speech.localizedCaseInsensitiveContains("heading") { headings += 1 }
+            if speech.contains("Snooze for 7 days") { break }
+        }
+        XCTAssertGreaterThanOrEqual(headings, 2)
+        let snooze = app.buttons["Snooze for 7 days"].firstMatch
+        XCTAssertTrue(snooze.isHittable)
+        snooze.doubleTap()
+        XCTAssertTrue(app.navigationBars["Review Feed Repairs"].waitForExistence(timeout: 5))
+        let next = try await waitForShowSpeech { $0.contains("Wave Report") }
+        print("REPAIR focus \(next.prefix(80))")
+    }
+
     func testOPMLPreviewVoiceOverSelection() async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
         let app = try launchOPMLPreview()

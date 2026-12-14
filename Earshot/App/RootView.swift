@@ -405,6 +405,7 @@ struct RootView: View {
         // mechanism and VoiceOver folding as the Inbox badge above, on tab 1.
         .background(QueueTabBadge(selectedTab: selectedTab))
         .background(AppIconBadgeObserver())
+        .background(FeedRepairScheduler())
         .background {
             KeyWindowProbe { window in
                 windowReference.value = window

@@ -171,6 +171,7 @@ struct SubscriptionsView: View {
             folderDestination: $folderDestination
         ) {
             List(selection: $selectedPodcast) {
+                FeedRepairsLink(route: .library)
                 NavigationLink {
                     PersonalAudioLibraryScreen()
                 } label: {

@@ -175,6 +175,7 @@ struct FeedService {
         } catch HTTPError.badURL {
             throw FeedError.badURL
         } catch let error as HTTPError {
+            if FeedRepair.permanent(error) != nil { throw error }
             throw FeedError.network(error.localizedDescription)
         }
     }
@@ -190,6 +191,7 @@ struct FeedService {
         } catch HTTPError.badURL {
             throw FeedError.badURL
         } catch let error as HTTPError {
+            if FeedRepair.permanent(error) != nil { throw error }
             throw FeedError.network(error.localizedDescription)
         }
     }

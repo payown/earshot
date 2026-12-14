@@ -120,6 +120,11 @@ struct FeedRefreshSettingsView: View {
                             .id("feedRetryStatus")
                     }
                 }
+                Section {
+                    FeedRepairsLink(route: .settings)
+                } header: { Text("Feed repair") } footer: {
+                    Text("Search for a public feed after repeated permanent failures. Earshot asks before changing any address.")
+                }
                 Section("Latest refresh") {
                     Text(summary(snapshot))
                         .accessibilityLabel(summary(snapshot))

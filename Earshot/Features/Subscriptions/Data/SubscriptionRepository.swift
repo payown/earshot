@@ -287,13 +287,20 @@ final class SubscriptionRepository {
                 fallback: feed
             )
         }
-        return try await subscribe(feedURL: directoryResult.feedURL,
-            verifiedDirectoryFeed: verifiedFeed)
+        let show = try await subscribe(feedURL: directoryResult.feedURL, verifiedDirectoryFeed: verifiedFeed)
+        if let id = directoryResult.appleID, directoryResult.directoryResponseURL != nil {
+            var record = FeedRepair.get(show.feedURL, in: context)
+            record.appleID = id
+            try record.stage(show.feedURL, in: context)
+            try context.save()
+        }
+        return show
     }
 
     private func subscribe(feedURL: String,
         verifiedDirectoryFeed: AnonymousVerifiedDirectoryFeed?) async throws -> Podcast {
-        let canonical = FeedURLIdentity.canonical(feedURL)
+        let requested = FeedURLIdentity.canonical(feedURL)
+        let canonical = try FeedRepair.movedAddresses(in: context)[requested] ?? requested
         if (try? PodcastIdentityService(context: context)
             .existingFollowed(feedURL: canonical)) != nil {
             await PodcastIdentityWriteGate.shared.acquire(feedURLs: [canonical])
@@ -607,6 +614,9 @@ struct SubscriptionDeletionRepository {
             try PendingCloudFollowIntent.clear(feedURL: podcast.feedURL, in: context)
             try PendingCloudRemoteActivationIntent.clear(feedURL: podcast.feedURL, in: context)
             try PendingCloudUnfollowIntent.set(feedURL: podcast.feedURL, in: context)
+            for row in try LocalAppSettingIdentity.rows(for: FeedRepair.key(podcast.feedURL), in: context) {
+                context.delete(row)
+            }
             try ListeningPlacesPublicFeedApproval.revoke(feedURL: podcast.feedURL, in: context)
         } catch {
             context.rollback()
@@ -996,6 +1006,7 @@ extension SubscriptionRepository {
     /// order; feeds that threw are absent.
     func subscribeAll(
         feedURLs: [String],
+        titles: [String: String] = [:],
         onProgress: (@MainActor @Sendable (_ completed: Int, _ total: Int, _ currentTitle: String?) -> Void)? = nil
     ) async -> BulkSubscribeResult {
         var seenFeedURLs: Set<String> = []
@@ -1027,7 +1038,7 @@ extension SubscriptionRepository {
         // returns only Sendable PersistentIdentifiers, batching its saves.
         let actor = await FeedRefreshActor.makeBackground(modelContainer: context.container)
         let actorReport = await actor.subscribeAllReport(
-            feedURLs: canonicalFeedURLs, feed: feed, inboxSeedCount: inboxSeedCount,
+            feedURLs: canonicalFeedURLs, feed: feed, inboxSeedCount: inboxSeedCount, titles: titles,
             maximumFollowedCount: maximumFollowedCount, onProgress: onProgress
         )
         let results = actorReport.results

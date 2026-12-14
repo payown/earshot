@@ -80,7 +80,11 @@ struct AddFeedView: View {
         defer { isLoading = false }
         do {
             let podcast = try await SubscriptionRepository(context: context, downloader: downloads, isEntitled: entitlements.isEntitled).subscribe(feedURL: urlString)
-            Announcer.announce("Now following \(podcast.displayName)")
+            if FeedRepair.get(podcast.feedURL, in: context).pending {
+                Announcer.announce("Feed unavailable. Saved for review in Library.")
+            } else {
+                Announcer.announce("Now following \(podcast.displayName)")
+            }
             dismiss()
         } catch {
             // A raw transport string (FeedError.network) garbles VoiceOver (#688). The
