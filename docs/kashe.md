@@ -76,6 +76,10 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- Kashe mistakes two knocks on the piano podcast for someone at her door.
+  She sends Renata the clip, and Renata goes downstairs to answer it
+  (Chapter 136, build 349).
+
 - Renata sends Kashe a list of 83 podcasts. Kashe picks two about ferries
   and one about a woman who repairs pianos out of a van. Renata listens to
   four shows about tuning pianos (Chapter 135, build 348).
@@ -4324,3 +4328,45 @@ She was halfway through tying her shoe when she thought of something. She went b
 “You don’t have a piano.”
 
 “Neither does the woman in the van.”
+
+---
+
+Chapter 136 - The second knock, build 349
+
+What to try first
+
+Update Earshot in place to 1.3.2 (349). Keep your library and iCloud settings as they are. This build reduces work when Earshot checks your Queue and refreshes shows. We’d like to know how VoiceOver feels on your phone.
+
+1. With VoiceOver on, open Queue when the library isn’t refreshing. Notice the first few episodes and your place in one you’ve started. Flick right through several rows, then left through the same ones. Does each flick get a prompt response?
+
+2. In Library, double-tap Refresh library. Go straight back to Queue. Repeat those flicks while it’s refreshing and again just after it finishes. If it finishes quickly, tell us that too. Try moving through Library as well. Do the words come one at a time or all at once after a pause?
+
+3. Check the order of the episodes you started with and your saved place. If you already use Earshot on a second device, compare after it syncs. No need to rearrange, remove or mark anything played.
+
+4. For comparison, go to Library, Discover podcasts, Browse categories, Fiction, Top Fiction shows. Notice the wait for the first shows separately from the next flick. If available, double-tap Load 25 more results, then flick left into the added shows. Switch to another app and back, then flick right. How quickly does it respond? This build has no Discover-specific change.
+
+If you hit a pause, please tell us the screen, the last thing VoiceOver said, what you tried next and roughly how long it took. Did focus move somewhere unexpected? Was a refresh running?
+
+Kashe’s story
+
+The piano tuner knocked twice.
+
+Kashe took out an earbud and opened the door.
+
+Nobody.
+
+She put the earbud back in.
+
+“Now listen to what happens when I put my hand on the lid.”
+
+Two more knocks.
+
+Kashe backed up fifteen seconds. Same two knocks, same distance down the hall.
+
+She sent Renata the episode and the time to start it.
+
+A minute later her phone rang.
+
+“Did you get up?” Kashe asked.
+
+“I went downstairs.”
