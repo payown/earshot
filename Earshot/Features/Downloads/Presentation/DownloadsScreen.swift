@@ -329,6 +329,7 @@ struct DownloadsScreen: View {
                 .accessibilityHint("Removes every downloaded episode from this device")
             }
         }
+        .modifier(DiscoverEntry())
         .sheet(item: $showNotesEpisode) { ShowNotesView(episode: $0) }
         .episodeDetailSheet($compactDetailEpisode)
         .onReceive(NotificationCenter.default.publisher(for: .earshotWillDeleteEpisodes)

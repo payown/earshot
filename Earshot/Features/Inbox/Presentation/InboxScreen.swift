@@ -506,6 +506,7 @@ struct InboxScreen: View {
                 }
             }
         }
+        .modifier(DiscoverEntry())
         .confirmationDialog(
             downloadAllRequest.map {
                 $0.deferredCount > 0
