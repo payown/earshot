@@ -401,17 +401,24 @@ private struct FeedRepairDetail: View {
                     Text("Directory searches are off for private feeds. Enter a public replacement address to check it.")
                 }
                 Button("Check Again") {
+                    let id = show.persistentModelID
+                    let url = show.feedURL
                     perform {
+                        guard PersistentModelLifetime.podcastExists(id, in: context) else { throw FeedError.notFollowed }
                         do {
                             _ = try await SubscriptionRepository(context: context).refresh(show)
-                            var next = FeedRepair.get(show.feedURL, in: context)
+                            guard try PodcastIdentityService(context: ModelContext(context.container))
+                                .existingFollowed(feedURL: url)?.persistentModelID == id else { throw FeedError.notFollowed }
+                            var next = FeedRepair.get(url, in: context)
                             next.recovered()
-                            try next.stage(show.feedURL, in: context)
+                            try next.stage(url, in: context)
                             try context.save()
                             announce("The current address works.")
                             finish()
                         } catch {
-                            guard FeedRepair.permanent(error) != nil else { throw error }
+                            guard FeedRepair.permanent(error) != nil,
+                                  try PodcastIdentityService(context: ModelContext(context.container))
+                                    .existingFollowed(feedURL: url)?.persistentModelID == id else { throw error }
                             try await actions.find(show)
                         }
                     }
@@ -479,7 +486,8 @@ private struct FeedRepairDetail: View {
     }
 
     private func reload() {
-        guard !show.isDeleted && show.modelContext != nil else { return }
+        guard !show.isDeleted, show.modelContext != nil,
+              PersistentModelLifetime.podcastExists(show.persistentModelID, in: context) else { return }
         record = FeedRepair.get(show.feedURL, in: context)
         privateFeed = (try? actions.input(show).isPrivate) ?? true
     }

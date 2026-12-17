@@ -466,6 +466,7 @@ final class SubscriptionRepository {
 
     /// UI deletion must yield while the database scans and cascade save run.
     /// IDs alone cross the executor boundary; the UI's models stay on MainActor.
+    private static var singleRefreshes: [PersistentIdentifier: [UUID: FeedRefreshActor]] = [:]
     private static var unfollowingIDs: Set<PersistentIdentifier> = []
 
     static func isUnfollowing(_ podcastID: PersistentIdentifier?) -> Bool {
@@ -490,6 +491,9 @@ final class SubscriptionRepository {
         let id = podcast.persistentModelID
         Self.unfollowingIDs.insert(id)
         defer { Self.unfollowingIDs.remove(id) }
+        for actor in Self.singleRefreshes[id, default: [:]].values {
+            await actor.invalidateSingleRefresh(id)
+        }
         await BackgroundFeedRefresher.cancelAndWait()
         let worker = await SubscriptionDeletionActor.makeBackground(container: context.container)
         if let prepareInboxRemoval {
@@ -723,11 +727,20 @@ extension SubscriptionRepository {
         _ podcast: Podcast,
         reconcileEpisodeModels: Bool = true
     ) async throws -> RefreshOutcome {
+        let id = podcast.persistentModelID
+        guard !Self.isUnfollowing(id) else { throw FeedError.notFollowed }
         let feedURL = podcast.feedURL
         let actor = await FeedRefreshActor.makeBackground(modelContainer: context.container)
+        guard !Self.isUnfollowing(id) else { throw FeedError.notFollowed }
+        let token = UUID()
+        Self.singleRefreshes[id, default: [:]][token] = actor
+        defer {
+            Self.singleRefreshes[id]?[token] = nil
+            if Self.singleRefreshes[id]?.isEmpty == true { Self.singleRefreshes[id] = nil }
+        }
         guard let outcome = try await actor.refreshOne(
-            feedURL: feedURL, feed: feed, autoQueueEnabled: autoQueueEnabled
-        ) else {
+            feedURL: feedURL, feed: feed, autoQueueEnabled: autoQueueEnabled, expectedID: id
+        ), !Self.isUnfollowing(id) else {
             // A vanished subscription must not be reported as a successful retry.
             throw FeedError.notFollowed
         }
@@ -736,7 +749,7 @@ extension SubscriptionRepository {
         // episodes and advanced high-water mark immediately. Only THIS podcast's
         // episodes need re-faulting.
         mergeBackgroundWrites(
-            affectedPodcastIDs: reconcileEpisodeModels ? [podcast.persistentModelID] : []
+            affectedPodcastIDs: reconcileEpisodeModels ? [id] : []
         )
         publishInboxReentries(outcome.inboxReentryEpisodeIDs + outcome.inboxDismissedEpisodeIDs)
         // Feed-gap recovery inserts dismissed history. It does not create an

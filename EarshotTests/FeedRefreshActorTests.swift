@@ -2574,3 +2574,56 @@ private final class ProgressBox: @unchecked Sendable {
     var lastCompleted = 0
     var lastTotal = 0
 }
+
+extension FeedRefreshActorTests {
+    func testSingleRefreshRejectsStaleSubscription() async throws {
+        enum Change: CaseIterable { case none, repair, address, unfollow, refollow }
+        for change in Change.allCases {
+            let store = try ModelContainerFactory.makeInMemory()
+            let context = store.mainContext
+            let url = "https://audit.test/feed.xml"
+            let show = Podcast(feedURL: url, title: "Original", lastSeenPubDate: .now.addingTimeInterval(-1000))
+            context.insert(show)
+            try context.save()
+            let feed = BlockingBulkFeed(blockedURL: url, feed: ParsedFeed(title: "Updated", episodes: [
+                ParsedEpisode(guid: "one", title: "New", audioURL: "https://audit.test/audio.mp3",
+                              description: nil, pubDate: .now.addingTimeInterval(-30), durationSeconds: 60)
+            ]))
+            let repo = SubscriptionRepository(context: context, feed: feed)
+            let task = Task { try await repo.refresh(show) }
+            await feed.waitUntilBlockedFetchStarts()
+            switch change {
+            case .none: break
+            case .repair:
+                var record = FeedRepair()
+                record.failed(410, new: true)
+                try record.stage(url, in: context)
+            case .address:
+                show.feedURL = "https://audit.test/moved.xml"
+            case .unfollow, .refollow:
+                let removed = await repo.unsubscribeInBackground(show)
+                XCTAssertTrue(removed)
+                if change == .refollow {
+                    context.insert(Podcast(feedURL: url, title: "Replacement"))
+                }
+            }
+            try context.save()
+            await feed.releaseBlockedFetch()
+            do {
+                let result = try await task.value
+                XCTAssertEqual(change, .none)
+                XCTAssertEqual(result.added, 1)
+            } catch FeedError.notFollowed {
+                XCTAssertTrue([.address, .unfollow, .refollow].contains(change))
+            } catch FeedRepair.Problem.changed {
+                XCTAssertEqual(change, .repair)
+            }
+            let fresh = ModelContext(store)
+            let rows = try fresh.fetch(FetchDescriptor<Episode>())
+            XCTAssertEqual(rows.count, change == .none ? 1 : 0)
+            XCTAssertTrue(rows.allSatisfy { $0.podcast != nil })
+            XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<Podcast>()), change == .unfollow ? 0 : 1)
+            XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<QueueItem>()), 0)
+        }
+    }
+}
