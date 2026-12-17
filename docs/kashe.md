@@ -76,6 +76,14 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- The ferry captain’s granddaughter keeps a count on a clipboard. She
+  counts her granddad too. Kashe pauses after 58 seconds (Chapter 138,
+  build 351).
+
+- Kashe hears the ferry captain’s granddaughter at the end of the interview.
+  Renata points her to the next episode, which runs 48 minutes
+  (Chapter 137, internal build 350).
+
 - Kashe mistakes two knocks on the piano podcast for someone at her door.
   She sends Renata the clip, and Renata goes downstairs to answer it
   (Chapter 136, build 349).
@@ -4370,3 +4378,85 @@ A minute later her phone rang.
 “Did you get up?” Kashe asked.
 
 “I went downstairs.”
+
+---
+
+Chapter 137 - One more stop, build 350
+
+What to try first
+
+This internal build is for checking Inbox responsiveness during a library refresh. If you’re still on 349, try these steps there first. Then update in place to 1.3.2 (350). Keep your library, filters and iCloud settings as they are.
+
+1. With VoiceOver on, open Inbox when no refresh is running. Note the Inbox count, the first few episodes in Queue and your playback position. Flick right through several Inbox rows and back again.
+
+2. In Library, double-tap Refresh library. Go straight to Inbox. On a large library, keep flicking right and left as new episodes arrive. Try the same rows again just after the refresh finishes. Does each flick speak promptly? Do you hear a pause followed by several items at once?
+
+3. Check the Inbox count against the new arrivals for your current filter. Check it again after leaving Inbox and coming back. Shows you already have set to auto-queue should still add episodes as usual. The order of the episodes already in Queue should stay the same. Playing audio should continue and paused audio should stay paused at the same place.
+
+If you notice a delay, please tell us the build, roughly how long it lasted, whether new episodes arrived and what VoiceOver said before and after. If the refresh finished before you got to Inbox, that’s useful to know too.
+
+Kashe’s story
+
+At the end of the ferry interview the man said he had one more stop to make.
+
+Kashe heard a gate swing open, a dog bark twice and a very small voice say, “You’re late.”
+
+Then the credits started.
+
+She sent Renata a message.
+
+“Who was waiting for him?”
+
+“His granddaughter. There’s another episode.”
+
+Kashe found it in her Inbox. Forty-eight minutes.
+
+She had nine before her next visit.
+
+She put the phone in her pocket and got out of the car.
+
+Eight minutes later she took it back out.
+
+Just the first minute.
+
+---
+
+Chapter 138 - The first minute, build 351
+
+What to try first
+
+Update in place to Earshot 1.3.2 (351). Keep your library and iCloud settings as they are. This build includes the Inbox speed change from 350 and three stability fixes.
+
+1. Open Inbox with VoiceOver on. Flick through a few episodes and back. In Library, double-tap Refresh library and try Inbox again as episodes arrive. Check the order in Queue and your saved playback position afterward.
+
+2. If you have two shows with the same name, try moving forward and backward by heading in Queue grouped by podcast. Do you land on both shows in both directions? In Library, open a show and listen to an unplayed episode with a known length. Compare that same row in Queue. Tell us which screen you used, your iOS version and exactly what VoiceOver spoke.
+
+3. The fixes cover unfollowing during a feed check, keeping audio when a removal can’t be saved, and avoiding guesses when two episodes could match during feed repair. If you use these features, please check that your saved place, bookmarks and downloads still belong to the right episode. No need to unfollow a favorite, delete a download or move a feed to test this.
+
+Kashe’s story
+
+The little girl had a clipboard.
+
+Kashe knew because every few seconds she could hear the clip snap shut.
+
+“How many people were on the ferry today?” the interviewer asked.
+
+“Twenty-three.”
+
+“Your granddad told me twenty-two.”
+
+“He never counts himself.”
+
+The clip snapped again.
+
+Kashe paused the episode and went inside for her next visit.
+
+When she came back out, Renata had left a message.
+
+“How far did you get?”
+
+Kashe checked.
+
+“Fifty-eight seconds.”
+
+“Are you feeling all right?”
