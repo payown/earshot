@@ -3462,3 +3462,218 @@ final class EarshotSurfaceTests: XCTestCase {
     func testAuditPlayer() throws { try audit("nowPlaying", anchor: "Close player") }
     func testAuditSettings() throws { try audit("settings", anchor: "Accessibility") }
 }
+
+@MainActor
+final class DiscoverRouteTests: XCTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        guard #available(iOS 27, *) else { return }
+        let vo = XCUIDevice.shared.voiceOverService
+        let initial = vo.isEnabled
+        addTeardownBlock { @MainActor in
+            let service = XCUIDevice.shared.voiceOverService
+            if service.isEnabled != initial {
+                if initial { try service.enable() } else { try service.disable() }
+            }
+        }
+        if initial { try vo.disable() }
+    }
+
+    private func open(_ app: XCUIApplication, _ name: String) {
+        let item = app.buttons[name].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 15), name)
+        XCTAssertTrue(item.isHittable, name)
+        item.tap()
+    }
+
+    private func benchmark(held: Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-heldRefreshUITest", "-previewPagingTest"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Refresh library"].waitForExistence(timeout: 30))
+        if held {
+            open(app, "Refresh library")
+            XCTAssertTrue(app.buttons["Refreshing library"].waitForExistence(timeout: 10))
+        }
+        app.tabBars.buttons["Inbox"].firstMatch.tap()
+        XCTAssertTrue(app.tabBars.buttons["Inbox"].firstMatch.isSelected)
+        let discover = app.buttons["Discover podcasts"]
+        let direct = discover.firstMatch.exists
+        let start = ProcessInfo.processInfo.systemUptime
+        XCTAssertTrue(direct, "Direct entry must be present")
+        open(app, "Discover podcasts")
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.searchFields.firstMatch.isHittable)
+        let ready = ProcessInfo.processInfo.systemUptime
+        print("DISC held=\(held) direct=\(direct) entry=\(ready - start)")
+        open(app, "Browse categories")
+        open(app, "Fiction")
+        let chart = ProcessInfo.processInfo.systemUptime
+        open(app, "Top Fiction shows")
+        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Fixture show 0")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        XCTAssertTrue(first.isHittable)
+        let end = ProcessInfo.processInfo.systemUptime
+        print("DISC held=\(held) direct=\(direct) chart=\(end - chart) total=\(end - start)")
+    }
+
+    func testDiscoverBenchmarkIdle() { benchmark(held: false) }
+    func testDiscoverBenchmarkRefresh() { benchmark(held: true) }
+
+    private func launch(_ origin: String, large: Bool = false) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "queue", "-previewPagingTest"]
+        if large {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        app.launch()
+        XCTAssertTrue(app.buttons["Select episodes"].waitForExistence(timeout: 25))
+        if origin != "Queue" { app.tabBars.buttons[origin].firstMatch.tap() }
+        XCTAssertTrue(app.tabBars.buttons[origin].firstMatch.isSelected)
+        return app
+    }
+
+    private func enter(_ app: XCUIApplication) {
+        let links = app.buttons.matching(identifier: "Discover podcasts")
+        XCTAssertTrue(links.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(links.count, 1)
+        open(app, "Discover podcasts")
+        XCTAssertTrue(app.navigationBars["Discover podcasts"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.searchFields.firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["Browse categories"].exists)
+    }
+
+    private func back(_ app: XCUIApplication, origin: String) {
+        // Active native search temporarily replaces the navigation bar.
+        let button = app.navigationBars.buttons["BackButton"].firstMatch
+        if !button.exists {
+            let close = app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Cancel"])).firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
+            close.tap()
+        }
+        XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
+        button.tap()
+        XCTAssertTrue(app.buttons["Discover podcasts"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars["Discover podcasts"].exists)
+        XCTAssertTrue(app.tabBars.buttons[origin].firstMatch.isSelected)
+    }
+
+    func testInboxReturn() {
+        let app = launch("Inbox")
+        enter(app)
+        back(app, origin: "Inbox")
+        XCTAssertTrue(app.buttons["Inbox options"].exists)
+    }
+
+    func testQueueReturnWithSelection() {
+        let app = launch("Queue")
+        open(app, "Select episodes")
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "#166")).firstMatch
+        row.tap()
+        let remove = app.buttons["Remove 1 episode from Queue"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        enter(app)
+        back(app, origin: "Queue")
+        XCTAssertTrue(remove.isHittable)
+        XCTAssertTrue(row.isHittable)
+    }
+
+    func testDownloadsReturnAtLargestText() {
+        let app = launch("Downloads", large: true)
+        enter(app)
+        back(app, origin: "Downloads")
+        XCTAssertTrue(app.buttons["Download activity"].firstMatch.isHittable)
+    }
+
+    func testOneEntranceInEmptyLibrary() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-emptyDiscoverLibrary"]
+        app.launch()
+        let empty = app.staticTexts["No podcasts yet"].firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 20))
+        enter(app)
+        back(app, origin: "Library")
+        XCTAssertTrue(empty.exists)
+    }
+
+    func testLibraryReturnWithScroll() {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-heldRefreshUITest"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Refresh library"].waitForExistence(timeout: 25))
+        app.collectionViews.firstMatch.swipeUp()
+        let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "ZZ Scale show"))
+        guard let anchor = rows.allElementsBoundByIndex.first(where: { $0.isHittable && $0.frame.midY > 240 }) else {
+            XCTFail("Expected a visible scale fixture"); return
+        }
+        let label = anchor.label
+        let y = anchor.frame.midY
+        enter(app)
+        back(app, origin: "Library")
+        let same = app.buttons[label].firstMatch
+        XCTAssertTrue(same.isHittable)
+        XCTAssertEqual(same.frame.midY, y, accuracy: 4)
+    }
+
+    func testSearchEmptyErrorAndRetry() {
+        let app = launch("Downloads")
+        enter(app)
+        let field = app.searchFields.firstMatch
+        field.tap()
+        field.typeText("empty")
+        XCTAssertTrue(app.staticTexts["No podcasts found in the directory."].waitForExistence(timeout: 10))
+        field.buttons.firstMatch.tap()
+        field.typeText("retry")
+        let retry = app.buttons["Try Again"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Couldn't search the directory. Check your connection."].exists)
+        retry.tap()
+        XCTAssertTrue(app.buttons["Preview paging show"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(retry.exists)
+    }
+
+    func testAccessibilityReturn() async throws { try await voiceOverReturn("Inbox") }
+    func testDownloadsVoiceOverReturn() async throws { try await voiceOverReturn("Downloads") }
+    func testQueueVoiceOverReturn() async throws { try await voiceOverReturn("Queue") }
+    func testLibraryVoiceOverReturn() async throws { try await voiceOverReturn("Library") }
+
+    private func voiceOverReturn(_ origin: String) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver automation requires iOS 27") }
+        let vo = XCUIDevice.shared.voiceOverService
+        let app = launch(origin)
+        try vo.enable()
+        @MainActor
+        func speech(_ stage: String, containing fragment: String) async throws -> String {
+            let end = ContinuousClock.now + .seconds(12)
+            var last = ""
+            repeat {
+                if let output = try? vo.currentSpeech().utterance { last = output }
+                if !last.isEmpty && (fragment.isEmpty || last.contains(fragment)) { break }
+                try await Task.sleep(for: .milliseconds(200))
+            } while ContinuousClock.now < end
+            print("DISC speech \(origin) \(stage) \(last)")
+            XCTAssertFalse(last.isEmpty, "VoiceOver service silent at \(stage)")
+            return last
+        }
+        _ = try await speech("startup", containing: "")
+        let link = app.buttons["Discover podcasts"].firstMatch
+        link.tap()
+        let trigger = try await speech("trigger", containing: "Discover podcasts")
+        XCTAssertTrue(trigger.contains("Discover podcasts"))
+        link.doubleTap()
+        let bar = app.navigationBars["Discover podcasts"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 10))
+        let landing = try await speech("landing", containing: "Heading")
+        XCTAssertTrue(landing.contains("Discover podcasts") && landing.contains("Heading"))
+        let back = bar.buttons["BackButton"].firstMatch
+        back.tap()
+        back.doubleTap()
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        let returned = try await speech("return", containing: "Discover podcasts")
+        XCTAssertTrue(returned.contains("Discover podcasts") && returned.contains("Button"))
+    }
+}
