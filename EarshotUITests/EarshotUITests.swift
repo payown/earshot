@@ -3091,3 +3091,374 @@ extension EarshotUITests {
         XCTAssertTrue(select.waitForExistence(timeout: 10), app.debugDescription)
     }
 }
+
+/// Opt-in. Use the disposable simulator runner in scripts/accessibility.
+@MainActor
+final class EarshotSpeechTests: XCTestCase {
+    private func record(_ screen: String, _ action: String, _ text: String) {
+        let line = "AX351 | \(UIDevice.current.systemVersion) | \(screen) | \(action) | \(text.replacingOccurrences(of: "\n", with: " "))"
+        print(line)
+        let attachment = XCTAttachment(string: line)
+        attachment.name = "\(screen) \(action)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func requireRunner() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_SPEECH"] == "1")
+    }
+
+    private func checkKnown(_ screen: String) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
+        let vo = XCUIDevice.shared.voiceOverService
+        try await session(screen) { app in
+            let prefix = screen == "queue" ? "#166" : "Queued, #166"
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+            guard app.collectionViews.firstMatch.waitForExistence(timeout: 20) else {
+                XCTFail("Setup: missing list on \(screen)"); return
+            }
+            for _ in 0..<4 where !row.exists || !row.isHittable { app.collectionViews.firstMatch.swipeUp() }
+            guard row.exists && row.isHittable else { XCTFail("Setup: #166 not hittable on \(screen)"); return }
+            try await activateSpeech(screen)
+            let deadline = ContinuousClock.now + .seconds(12)
+            while ContinuousClock.now < deadline && !((row.value as? String)?.contains("46") ?? false) {
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            let value = row.value as? String ?? ""
+            record(screen, "row snapshot", row.label + " | " + value)
+            XCTAssertTrue(hasName(row.label, "Passkey"))
+            XCTAssertTrue(hasDuration(value), "Missing exposed duration")
+            let preceding = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND NOT label BEGINSWITH %@", "#167", "Play ")).firstMatch
+            if screen == "episodeList", preceding.exists, preceding.isHittable {
+                preceding.tap()
+            } else {
+                row.tap()
+            }
+            let speech = try await findSpeech(screen, containing: "Passkey", limit: 32)
+            XCTAssertTrue(hasDuration(speech), "Missing uttered duration")
+            let next = try vo.moveForward().utterance
+            record(screen, "forward", next)
+            XCTAssertTrue(hasName(next, "No Excuses Left"), "Expected the next episode, not a Play button")
+            let back = try vo.moveBackward().utterance
+            record(screen, "backward", back)
+            XCTAssertTrue(hasName(back, "Passkey") && hasDuration(back))
+        }
+    }
+
+    @available(iOS 27, *)
+    private func findSpeech(_ screen: String, containing fragment: String, limit: Int) async throws -> String {
+        let vo = XCUIDevice.shared.voiceOverService
+        var last = ""
+        for step in 0...limit {
+            do {
+                last = step == 0 ? try vo.currentSpeech().utterance : try vo.moveForward().utterance
+            } catch {
+                record(screen, "service error at step \(step)", error.localizedDescription)
+                if step == 0 { continue }
+                throw error
+            }
+            record(screen, step == 0 ? "currentSpeech" : "forward \(step)", last)
+            if hasName(last, fragment) { return last }
+        }
+        throw NSError(domain: "Earshot.Focus", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "Focus did not reach \(fragment) on \(screen), last utterance \(last)"
+        ])
+    }
+
+    func testLibraryKnownDuration() async throws { try await checkKnown("episodeList") }
+    func testQueueKnownDuration() async throws { try await checkKnown("queue") }
+
+    private func hasName(_ text: String, _ fragment: String) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        return !words.isEmpty && words.first != "play" && text.localizedCaseInsensitiveContains(fragment)
+    }
+
+    private func hasDuration(_ text: String) -> Bool {
+        text.range(of: #"(?i)\b(?:46|forty[ -]six)\s+minutes?\b"#, options: .regularExpression) != nil
+    }
+
+    func testDurationOracle() throws {
+        try requireRunner()
+        XCTAssertTrue(hasName("Queued, #166 – Passkey", "passkey"))
+        XCTAssertFalse(hasName("", "Passkey"))
+        XCTAssertFalse(hasName("Play #166 – Passkey", "Passkey"))
+        XCTAssertTrue(hasDuration("46 minutes, description"))
+        XCTAssertTrue(hasDuration("Forty-six minutes."))
+        XCTAssertFalse(hasDuration("46 seconds"))
+        XCTAssertFalse(hasDuration("146 minutes"))
+        XCTAssertFalse(hasDuration("Passkey, button"))
+    }
+
+    @available(iOS 27, *)
+    private func session(_ screen: String, args: [String] = [],
+                         work: (XCUIApplication) async throws -> Void) async throws {
+        try requireRunner()
+        let vo = XCUIDevice.shared.voiceOverService
+        let initial = vo.isEnabled
+        let app = XCUIApplication()
+        defer {
+            if vo.isEnabled != initial {
+                do { if initial { try vo.enable() } else { try vo.disable() } }
+                catch { XCTFail("VoiceOver restoration failed: \(error)") }
+            }
+            app.terminate()
+        }
+        if initial { try vo.disable() }
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", screen,
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + args
+        record(screen, "launch", args.joined(separator: " "))
+        app.launch()
+        try await work(app)
+    }
+
+    @available(iOS 27, *)
+    private func activateSpeech(_ screen: String) async throws {
+        let vo = XCUIDevice.shared.voiceOverService
+        try vo.enable()
+        let until = ContinuousClock.now + .seconds(15)
+        var errorText = ""
+        repeat {
+            do {
+                let speech = try vo.currentSpeech().utterance
+                if !speech.isEmpty {
+                    record(screen, "ready", speech)
+                    return
+                }
+            } catch { errorText = error.localizedDescription }
+            try await Task.sleep(for: .milliseconds(200))
+        } while ContinuousClock.now < until
+        record(screen, "startup timeout", errorText)
+        throw NSError(domain: "Earshot.VoiceOverSetup", code: 1,
+                      userInfo: [NSLocalizedDescriptionKey: "No initial speech on \(screen). \(errorText)"])
+    }
+
+    private func controls(_ screen: String, disabled: Bool) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
+        let args = ["-speechMatrix"] + (disabled ? ["-durationOff", "-flatQueue"] : [])
+        try await session(screen, args: args) { app in
+            if screen == "episodeList" {
+                let all = app.segmentedControls["Filter episodes"].buttons["All"]
+                guard all.waitForExistence(timeout: 20) else { XCTFail("Setup: missing All filter"); return }
+                all.tap()
+            }
+            @MainActor
+            func row(_ title: String) -> XCUIElement {
+                app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND NOT label BEGINSWITH %@", title, "Play ")).firstMatch
+            }
+            let unknown = row("Harbor lights")
+            let target = row("Twilight crossing")
+            guard app.collectionViews.firstMatch.waitForExistence(timeout: 15) else { XCTFail("Setup: missing list"); return }
+            for _ in 0..<4 where !target.exists || !target.isHittable { app.swipeUp() }
+            guard target.exists, unknown.exists, unknown.isHittable else { XCTFail("Setup: missing matrix episodes"); return }
+            if screen == "queue" {
+                XCTAssertEqual(app.staticTexts["Disney, 2 episodes"].exists, !disabled)
+            }
+            try await activateSpeech(screen)
+            for element in [unknown, target] {
+                let value = element.value as? String ?? ""
+                record(screen, "snapshot", element.label + " | " + value)
+                XCTAssertTrue(value.isEmpty, "No description or duration expected")
+            }
+            XCTAssertEqual(target.label.contains("Played"), !disabled)
+            unknown.tap()
+            let first = try await findSpeech(screen, containing: "Harbor lights", limit: 18)
+            let second = try XCUIDevice.shared.voiceOverService.moveForward().utterance
+            record(screen, disabled ? "duration disabled" : "played", second)
+            XCTAssertTrue(hasName(second, "Twilight crossing"))
+            XCTAssertEqual(second.localizedCaseInsensitiveContains("played"), !disabled)
+            for speech in [first, second] {
+                XCTAssertFalse(speech.localizedCaseInsensitiveContains("minute"))
+                XCTAssertFalse(speech.localizedCaseInsensitiveContains("hour"))
+            }
+        }
+    }
+
+    func testLibraryControls() async throws { try await controls("episodeList", disabled: false) }
+    func testQueueControls() async throws { try await controls("queue", disabled: false) }
+    func testLibraryDisabled() async throws { try await controls("episodeList", disabled: true) }
+    func testQueueDisabled() async throws { try await controls("queue", disabled: true) }
+
+    func testDuplicateHeadings() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
+        try await session("queue", args: ["-speechMatrix"]) { app in
+            let start = app.staticTexts["Double Tap, 1 episode"].firstMatch
+            guard start.waitForExistence(timeout: 20) else { XCTFail("Setup: missing grouped Queue"); return }
+            let headers = app.staticTexts.matching(identifier: "Disney, 2 episodes")
+            XCTAssertEqual(headers.count, 2)
+            try await activateSpeech("queue")
+            start.tap()
+            let first = try await findSpeech("queue", containing: "Double Tap", limit: 16)
+            XCTAssertTrue(first.localizedCaseInsensitiveContains("heading"))
+            let vo = XCUIDevice.shared.voiceOverService
+            let path = ["Opening", "Disney", "Harbor lights", "Twilight crossing", "Disney", "Morning ferry"]
+            for reverse in [false, true] {
+                let expected = reverse ? Array((["Double Tap"] + Array(path.dropLast())).reversed()) : path
+                for title in expected {
+                    let output = reverse ? try vo.moveBackward() : try vo.moveForward()
+                    let speech = output.utterance
+                    record("grouped queue", reverse ? "backward" : "forward", speech)
+                    XCTAssertTrue(hasName(speech, title), "Expected \(title), heard \(speech)")
+                    let header = title == "Disney" || title == "Double Tap"
+                    XCTAssertEqual(speech.localizedCaseInsensitiveContains("heading"), header)
+                    if title == "Morning ferry" { XCTAssertTrue(hasDuration(speech)) }
+                }
+            }
+        }
+    }
+
+    func testEpisodeDetails() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
+        try await session("episodeList") { app in
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Queued, #166")).firstMatch
+            guard app.collectionViews.firstMatch.waitForExistence(timeout: 20) else { XCTFail("Setup: list missing"); return }
+            for _ in 0..<4 where !row.exists || !row.isHittable { app.swipeUp() }
+            guard row.exists && row.isHittable else { XCTFail("Setup: missing #166"); return }
+            row.tap()
+            let play = app.buttons["episode.detail.play"].firstMatch
+            guard play.waitForExistence(timeout: 10) else { XCTFail("Detail sheet did not open"); return }
+            XCTAssertTrue(play.label.hasPrefix("Play ") && play.label.contains("Passkey"))
+            XCTAssertTrue(app.staticTexts["Show notes"].exists)
+            try await activateSpeech("detail")
+            play.tap()
+            let vo = XCUIDevice.shared.voiceOverService
+            let spoken = try vo.currentSpeech().utterance
+            record("detail", "Play button", spoken)
+            XCTAssertTrue(spoken.contains("Play") && spoken.contains("Passkey"))
+            XCTAssertFalse(app.buttons["Close player"].exists)
+        }
+    }
+}
+
+@MainActor
+final class EarshotSurfaceTests: XCTestCase {
+    private let app = XCUIApplication()
+
+    override func setUpWithError() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EARSHOT_SPEECH"] == "1")
+        continueAfterFailure = false
+    }
+
+    private func launch(_ screen: String, extra: [String] = []) {
+        // The screenshot destination named "settings" opens Downloads settings.
+        let initial = ["inbox", "settings"].contains(screen) ? "queue" : screen
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", initial,
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + extra
+        app.launch()
+        if screen != initial {
+            // Enter after seeding so the initial Inbox snapshot includes the fixture.
+            XCTAssertTrue(button("#166").waitForExistence(timeout: 25))
+            app.tabBars.buttons[screen == "inbox" ? "Inbox" : "Settings"].firstMatch.tap()
+            if screen == "settings" {
+                let link = app.buttons["Accessibility"].firstMatch
+                for _ in 0..<3 where !link.isHittable { app.swipeUp() }
+            }
+        }
+    }
+
+    private func button(_ prefix: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    }
+
+    private func check(_ item: XCUIElement, _ role: XCUIElement.ElementType,
+                       file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(item.waitForExistence(timeout: 20), "Missing \(role)", file: file, line: line)
+        XCTAssertEqual(item.elementType, role, file: file, line: line)
+        XCTAssertFalse(item.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       "Missing accessible name", file: file, line: line)
+        XCTAssertTrue(item.isEnabled && item.isHittable, "Unavailable \(item.label)", file: file, line: line)
+        print("AX351 | \(UIDevice.current.systemVersion) | \(name) | snapshot | \(item.label) | \(item.value ?? "-")")
+    }
+
+    func testInbox() {
+        launch("inbox")
+        check(button("#169"), .button)
+        XCTAssertTrue(app.tabBars.buttons["Inbox"].firstMatch.isSelected)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '#169'")).count, 1)
+    }
+
+    func testSettings() {
+        launch("settings")
+        let link = app.buttons["Accessibility"].firstMatch
+        check(link, .button)
+        link.tap()
+        let duration = app.switches["Duration or time remaining"].firstMatch
+        check(duration, .switch)
+        XCTAssertEqual(duration.value as? String, "1")
+        // SwiftUI includes the label in the switch frame. Tap the trailing control.
+        for expected in ["0", "1"] {
+            duration.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: duration)
+            wait(for: [changed], timeout: 5)
+            print("AX351 | \(UIDevice.current.systemVersion) | settings | duration switch | \(duration.value ?? "-")")
+        }
+    }
+
+    func testPlayer() {
+        launch("nowPlaying")
+        check(app.buttons["Close player"], .button)
+        let controls = ["player.gobackward", "player.playPause", "player.goforward"].map { app.buttons[$0] }
+        for control in controls {
+            check(control, .button)
+            XCTAssertGreaterThanOrEqual(min(control.frame.width, control.frame.height), 44)
+        }
+        XCTAssertFalse(controls[0].frame.intersects(controls[1].frame))
+        XCTAssertFalse(controls[1].frame.intersects(controls[2].frame))
+        app.buttons["Close player"].tap()
+        check(button("Mini player, "), .button)
+    }
+
+    func testDownloads() {
+        launch("downloads", extra: ["-downloadActivityTest"])
+        let link = app.buttons["Download activity"].firstMatch
+        check(link, .button)
+        link.tap()
+        let status = app.staticTexts["downloadActivitySummary"]
+        check(status, .staticText)
+        XCTAssertTrue(status.label.localizedCaseInsensitiveContains("failed"))
+    }
+
+    func testLibrary() {
+        launch("library")
+        check(app.buttons["Personal Audio"].firstMatch, .button)
+        XCTAssertEqual(app.buttons["Personal Audio"].firstMatch.value as? String, "0 items")
+        check(button("Technically Working"), .button)
+        check(app.buttons["Discover podcasts"].firstMatch, .button)
+    }
+
+    func testDiscover() {
+        launch("library")
+        let discover = app.buttons["Discover podcasts"].firstMatch
+        check(discover, .button)
+        discover.tap()
+        check(app.searchFields.firstMatch, .searchField)
+        let browse = app.buttons["Browse categories"].firstMatch
+        check(browse, .button)
+        browse.tap()
+        let fiction = app.buttons["Fiction"].firstMatch
+        check(fiction, .button)
+        fiction.tap()
+        check(app.buttons["Top Fiction shows"].firstMatch, .button)
+    }
+
+    private func audit(_ screen: String, anchor: String) throws {
+        launch(screen)
+        XCTAssertTrue(button(anchor).waitForExistence(timeout: 25), "Audit setup: \(screen)")
+        continueAfterFailure = true
+        try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .sufficientElementDescription,
+                                                .elementDetection, .dynamicType, .textClipped, .trait]) { issue in
+            let detail = issue.detailedDescription.replacingOccurrences(of: "\n", with: " ")
+            let element = issue.element?.debugDescription.split(separator: "\n").first.map(String.init)
+            print("AX351 | \(screen) | audit | \(issue.compactDescription) | \(detail) | \(element ?? "unspecified element")")
+            // Keep native failures, screenshots and inspection metadata.
+            return false
+        }
+    }
+
+    func testAuditLibrary() throws { try audit("library", anchor: "Personal Audio") }
+    func testAuditEpisodeList() throws { try audit("episodeList", anchor: "Podcast settings") }
+    func testAuditQueue() throws { try audit("queue", anchor: "#166") }
+    func testAuditInbox() throws { try audit("inbox", anchor: "#169") }
+    func testAuditDownloads() throws { try audit("downloads", anchor: "Download activity") }
+    func testAuditPlayer() throws { try audit("nowPlaying", anchor: "Close player") }
+    func testAuditSettings() throws { try audit("settings", anchor: "Accessibility") }
+}
