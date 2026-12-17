@@ -105,6 +105,7 @@ struct RefreshOutcome: Sendable {
     var wasBackfill: Bool
     var newestNewEpisodeGUID: String?
     var newEpisodeIDs: [PersistentIdentifier] = []
+    var didAutoQueue = false
     var inboxReentryEpisodeIDs: [PersistentIdentifier] = []
     var inboxDismissedEpisodeIDs: [PersistentIdentifier] = []
     var filteredCount = 0
@@ -880,8 +881,9 @@ extension SubscriptionRepository {
                 let newEpisodeIDGroups = checkpoint
                     .map { $0.outcome.newEpisodeIDs }
                     .filter { !$0.isEmpty }
-                let hasNewAutoQueueEpisodes = self.autoQueueEnabled
-                    && !newEpisodeIDGroups.isEmpty
+                // newEpisodeIDs also includes Inbox-only arrivals. A false Queue
+                // change forces a full Inbox reload at every such checkpoint.
+                let hasNewAutoQueueEpisodes = checkpoint.contains { $0.outcome.didAutoQueue }
                 if hasNewAutoQueueEpisodes {
                     NotificationCenter.default.post(
                         name: .earshotQueueDidChange,
