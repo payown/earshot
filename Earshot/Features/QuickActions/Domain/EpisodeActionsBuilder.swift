@@ -117,7 +117,9 @@ func buildEpisodeActions(
                 isDestructive: downloaded
             ) {
                 if downloaded {
-                    downloads.removeDownload(episode)
+                    if !downloads.removeDownload(episode) {
+                        Announcer.announce("Could not finish removing the download. Please try again.")
+                    }
                 } else {
                     Task { @MainActor in
                         guard PersistentModelLifetime.episodeExists(episodeID, in: context) else { return }

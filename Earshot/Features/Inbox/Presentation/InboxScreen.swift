@@ -834,7 +834,10 @@ struct InboxScreen: View {
     }
 
     private func clearInbox(_ episodes: [Episode]) {
-        InboxRepository(context: context).clearInbox(episodes)
+        guard InboxRepository(context: context).clearInbox(episodes) else {
+            Announcer.announce("Could not clear Inbox. Please try again.")
+            return
+        }
         Announcer.announce("Inbox cleared")
         // The list collapses to the empty state; move focus there so VoiceOver
         // isn't orphaned on the vanished Clear button.
@@ -868,8 +871,12 @@ struct InboxScreen: View {
     }
 
     private func removeFromInbox(_ episode: Episode) {
-        focusAfterInboxRowLeaves(episode)
-        InboxRepository(context: context).dismiss(episode)
+        let neighbor = neighborID(of: episode, in: EpisodeSearchFilter.filter(currentInboxEpisodes(), query: searchText))
+        guard InboxRepository(context: context).dismiss(episode) else {
+            Announcer.announce("Could not remove the episode from Inbox. Please try again.")
+            return
+        }
+        focusAfterInboxRemoval(neighbor)
         Announcer.announce("Removed from Inbox")
     }
 
@@ -1001,6 +1008,10 @@ struct InboxScreen: View {
             of: episode,
             in: EpisodeSearchFilter.filter(currentInboxEpisodes(), query: searchText)
         )
+        focusAfterInboxRemoval(neighbor)
+    }
+
+    private func focusAfterInboxRemoval(_ neighbor: PersistentIdentifier?) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             if let neighbor {
                 focusedEpisode = neighbor

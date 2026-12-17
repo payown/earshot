@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 import SwiftData
 import UserNotifications
@@ -2891,6 +2892,151 @@ extension DownloadManagerTests {
         XCTAssertTrue(repo.markPlayed(items[0]))
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
         XCTAssertTrue(repo.markPlayed(items[1]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+}
+
+extension DownloadManagerTests {
+    func testFailedRemovalPreservesPlayableFileAndDurableOwner() async throws {
+        enum Action: CaseIterable { case remove, clear, played, finish, clearInbox, dismiss, direct }
+        struct SaveFailure: Error {}
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "PersonalAudioChapters", withExtension: "m4a"))
+        for action in Action.allCases {
+            let context = TestStore.freshContext()
+            context.autosaveEnabled = false
+            let settings = AppSettingsStore(context: context)
+            settings.setBool(true, for: SettingsKey.deleteDownloadAfterPlayed)
+            settings.setBool(true, for: SettingsKey.keepFinishedEpisodesInQueue)
+            let name = "save-failure-\(UUID()).m4a"
+            let file = try DownloadPaths.downloadsDirectory().appendingPathComponent(name)
+            try FileManager.default.copyItem(at: source, to: file)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let show = Podcast(feedURL: "https://audit.test/feed", title: "Synthetic")
+            let episode = Episode(guid: "one", title: "One", audioURL: "https://audit.test/a.m4a",
+                                  downloadStatus: .downloaded, downloadPath: name)
+            context.insert(show)
+            context.insert(episode)
+            episode.podcast = show
+            LocalStateStore.persist(episode, in: context)
+            try context.save()
+            let queued = [.remove, .clear, .played, .finish].contains(action)
+            if queued { QueueRepository(context: context).add([episode]) }
+            var failures = 0
+            func fail() throws { failures += 1; throw SaveFailure() }
+            let queue = QueueRepository(context: context, saveContext: { _ in try fail() })
+            let inbox = InboxRepository(context: context)
+            inbox.beforeSave = { try fail() }
+            switch action {
+            case .remove: XCTAssertFalse(queue.cancelFromQueue(episode))
+            case .clear: XCTAssertFalse(queue.clear())
+            case .played: XCTAssertFalse(queue.markPlayedAndRemove(episode))
+            case .finish: XCTAssertFalse(queue.finishPlayback(episode))
+            case .clearInbox: XCTAssertFalse(inbox.clearInbox([episode]))
+            case .dismiss: XCTAssertFalse(inbox.dismiss(episode))
+            case .direct:
+                let manager = DownloadManager(saveContext: { _ in try fail() })
+                manager.configureForTesting(context: context, isOnWifi: true)
+                XCTAssertFalse(manager.removeDownload(episode))
+            }
+            let reader = ModelContext(context.container)
+            let saved = try XCTUnwrap(reader.fetch(FetchDescriptor<Episode>()).first)
+            let row = try XCTUnwrap(reader.fetch(FetchDescriptor<LocalEpisodeState>()).first)
+            XCTAssertEqual(failures, 1)
+            XCTAssertEqual(row.downloadStatus, .downloaded)
+            XCTAssertEqual(row.downloadPath, name)
+            XCTAssertFalse(saved.inboxDismissed)
+            XCTAssertFalse(saved.isPlayed)
+            XCTAssertEqual(try reader.fetchCount(FetchDescriptor<QueueItem>()), queued ? 1 : 0)
+            XCTAssertEqual(episode.downloadPath, name, "\(action)")
+            XCTAssertEqual(episode.downloadStatus, .downloaded, "\(action)")
+            XCTAssertEqual(try? Data(contentsOf: file), try Data(contentsOf: source), "\(action)")
+            if FileManager.default.fileExists(atPath: file.path) {
+                let playable = try await AVURLAsset(url: file).load(.isPlayable)
+                XCTAssertTrue(playable)
+            }
+
+            // Retry the same action on the same models after the failed save.
+            let retry = QueueRepository(context: context)
+            inbox.beforeSave = nil
+            switch action {
+            case .remove: XCTAssertTrue(retry.cancelFromQueue(episode))
+            case .clear: XCTAssertTrue(retry.clear())
+            case .played: XCTAssertTrue(retry.markPlayedAndRemove(episode))
+            case .finish: XCTAssertTrue(retry.finishPlayback(episode))
+            case .clearInbox: XCTAssertTrue(inbox.clearInbox([episode]))
+            case .dismiss: XCTAssertTrue(inbox.dismiss(episode))
+            case .direct:
+                let manager = DownloadManager()
+                manager.configureForTesting(context: context, isOnWifi: true)
+                XCTAssertTrue(manager.removeDownload(episode))
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "\(action)")
+            XCTAssertEqual(episode.downloadStatus, .none, "\(action)")
+            XCTAssertNil(episode.downloadPath)
+            let committed = ModelContext(context.container)
+            XCTAssertEqual(try committed.fetchCount(FetchDescriptor<LocalEpisodeState>()), 0)
+            XCTAssertEqual(try committed.fetchCount(FetchDescriptor<QueueItem>()), action == .finish ? 1 : 0)
+        }
+    }
+
+    func testRemovalSurvivesRestartAndFailedUnlink() throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func open() throws -> ModelContainer {
+            let schema = TestStore.container.schema
+            let config = ModelConfiguration(schema: schema, url: root.appending(path: "library.store"),
+                                            cloudKitDatabase: .none)
+            return try ModelContainer(for: schema, configurations: [config])
+        }
+        let name = "restart-\(UUID()).mp3"
+        let file = try plantDownloadFile(named: name)
+        do {
+            let container = try open()
+            let context = container.mainContext
+            let episode = Episode(guid: "one", title: "One", audioURL: "https://audit.test/a.mp3",
+                                  downloadStatus: .downloaded, downloadPath: name)
+            try persistLocalDownloadState(for: [episode], in: context)
+            _ = try DownloadCleanup.Removal([episode], in: context, explicit: true)
+            try context.save()
+            // Simulate termination after committing ownership but before unlink.
+        }
+        do {
+            let reopened = try open()
+            XCTAssertEqual(try reopened.mainContext.fetchCount(FetchDescriptor<LocalEpisodeState>()), 0)
+            XCTAssertFalse(DownloadCleanup.retryFileRemovals(in: reopened) { _ in throw ForcedSaveFailure.injected })
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
+        let reopened = try open()
+        XCTAssertTrue(DownloadCleanup.retryFileRemovals(in: reopened))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(DownloadCleanup.retryFileRemovals(in: reopened) { _ in XCTFail("Repeated unlink") })
+    }
+
+    func testCommittedRemovalWaitsForPlaybackAndPreservesSharedAudio() throws {
+        let context = TestStore.freshContext()
+        let name = "shared-\(UUID()).mp3"
+        let file = try plantDownloadFile(named: name)
+        let episodes = ["one", "two"].map {
+            Episode(guid: $0, title: $0, audioURL: "https://audit.test/\($0).mp3",
+                    downloadStatus: .downloaded, downloadPath: name)
+        }
+        try persistLocalDownloadState(for: episodes, in: context)
+        let manager = DownloadManager()
+        manager.configureForTesting(context: context, isOnWifi: true)
+        XCTAssertTrue(manager.removeDownload(episodes[0]))
+        XCTAssertTrue(manager.removeDownload(episodes[0]))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(episodes[1].downloadPath, name)
+        do {
+            let lease = try XCTUnwrap(DownloadCleanup.PlaybackLease(url: file))
+            withExtendedLifetime(lease) {
+                XCTAssertTrue(manager.removeDownload(episodes[1]))
+                XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+                XCTAssertEqual(episodes[1].downloadStatus, .none)
+            }
+        }
+        XCTAssertTrue(DownloadCleanup.retryFileRemovals(in: context.container))
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 }
