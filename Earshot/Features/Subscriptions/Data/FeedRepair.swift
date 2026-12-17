@@ -167,20 +167,37 @@ struct FeedRepair: Codable, Sendable, Equatable {
             .filter { $0.isLetter || $0.isNumber }
     }
 
-    /// Give exact GUIDs first claim across the entire feed. Never guess
-    /// between ambiguous old episodes or use the same history twice.
+    /// Match exact GUIDs first. A weaker key must identify exactly one
+    /// remaining episode on each side, independent of feed order.
     static func matches(_ old: [EpisodeInfo], _ incoming: [ParsedEpisode]) -> [String: String] {
+        // Aliases and saved URLs are keyed by GUID, so even distinct URLs
+        // cannot safely disambiguate two episodes sharing a GUID.
+        let oldCounts = Dictionary(grouping: old, by: \.guid).mapValues(\.count)
+        let newCounts = Dictionary(grouping: incoming, by: \.guid).mapValues(\.count)
+        func usable(_ guid: String) -> Bool {
+            !guid.isEmpty && oldCounts[guid, default: 0] <= 1 && newCounts[guid, default: 0] <= 1
+        }
+        let localEpisodes = old.filter { usable($0.guid) }
+        let replacements = incoming.filter { usable($0.guid) }
         var result: [String: String] = [:]
-        var used = Set<String>()
+        var claimedLocal = Set<String>()
+        var claimedRemote = Set<String>()
         func pass(_ local: (EpisodeInfo) -> String?, _ remote: (ParsedEpisode) -> String?) {
             var index: [String: [String]] = [:]
-            for episode in old where !used.contains(episode.guid) {
+            for episode in localEpisodes where !claimedLocal.contains(episode.guid) {
                 if let key = local(episode), !key.isEmpty { index[key, default: []].append(episode.guid) }
             }
-            for episode in incoming where result[episode.guid] == nil && !episode.guid.isEmpty {
-                guard let key = remote(episode), let options = index[key], options.count == 1,
-                      let guid = options.first, used.insert(guid).inserted else { continue }
-                result[episode.guid] = guid
+            var candidates: [String: [String]] = [:]
+            for episode in replacements where !claimedRemote.contains(episode.guid) {
+                guard let key = remote(episode), index[key] != nil else { continue }
+                candidates[key, default: []].append(episode.guid)
+            }
+            for (key, matches) in candidates {
+                guard let options = index[key] else { continue }
+                // A weaker title match must not break a tie on media identity.
+                claimedLocal.formUnion(options)
+                claimedRemote.formUnion(matches)
+                if matches.count == 1, options.count == 1 { result[matches[0]] = options[0] }
             }
         }
         func dated(_ title: String, _ date: Date?) -> String? {

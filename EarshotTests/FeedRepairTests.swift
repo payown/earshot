@@ -299,3 +299,71 @@ final class FeedRepairTests: XCTestCase {
         }
     }
 }
+
+extension FeedRepairTests {
+    func testAmbiguousReplacementsLeaveHistoryAndDownloadUntouchedThroughUndo() async throws {
+        for ids in [["one", "two"], ["two", "one"]] {
+            let store = try ModelContainerFactory.makeInMemory()
+            let context = store.mainContext
+            let show = Podcast(feedURL: old, title: "River Stories", websiteURL: site)
+            context.insert(show)
+            let original = old + "/initial.mp3"
+            let episode = Episode(guid: "local", title: "Waves", audioURL: original, pubDate: date)
+            context.insert(episode)
+            episode.podcast = show
+            episode.positionSeconds = 19
+            context.insert(Bookmark(episode: episode, positionSeconds: 15))
+            LocalStateStore.setDownloadPath("offline.mp3", on: episode, in: context)
+            LocalStateStore.setDownloadStatus(.downloaded, on: episode, in: context)
+            var record = FeedRepair()
+            record.failed(410, new: true)
+            try record.stage(old, in: context)
+            try context.save()
+            QueueRepository(context: context).add([episode])
+            let incoming = ids.map {
+                ParsedEpisode(guid: $0, title: "Waves", audioURL: new + "/\($0).mp3", pubDate: date)
+            }
+            let parsed = ParsedFeed(title: "River Stories", author: "Studio", websiteURL: site,
+                                    episodes: incoming, podcastGUID: "river")
+            let actions = FeedRepairActions(context: context, search: search(parsed))
+            try await actions.find(show)
+            let candidate = try XCTUnwrap(FeedRepair.get(old, in: context).suggested)
+            XCTAssertEqual(candidate.matches, 0)
+            try await actions.update(show, candidate: candidate, bulk: true)
+            for moved in [true, false] {
+                let reader = ModelContext(store)
+                let saved = try XCTUnwrap(reader.fetch(FetchDescriptor<Episode>()).first)
+                XCTAssertEqual(saved.audioURL, original)
+                XCTAssertEqual(saved.positionSeconds, 19)
+                XCTAssertEqual(saved.bookmarks?.first?.positionSeconds, 15)
+                XCTAssertEqual(saved.queueItem?.episode?.guid, "local")
+                let local = try XCTUnwrap(reader.fetch(FetchDescriptor<LocalEpisodeState>()).first)
+                XCTAssertEqual(local.episodeGUID, "local")
+                XCTAssertEqual(local.downloadPath, "offline.mp3")
+                let current = FeedRepair.get(old, in: reader)
+                XCTAssertEqual(current.destination, moved ? new : nil)
+                XCTAssertTrue(current.aliases.isEmpty)
+                XCTAssertEqual(current.mapped(parsed).episodes.map(\.guid), ids)
+                if moved {
+                    try actions.change(show, expected: current) { try $0.undoMove(show, in: context) }
+                }
+            }
+        }
+    }
+
+    func testRepairRequiresUniqueRemainingMediaAndGUIDs() {
+        let a = Episode(guid: "a", title: "Waves", audioURL: old + "/one")
+        let b = Episode(guid: "b", title: "Sky", audioURL: old + "/two", pubDate: date)
+        let local = [a, b].map(FeedRepair.EpisodeInfo.init)
+        let first = ParsedEpisode(guid: "1", title: "One", audioURL: a.audioURL)
+        let second = ParsedEpisode(guid: "2", title: "Two", audioURL: a.audioURL)
+        let exact = ParsedEpisode(guid: "b", title: "Sky", audioURL: a.audioURL, pubDate: date)
+        let duplicate = ParsedEpisode(guid: "1", title: "Other", audioURL: b.audioURL)
+        for input in [[first, second], [second, first], [first, duplicate], [duplicate, first]] {
+            XCTAssertTrue(FeedRepair.matches(local, input).isEmpty)
+        }
+        for input in [[first, exact], [exact, first]] {
+            XCTAssertEqual(FeedRepair.matches(local, input), ["b": "b", "1": "a"])
+        }
+    }
+}
