@@ -929,6 +929,7 @@ private struct PreviewRootTabs: View {
     @State private var detail: PreviewTab?
     @State private var editing = false
     @State private var editingDestinations = false
+    @State private var quickSearch = false
     @AccessibilityFocusState private var origin: PreviewTab?
 
     private var order: PreviewOrder { PreviewOrder(storedOrder) }
@@ -980,6 +981,9 @@ private struct PreviewRootTabs: View {
                             }
                             .accessibilityFocused($origin, equals: target)
                             .accessibilityActions {
+                                if target == .discover {
+                                    Button("Search Podcasts") { quickSearch = true }
+                                }
                                 if target == .settings {
                                     Button("Manage Tabs") { editing = true }
                                 }
@@ -989,10 +993,16 @@ private struct PreviewRootTabs: View {
                     }
                     Button("Manage Tabs") { editing = true }
                     Button("Manage Navigate") { editingDestinations = true }
+                    Button("Search Podcasts") { quickSearch = true }
                 }
                 .navigationTitle("Navigate")
                 .navigationDestination(item: $detail) { target in
                     screen(target)
+                }
+                // Open the same search-first screen on this stack. The
+                // listener's existing Discover path and query remain intact.
+                .navigationDestination(isPresented: $quickSearch) {
+                    AddPodcastView().environment(\.previewExplicitSearch, true)
                 }
                 .onChange(of: detail) { previous, current in
                     if current == nil { origin = previous }

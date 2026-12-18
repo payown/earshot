@@ -766,6 +766,10 @@ struct SearchView<HeaderContent: View>: View {
 /// VoiceOver while this screen is open the secondary add rows live in the List
 /// content (always reachable) so nothing is stranded either way.
 private struct SearchFieldFocus: ViewModifier {
+    #if EARSHOT_NAVIGATION_PREVIEW
+    @Environment(\.previewExplicitSearch) private var explicitSearch
+    @State private var didFocus = false
+    #endif
     @FocusState.Binding var focused: Bool
     let autoFocus: Bool
 
@@ -773,9 +777,24 @@ private struct SearchFieldFocus: ViewModifier {
         content
             .searchFocused($focused)
             .onAppear {
+                #if EARSHOT_NAVIGATION_PREVIEW
+                if explicitSearch {
+                    if !didFocus {
+                        didFocus = true
+                        focused = true
+                    }
+                    return
+                }
+                #endif
                 if autoFocus && !UIAccessibility.isVoiceOverRunning {
                     focused = true
                 }
             }
     }
 }
+
+#if EARSHOT_NAVIGATION_PREVIEW
+extension EnvironmentValues {
+    @Entry var previewExplicitSearch = false
+}
+#endif

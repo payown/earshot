@@ -4270,6 +4270,33 @@ final class NavigationPreviewUITests: XCTestCase {
         XCTAssertEqual(added.frame.midY, y, accuracy: 5)
     }
 
+    func testNavigateSearchShortcut() {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES",
+                "-earshot.navigationPreview.v1.order", "queue,library"])
+        tabs["Navigate"].tap()
+        // The hidden cold-launch Inbox may still be on Navigate's stack.
+        if app.navigationBars["Inbox"].exists {
+            app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        }
+        tap("Search Podcasts")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText("Preview paging")
+        let result = app.buttons["Preview paging show"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        XCTAssertTrue(app.navigationBars["Preview paging show"].waitForExistence(timeout: 8))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "Preview paging")
+        tabs["Library"].tap()
+        tabs["Navigate"].tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "Preview paging")
+        verifyTabs(["Queue", "Library", "Navigate"])
+    }
+
     func testManageNavigateAndPersonalAudio() {
         startPreview()
         tabs["Navigate"].tap()
