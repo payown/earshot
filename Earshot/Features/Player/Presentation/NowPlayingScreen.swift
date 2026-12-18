@@ -606,11 +606,11 @@ struct NowPlayingScreen: View {
             HStack(spacing: Spacing.xs) {
                 Image(systemName: "list.bullet")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.primaryText)
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.primaryText)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
             }

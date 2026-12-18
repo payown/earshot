@@ -357,7 +357,7 @@ struct EpisodeRowContent: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 8))
             badges {
-                // Now-playing indicator (Item 2): icon + text, accent-tinted,
+                // Placement indicator (Item 2): accent icon and primary text,
                 // never colour alone. Leads the badge row so it reads first
                 // visually, matching the "Now Playing" prefix VoiceOver speaks.
                 // Hidden from VoiceOver here — the row is one element and the
@@ -365,11 +365,14 @@ struct EpisodeRowContent: View {
                 if let placement = EpisodePlacementStatus.resolve(
                     isNowPlaying: isNowPlaying, isQueued: isQueued, isInInbox: isInInbox
                 ) {
-                    Label(placement.label, systemImage: placement.symbol)
-                        .labelStyle(.titleAndIcon)
-                        .font(.caption)
-                        .foregroundStyle(Color.accentColor)
-                        .accessibilityHidden(true)
+                    Label {
+                        Text(placement.label).foregroundStyle(AppColor.primaryText)
+                    } icon: {
+                        Image(systemName: placement.symbol).foregroundStyle(Color.accentColor)
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption)
+                    .accessibilityHidden(true)
                 }
                 // Season/episode badge ("S2 · E14"), when the user has opted in
                 // (off by default, #452) and the feed provides numbers. The row

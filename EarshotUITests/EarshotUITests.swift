@@ -3306,6 +3306,68 @@ final class EarshotSpeechTests: XCTestCase {
         }
     }
 
+    func testDetailUnknownDuration() async throws {
+        try await verifySilentDetail("unknown", title: "Harbor lights")
+    }
+
+    func testDetailPlayedDuration() async throws {
+        try await verifySilentDetail("played", title: "Twilight crossing")
+    }
+
+    func testDetailDurationDisabled() async throws {
+        try await verifySilentDetail("disabled", title: "Twilight crossing", disabled: true)
+    }
+
+    private func verifySilentDetail(_ state: String, title: String, disabled: Bool = false) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
+        let screen = "detail " + state
+        let args = ["-speechMatrix"] + (disabled ? ["-durationOff"] : [])
+        try await session("episodeList", args: args) { app in
+            let all = app.segmentedControls["Filter episodes"].buttons["All"]
+            guard all.waitForExistence(timeout: 20) else { XCTFail("Setup: missing filter"); return }
+            all.tap()
+            let row = app.buttons.matching(NSPredicate(
+                format: "label CONTAINS %@ AND NOT label BEGINSWITH %@", title, "Play "
+            )).firstMatch
+            for _ in 0..<4 where !row.exists || !row.isHittable { app.swipeUp() }
+            guard row.exists && row.isHittable else { XCTFail("Missing " + title); return }
+            XCTAssertEqual(row.label.contains("Played"), state == "played")
+            row.tap()
+            let play = app.buttons["episode.detail.play"].firstMatch
+            guard play.waitForExistence(timeout: 10) else { XCTFail("Missing detail Play"); return }
+            XCTAssertTrue(play.label.contains(title))
+            XCTAssertFalse(app.staticTexts["episode.detail.duration"].exists)
+            let vo = XCUIDevice.shared.voiceOverService
+            try vo.enable()
+            let heading = app.staticTexts[title].firstMatch
+            XCTAssertTrue(heading.waitForExistence(timeout: 5))
+            heading.tap()
+            let deadline = ContinuousClock.now + .seconds(15)
+            var start = ""
+            repeat {
+                if let output = try? vo.currentSpeech().utterance { start = output }
+                if hasName(start, title) { break }
+                try await Task.sleep(for: .milliseconds(200))
+            } while ContinuousClock.now < deadline
+            record(screen, "title", start)
+            guard hasName(start, title) else { XCTFail("No speech for the detail title"); return }
+            var heard = [start]
+            for _ in 0..<10 {
+                let output = try vo.moveForward().utterance
+                heard.append(output)
+                record(screen, "forward", output)
+                if output.contains("Show notes") { break }
+            }
+            XCTAssertTrue(heard.contains { $0.contains("Play") && $0.contains(title) })
+            XCTAssertTrue(heard.last?.contains("Show notes") == true, "Incomplete detail traversal")
+            for speech in heard {
+                XCTAssertNil(speech.range(of: #"(?i)\b(minutes?|mins?|hours?|hrs?|seconds?)\b"#,
+                                          options: .regularExpression), speech)
+            }
+            XCTAssertFalse(app.buttons["Close player"].exists)
+        }
+    }
+
     func testEpisodeDetails() async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
         try await session("episodeList") { app in
@@ -3389,13 +3451,22 @@ final class EarshotSurfaceTests: XCTestCase {
     }
 
     func testListActionsAtLargestText() {
+        let standard = listActionHeights(size: "UICTContentSizeCategoryL")
+        let largest = listActionHeights(size: "UICTContentSizeCategoryAccessibilityXXXL")
+        XCTAssertEqual(standard.count, 7)
+        for (name, height) in standard {
+            XCTAssertGreaterThan(largest[name] ?? 0, height, "Expected a taller frame for " + name)
+        }
+    }
+
+    private func listActionHeights(size: String) -> [String: CGFloat] {
+        var heights: [String: CGFloat] = [:]
         for (screen, labels) in [
             ("library", ["Personal Audio"]),
             ("episodeList", ["Sort oldest to newest", "Play in this order"]),
             ("settings", ["Apple Watch Downloads", "Apple Watch Playback", "History & Stats"])
         ] {
-            launch(screen, extra: ["-UIPreferredContentSizeCategoryName",
-                                   "UICTContentSizeCategoryAccessibilityXXXL"])
+            launch(screen, extra: ["-UIPreferredContentSizeCategoryName", size])
             for name in labels {
                 let control = app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
                 for _ in 0..<6 where !control.isHittable {
@@ -3409,14 +3480,23 @@ final class EarshotSurfaceTests: XCTestCase {
                     app.swipeUp(velocity: .slow)
                 }
                 check(control, .button)
-                print("Largest text \(name) \(control.frame)")
+                heights[name] = control.frame.height
+                print("List size \(size) \(name) \(control.frame)")
                 let capture = XCTAttachment(screenshot: app.screenshot())
-                capture.name = "Largest text \(name)"
+                capture.name = "\(size) \(name)"
                 capture.lifetime = .keepAlways
                 add(capture)
             }
+            if screen == "episodeList" {
+                let count = app.staticTexts["5 unplayed episodes"].firstMatch
+                for _ in 0..<3 where !count.exists || !count.isHittable { app.swipeUp(velocity: .slow) }
+                XCTAssertTrue(count.exists && count.isHittable)
+                heights["Count"] = count.frame.height
+                print("List size \(size) Count \(count.frame)")
+            }
             app.terminate()
         }
+        return heights
     }
 
     func testSearchFieldsAtLargestText() {
@@ -3465,6 +3545,24 @@ final class EarshotSurfaceTests: XCTestCase {
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '#169'")).count, 1)
     }
 
+    func testUpgradeContrastControl() {
+        launch("settings")
+        let upgrade = app.buttons["Upgrade to Earshot Plus"].firstMatch
+        check(upgrade, .button)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Upgrade contrast"
+        capture.lifetime = .keepAlways
+        add(capture)
+        upgrade.tap()
+        let sheet = app.navigationBars["Earshot Plus"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        let close = sheet.buttons["Close"].firstMatch
+        check(close, .button)
+        close.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+        check(upgrade, .button)
+    }
+
     func testSettings() {
         launch("settings")
         let link = app.buttons["Accessibility"].firstMatch
@@ -3492,6 +3590,17 @@ final class EarshotSurfaceTests: XCTestCase {
         }
         XCTAssertFalse(controls[0].frame.intersects(controls[1].frame))
         XCTAssertFalse(controls[1].frame.intersects(controls[2].frame))
+        // The spoken wrapper is separate from the actionable child in XCUI.
+        let wrapper = app.otherElements["Chapter"].firstMatch
+        XCTAssertTrue(wrapper.waitForExistence(timeout: 10))
+        let chapter = wrapper.buttons["Getting your levels right so people hear you"].firstMatch
+        check(chapter, .button)
+        XCTAssertEqual(wrapper.value as? String, chapter.label)
+        chapter.tap()
+        let chapters = app.navigationBars["Chapters"].firstMatch
+        XCTAssertTrue(chapters.waitForExistence(timeout: 10))
+        chapters.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(chapters.waitForNonExistence(timeout: 10))
         app.buttons["Close player"].tap()
         check(button("Mini player, "), .button)
     }
@@ -3532,6 +3641,12 @@ final class EarshotSurfaceTests: XCTestCase {
     private func audit(_ screen: String, anchor: String) throws {
         launch(screen)
         XCTAssertTrue(button(anchor).waitForExistence(timeout: 25), "Audit setup: \(screen)")
+        // Capture the seeded hierarchy before XCTest probes different sizes.
+        // A later snapshot can lose the identity of recycled list cells.
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "Before audit " + screen
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
         continueAfterFailure = true
         try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .sufficientElementDescription,
                                                 .elementDetection, .dynamicType, .textClipped, .trait]) { issue in

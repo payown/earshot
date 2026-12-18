@@ -39,6 +39,7 @@ struct SettingsScreen: View {
                         showPaywall = true
                     } label: {
                         Text("Upgrade to Earshot Plus")
+                            .foregroundStyle(AppColor.primaryText)
                     }
                     .accessibilityHint("Unlimited podcast subscriptions, no free-tier cap")
                     RestorePurchasesRow()
@@ -148,7 +149,7 @@ struct SettingsScreen: View {
             } header: {
                 Text("Personalization").foregroundStyle(AppColor.primaryText)
             }
-            Section("Library and sync") {
+            Section {
                 Toggle("Ask where to file newly followed podcasts",
                        isOn: $settings.askWhereToFileNewPodcasts)
                 .accessibilityHint("When off, Follow leaves new podcasts unfiled so you can file several later")
@@ -180,6 +181,8 @@ struct SettingsScreen: View {
                     Label("Data", systemImage: "externaldrive")
                 }
                 .accessibilityHint("Podcast import and export, transcript export format, clear this device, or delete the synced library everywhere")
+            } header: {
+                Text("Library and sync").foregroundStyle(AppColor.primaryText)
             }
             Section("Help and privacy") {
                 NavigationLink {
