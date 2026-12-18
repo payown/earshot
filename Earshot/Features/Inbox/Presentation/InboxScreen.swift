@@ -1320,7 +1320,7 @@ struct FolderScopedInboxCandidates<Content: View>: View {
 /// already expects while yielding between bounded groups so accessibility work
 /// is never locked out by a large identity snapshot.
 @MainActor
-private func resolveInboxEpisodes(
+func resolveInboxEpisodes(
     _ ids: [PersistentIdentifier],
     in context: ModelContext
 ) async throws -> [Episode] {
@@ -1334,10 +1334,16 @@ private func resolveInboxEpisodes(
             if let episode = context.model(for: id) as? Episode,
                !episode.isDeleted,
                episode.modelContext == context {
+                // model(for:) can return a fault. Resolve membership fields in
+                // these batches so the first render doesn't fault every row
+                // in one pass. Revalidate live membership as usual at render.
+                _ = episode.status
+                _ = episode.podcast?.isCatalogOnly
                 resolved.append(episode)
             }
         }
         await Task.yield()
     }
+    try Task.checkCancellation()
     return resolved
 }

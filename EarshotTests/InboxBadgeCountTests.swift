@@ -16,6 +16,36 @@ import Synchronization
 @MainActor
 final class InboxBadgeCountTests: XCTestCase {
 
+    func testResolutionAcrossBatchesPreservesOrderAndRevalidatesChanges() async throws {
+        let context = TestStore.freshContext()
+        let show = podcast(context, "Batches")
+        let rows = (0...InboxLogic.displayBatchSize).map { episode(context, String($0), podcast: show) }
+        try context.save()
+        let ids = rows.reversed().map(\.persistentModelID)
+        let fresh = ModelContext(context.container)
+        let resolved = try await resolveInboxEpisodes(ids, in: fresh)
+        XCTAssertEqual(resolved.map(\.persistentModelID), ids)
+        resolved.first?.inboxDismissed = true
+        fresh.delete(try XCTUnwrap(resolved.last))
+        try fresh.save()
+        let current = InboxRepository.currentEpisodes(resolved, in: fresh)
+        XCTAssertEqual(current.map(\.persistentModelID), Array(ids.dropFirst().dropLast()))
+    }
+
+    func testCancelledInboxResolutionCannotPublish() async throws {
+        let context = TestStore.freshContext()
+        let item = episode(context, "cancel", podcast: podcast(context, "Cancelled"))
+        try context.save()
+        let task = Task { @MainActor in
+            _ = try await resolveInboxEpisodes([item.persistentModelID], in: context)
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Cancelled resolution returned a snapshot")
+        } catch is CancellationError {}
+    }
+
     private func podcast(_ ctx: ModelContext, _ title: String) -> Podcast {
         let p = Podcast(feedURL: "https://x/\(title).xml", title: title)
         ctx.insert(p)
