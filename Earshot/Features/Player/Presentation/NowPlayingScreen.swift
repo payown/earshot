@@ -308,7 +308,7 @@ struct NowPlayingScreen: View {
             }
             .font(.footnote)
             .monospacedDigit()
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppColor.primaryText)
             .accessibilityHidden(true) // The slider speaks both complete times.
             ScrubberView(player: player, preview: $scrubPreview)
             transportRow
@@ -327,7 +327,7 @@ struct NowPlayingScreen: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, Spacing.lg)
         .padding(.bottom, Spacing.sm)
-        .background(.regularMaterial)
+        .background(AppColor.background)
         .accessibilityElement(children: .contain)
     }
 
@@ -474,7 +474,7 @@ struct NowPlayingScreen: View {
             if let artist = player.currentArtist {
                 Text(artist)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.primaryText)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
             }
@@ -960,6 +960,7 @@ struct NowPlayingScreen: View {
             showingNotes = true
         } label: {
             Text("Show notes")
+                .foregroundStyle(AppColor.primaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 56)

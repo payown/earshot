@@ -7,6 +7,7 @@ import SwiftUI
 /// Every row is a native `NavigationLink` + `Label` (icon + text, never icon
 /// alone) with a hint describing what the screen contains.
 struct SettingsScreen: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(EntitlementStore.self) private var entitlements
     @Environment(SettingsStore.self) private var settings
     @Environment(\.openWindow) private var openWindow
@@ -54,7 +55,7 @@ struct SettingsScreen: View {
                 }
             }
 
-            Section("Listening") {
+            Section {
                 NavigationLink {
                     PlaybackSettingsView()
                 } label: {
@@ -79,25 +80,51 @@ struct SettingsScreen: View {
                 NavigationLink {
                     WatchDownloadPickerView()
                 } label: {
-                    Label("Apple Watch Downloads", systemImage: "applewatch")
+                    Label {
+                        Text("Apple Watch Downloads")
+                            .font(.body)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "applewatch")
+                    }
+                    .dynamicTypeSize(dynamicTypeSize)
                 }
                 .accessibilityHint("Choose episodes to download directly on Apple Watch")
 
                 NavigationLink {
                     PhoneWatchControlView()
                 } label: {
-                    Label("Apple Watch Playback", systemImage: "applewatch")
+                    Label {
+                        Text("Apple Watch Playback")
+                            .font(.body)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "applewatch")
+                    }
+                    .dynamicTypeSize(dynamicTypeSize)
                 }
                 .accessibilityHint("Control audio playing on your Apple Watch")
 
                 NavigationLink {
                     HistorySettingsView()
                 } label: {
-                    Label("History & Stats", systemImage: "clock")
+                    Label {
+                        Text("History & Stats")
+                            .font(.body)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "clock")
+                    }
+                    .dynamicTypeSize(dynamicTypeSize)
                 }
                 .accessibilityHint("Listening stats and how long history is kept")
+            } header: {
+                Text("Listening").foregroundStyle(AppColor.primaryText)
             }
-            Section("Personalization") {
+            Section {
                 NavigationLink {
                     AccessibilitySettingsView()
                 } label: {
@@ -118,6 +145,8 @@ struct SettingsScreen: View {
                     Label("Quick Actions", systemImage: "bolt")
                 }
                 .accessibilityHint("Choose and reorder episode, podcast, Queue, player skip increments, and rewind or fast-forward actions")
+            } header: {
+                Text("Personalization").foregroundStyle(AppColor.primaryText)
             }
             Section("Library and sync") {
                 Toggle("Ask where to file newly followed podcasts",
@@ -180,6 +209,9 @@ struct SettingsScreen: View {
             ToolbarItem(placement: .principal) {
                 Text("Settings")
                     .font(.headline)
+                    .dynamicTypeSize(dynamicTypeSize)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                     .accessibilityAddTraits(.isHeader)
             }
         }

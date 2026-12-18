@@ -3318,10 +3318,29 @@ final class EarshotSpeechTests: XCTestCase {
             guard play.waitForExistence(timeout: 10) else { XCTFail("Detail sheet did not open"); return }
             XCTAssertTrue(play.label.hasPrefix("Play ") && play.label.contains("Passkey"))
             XCTAssertTrue(app.staticTexts["Show notes"].exists)
+            let duration = app.staticTexts["episode.detail.duration"].firstMatch
+            XCTAssertTrue(duration.exists, "The detail pane should expose duration separately from Play")
             try await activateSpeech("detail")
-            play.tap()
             let vo = XCUIDevice.shared.voiceOverService
-            let spoken = try vo.currentSpeech().utterance
+            @MainActor
+            func focusedSpeech(_ expected: (String) -> Bool) async throws -> String {
+                let deadline = ContinuousClock.now + .seconds(8)
+                var current = ""
+                repeat {
+                    if let speech = try? vo.currentSpeech().utterance { current = speech }
+                    if expected(current) { break }
+                    try await Task.sleep(for: .milliseconds(200))
+                } while ContinuousClock.now < deadline
+                return current
+            }
+            if duration.exists {
+                duration.tap()
+                let time = try await focusedSpeech { self.hasDuration($0) }
+                record("detail", "duration", time)
+                XCTAssertTrue(hasDuration(time))
+            }
+            play.tap()
+            let spoken = try await focusedSpeech { $0.contains("Play") && $0.contains("Passkey") }
             record("detail", "Play button", spoken)
             XCTAssertTrue(spoken.contains("Play") && spoken.contains("Passkey"))
             XCTAssertFalse(app.buttons["Close player"].exists)
@@ -3348,7 +3367,7 @@ final class EarshotSurfaceTests: XCTestCase {
             // Enter after seeding so the initial Inbox snapshot includes the fixture.
             XCTAssertTrue(button("#166").waitForExistence(timeout: 25))
             app.tabBars.buttons[screen == "inbox" ? "Inbox" : "Settings"].firstMatch.tap()
-            if screen == "settings" {
+            if screen == "settings" && extra.isEmpty {
                 let link = app.buttons["Accessibility"].firstMatch
                 for _ in 0..<3 where !link.isHittable { app.swipeUp() }
             }
@@ -3367,6 +3386,76 @@ final class EarshotSurfaceTests: XCTestCase {
                        "Missing accessible name", file: file, line: line)
         XCTAssertTrue(item.isEnabled && item.isHittable, "Unavailable \(item.label)", file: file, line: line)
         print("AX351 | \(UIDevice.current.systemVersion) | \(name) | snapshot | \(item.label) | \(item.value ?? "-")")
+    }
+
+    func testListActionsAtLargestText() {
+        for (screen, labels) in [
+            ("library", ["Personal Audio"]),
+            ("episodeList", ["Sort oldest to newest", "Play in this order"]),
+            ("settings", ["Apple Watch Downloads", "Apple Watch Playback", "History & Stats"])
+        ] {
+            launch(screen, extra: ["-UIPreferredContentSizeCategoryName",
+                                   "UICTContentSizeCategoryAccessibilityXXXL"])
+            for name in labels {
+                let control = app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
+                for _ in 0..<6 where !control.isHittable {
+                    if control.exists && control.frame.midY < app.frame.midY {
+                        app.swipeDown(velocity: .slow)
+                    } else {
+                        app.swipeUp(velocity: .slow)
+                    }
+                }
+                if control.exists && control.frame.maxY > app.frame.maxY - 90 {
+                    app.swipeUp(velocity: .slow)
+                }
+                check(control, .button)
+                print("Largest text \(name) \(control.frame)")
+                let capture = XCTAttachment(screenshot: app.screenshot())
+                capture.name = "Largest text \(name)"
+                capture.lifetime = .keepAlways
+                add(capture)
+            }
+            app.terminate()
+        }
+    }
+
+    func testSearchFieldsAtLargestText() {
+        for screen in ["queue", "inbox", "downloads"] {
+            launch(screen, extra: ["-UIPreferredContentSizeCategoryName",
+                                   "UICTContentSizeCategoryAccessibilityXXXL"])
+            let field = app.searchFields["Search \(screen)"].firstMatch
+            if !field.isHittable { app.swipeDown() }
+            check(field, .searchField)
+            XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            let capture = XCTAttachment(screenshot: app.screenshot())
+            capture.name = "Largest text \(screen)"
+            capture.lifetime = .keepAlways
+            add(capture)
+            field.tap()
+            field.typeText("Passkey")
+            XCTAssertEqual(field.value as? String, "Passkey")
+            app.terminate()
+        }
+    }
+
+    func testEpisodePlayTargets() {
+        for screen in ["queue", "inbox"] {
+            launch(screen)
+            let id = screen == "queue" ? "queue.row.play" : "episode.row.play"
+            let targets = app.buttons.matching(identifier: id)
+            XCTAssertTrue(targets.firstMatch.waitForExistence(timeout: 12))
+            let buttons = targets.allElementsBoundByIndex
+            XCTAssertEqual(buttons.count, 3)
+            for button in buttons {
+                let frame = button.frame
+                print("Play target \(screen) \(frame)")
+                XCTAssertTrue(button.isHittable)
+                // CGRect subtraction at fractional origins can lose a few ulps.
+                XCTAssertGreaterThanOrEqual(frame.width, 44 - 1e-9)
+                XCTAssertGreaterThanOrEqual(frame.height, 44 - 1e-9)
+            }
+            app.terminate()
+        }
     }
 
     func testInbox() {
@@ -3565,6 +3654,125 @@ final class DiscoverRouteTests: XCTestCase {
         enter(app)
         back(app, origin: "Inbox")
         XCTAssertTrue(app.buttons["Inbox options"].exists)
+    }
+
+    func testFilteredSelectedQueueNestedReturn() async throws {
+        try await nestedReturn(speech: false)
+    }
+
+    func testNestedQueueVoiceOverReturn() async throws {
+        try await nestedReturn(speech: true)
+    }
+
+    private func nestedReturn(speech: Bool) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver service requires iOS 27") }
+        let vo = XCUIDevice.shared.voiceOverService
+        @MainActor
+        func utterance(_ stage: String, _ target: String) async throws -> String {
+            let deadline = ContinuousClock.now + .seconds(8)
+            var last = ""
+            repeat {
+                if let text = try? vo.currentSpeech().utterance { last = text }
+                if !last.isEmpty && last.contains(target) { break }
+                try await Task.sleep(for: .milliseconds(200))
+            } while ContinuousClock.now < deadline
+            print("DISC nested \(stage) \(last)")
+            return last
+        }
+        @MainActor
+        func activate(_ element: XCUIElement) {
+            XCTAssertTrue(element.waitForExistence(timeout: 12) && element.isHittable)
+            element.tap()
+            if speech { element.doubleTap() }
+        }
+        let app = launch("Queue")
+        let search = app.searchFields["Search queue"].firstMatch
+        if !search.isHittable { app.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 8), app.debugDescription)
+        search.tap()
+        search.typeText("Passkey\n")
+        let kept = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "#166")).firstMatch
+        let excluded = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "#165")).firstMatch
+        XCTAssertTrue(excluded.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(kept.isHittable)
+        XCTAssertTrue(app.buttons["Select episodes"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        open(app, "Select episodes")
+        kept.tap()
+        let selected = app.buttons["Remove 1 episode from Queue"].firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        let trigger = app.buttons["Discover podcasts"].firstMatch
+        if speech {
+            try vo.enable()
+            _ = try await utterance("ready", "Button")
+            trigger.tap()
+            let start = try await utterance("trigger", "Discover podcasts")
+            XCTAssertTrue(start.contains("Discover podcasts"))
+            trigger.doubleTap()
+        } else {
+            enter(app)
+        }
+        for name in ["Browse categories", "Fiction", "Top Fiction shows"] {
+            activate(app.buttons[name].firstMatch)
+        }
+        let more = app.buttons["Load 25 more results"].firstMatch
+        if speech {
+            // One-finger swipes navigate with VoiceOver and do not scroll a List.
+            let first = app.buttons["Fixture show 0"].firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 10))
+            first.tap()
+            var current = try await utterance("first", "Fixture show 0")
+            for _ in 0..<30 where !current.contains("Load 25 more") {
+                current = try vo.moveForward().utterance
+            }
+            print("DISC nested pagination \(current)")
+            XCTAssertTrue(current.contains("Load 25 more"))
+        } else {
+            for _ in 0..<9 where !more.isHittable { app.swipeUp() }
+        }
+        XCTAssertTrue(more.isHittable)
+        activate(more)
+        let added = app.buttons["Fixture show 25"].firstMatch
+        if speech {
+            _ = try await utterance("after load", "Load")
+            if !added.isHittable {
+                for _ in 0..<28 {
+                    let text = try vo.moveBackward().utterance
+                    if text.contains("Fixture show 25") { break }
+                }
+            }
+        } else {
+            for _ in 0..<3 where !added.isHittable { app.swipeUp() }
+        }
+        XCTAssertTrue(added.isHittable, app.debugDescription)
+        let y = added.frame.midY
+        activate(added)
+        XCTAssertTrue(app.navigationBars["Fixture show 25"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Follow"].firstMatch.waitForExistence(timeout: 10))
+        let backButton = app.navigationBars.buttons["BackButton"].firstMatch
+        activate(backButton)
+        XCTAssertTrue(app.navigationBars["Fiction"].waitForExistence(timeout: 10))
+        XCTAssertTrue(added.waitForExistence(timeout: 5) && added.isHittable, app.debugDescription)
+        XCTAssertEqual(added.frame.midY, y, accuracy: 5)
+        if speech {
+            let focus = try await utterance("preview return", "Fixture show 25")
+            XCTAssertTrue(focus.contains("Fixture show 25"), focus)
+        }
+        activate(backButton)
+        XCTAssertTrue(app.navigationBars["Browse categories"].waitForExistence(timeout: 10))
+        activate(backButton)
+        XCTAssertTrue(app.buttons["Browse categories"].firstMatch.waitForExistence(timeout: 10))
+        if speech {
+            activate(backButton)
+            XCTAssertTrue(trigger.waitForExistence(timeout: 10))
+            let focus = try await utterance("outer return", "Discover podcasts")
+            XCTAssertTrue(focus.contains("Discover podcasts") && focus.contains("Button"), focus)
+        } else {
+            back(app, origin: "Queue")
+        }
+        XCTAssertTrue(selected.isHittable, app.debugDescription)
+        XCTAssertTrue(kept.isHittable)
+        XCTAssertFalse(excluded.exists)
+        XCTAssertEqual(search.value as? String, "Passkey")
     }
 
     func testQueueReturnWithSelection() {

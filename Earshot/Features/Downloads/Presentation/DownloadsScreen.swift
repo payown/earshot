@@ -308,6 +308,9 @@ struct DownloadsScreen: View {
             ToolbarItem(placement: .principal) {
                 Text("Downloads")
                     .font(.headline)
+                    .dynamicTypeSize(dynamicTypeSize)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($focusLaunchHeading)
             }

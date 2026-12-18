@@ -246,7 +246,16 @@ struct EpisodeListView: View {
                                 Button {
                                     startShowPlayback()
                                 } label: {
-                                    Label("Play in this order", systemImage: "play.fill")
+                                    Label {
+                                        Text("Play in this order")
+                                            .font(.body)
+                                            .lineLimit(nil)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    } icon: {
+                                        Image(systemName: "play.fill")
+                                    }
+                                    .dynamicTypeSize(dynamicTypeSize)
+                                    .foregroundStyle(AppColor.primaryText)
                                 }
                                 .disabled(isStartingShowPlayback)
                                 .accessibilityHint("Plays all \(matchingCount) matching episodes in the shown order without changing Queue")
@@ -311,6 +320,10 @@ struct EpisodeListView: View {
                                      : filter == .partiallyPlayed
                                          ? "^[\(matchingCount) partially played episode](inflect: true)"
                                          : "^[\(matchingCount) episode](inflect: true)")
+                                    .font(.headline)
+                                    .dynamicTypeSize(dynamicTypeSize)
+                                    .foregroundStyle(AppColor.primaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityFocused($focusResultsHeading)
                             }
                         }
@@ -971,7 +984,16 @@ struct EpisodeListView: View {
             resetEpisodePage(moveFocusToResults: true)
             Announcer.announce(target.announcement)
         } label: {
-            Label(sortOrder.chronologicalToggleTitle, systemImage: "arrow.up.arrow.down")
+            Label {
+                Text(sortOrder.chronologicalToggleTitle)
+                    .font(.body)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "arrow.up.arrow.down")
+            }
+            .dynamicTypeSize(dynamicTypeSize)
+            .foregroundStyle(AppColor.primaryText)
         }
         .accessibilityHint("Changes the episode order without starting playback")
         .accessibilityFocused($focusSortControl)
@@ -1051,13 +1073,13 @@ struct EpisodeListView: View {
             if let author = podcast.author, !author.isEmpty {
                 Text(author)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.primaryText)
                     .multilineTextAlignment(.center)
             }
             let cleanedDescription = EpisodeSummary.plainText(podcast.podcastDescription)
             if !cleanedDescription.isEmpty {
                 ShowDetailDescription(title: podcast.displayName, text: cleanedDescription)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.primaryText)
                     .multilineTextAlignment(.leading)
                     .padding(.top, Spacing.xs)
             }

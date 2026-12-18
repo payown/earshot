@@ -16,6 +16,9 @@ struct DirectoryPodcastResults: View {
     @Query(filter: PodcastQuery.followed) private var podcasts: [Podcast]
     @Query private var folders: [PodcastFolder]
 
+    @State private var libraryCache = DirectoryLibraryCache()
+    @AccessibilityFocusState(for: .voiceOver) private var focusedResult: String?
+    @State private var previewOpener: String?
     @State private var navigation: DirectoryPodcastNavigation?
     @State private var subscribeFolderPick: FolderPickRequest?
     @State private var showPaywall = false
@@ -32,9 +35,7 @@ struct DirectoryPodcastResults: View {
     }
 
     var body: some View {
-        // Build once for this update, not twice per result. Dictation can settle
-        // a broad search with 200 results while VoiceOver needs the main thread.
-        let library = DirectoryPodcastLibraryIndex(podcasts: podcasts)
+        let library = libraryCache.index(for: podcasts)
         ForEach(results) { result in
             let followed = library.podcast(forFeedURL: result.feedURL)
             let description = followed == nil
@@ -54,6 +55,19 @@ struct DirectoryPodcastResults: View {
                     )
                 }
             )
+            .accessibilityFocused($focusedResult, equals: result.id)
+        }
+        .task(id: navigation) {
+            guard navigation == nil, let opener = previewOpener else { return }
+            // The native Back button owns focus during the pop animation.
+            // A new navigation or leaving the results cancels this request.
+            do { try await Task.sleep(for: .milliseconds(650)) }
+            catch { return }
+            guard previewOpener == opener, navigation == nil else { return }
+            previewOpener = nil
+            if voiceOverEnabled && results.contains(where: { $0.id == opener }) {
+                focusedResult = opener
+            }
         }
         .navigationDestination(item: $navigation) { destination in
             switch destination {
@@ -104,6 +118,7 @@ struct DirectoryPodcastResults: View {
         }) {
             navigation = .subscribed(existing)
         } else {
+            previewOpener = voiceOverEnabled ? result.id : nil
             navigation = .preview(result)
         }
     }
@@ -250,12 +265,32 @@ private enum DirectoryPodcastNavigation: Hashable {
     case subscribed(Podcast)
 }
 
-/// A render-local lookup over the current followed-podcast query. Keep the first
-/// canonical match, exactly as the previous `first(where:)` lookup did. Rebuilt
-/// with each parent update so follow/unfollow and metadata changes cannot leave
-/// a persistent cache stale. No episode relationships are loaded.
+/// Memoize only within this results view. Reading every raw feed on each
+/// render preserves observation of repairs. Order and instance identity matter
+/// for duplicate feeds and for a replacement subscription at the same URL.
 @MainActor
-struct DirectoryPodcastLibraryIndex {
+final class DirectoryLibraryCache {
+    private struct Entry: Equatable {
+        let instance: ObjectIdentifier
+        let feed: String
+    }
+
+    private var previous: [Entry] = []
+    private var cached: DirectoryPodcastLibraryIndex?
+
+    func index(for podcasts: [Podcast]) -> DirectoryPodcastLibraryIndex {
+        let snapshot = podcasts.map { Entry(instance: ObjectIdentifier($0), feed: $0.feedURL) }
+        if let cached, snapshot == previous { return cached }
+        let index = DirectoryPodcastLibraryIndex(podcasts: podcasts)
+        previous = snapshot
+        cached = index
+        return index
+    }
+}
+
+/// The first canonical match wins. Metadata stays live on the model.
+@MainActor
+final class DirectoryPodcastLibraryIndex {
     private var podcastsByFeed: [String: Podcast] = [:]
 
     init(podcasts: [Podcast]) {
