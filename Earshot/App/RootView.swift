@@ -145,7 +145,7 @@ private struct InboxTabBadge: View {
     @State private var reloadScheduled = false
 
     var body: some View {
-        TabBarBadgeApplier(tabIndex: 0, count: count)
+        TabBarBadgeApplier(tab: .inbox, count: count)
             .onAppear { scheduleReload() }
             .onDisappear { reloadTask?.cancel() }
             .onChange(of: optInOnly) { _, _ in scheduleReload() }
@@ -157,7 +157,7 @@ private struct InboxTabBadge: View {
             // Re-assert the native badge after a tab switch drops it. No store
             // work — just re-apply the cached count.
             .onChange(of: selectedTab) { _, _ in
-                TabBarBadgeApplier.apply(tabIndex: 0, count: count)
+                TabBarBadgeApplier.apply(tab: .inbox, count: count)
             }
             // Recompute only on real inbox changes — never on a position save.
             // Delivered on main since a background context can post these.
@@ -211,14 +211,14 @@ private struct QueueTabBadge: View {
     @State private var reloadScheduled = false
 
     var body: some View {
-        TabBarBadgeApplier(tabIndex: 1, count: count)
+        TabBarBadgeApplier(tab: .queue, count: count)
             .onAppear { scheduleReload() }
             .onDisappear { reloadTask?.cancel() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { scheduleReload() }
             }
             .onChange(of: selectedTab) { _, _ in
-                TabBarBadgeApplier.apply(tabIndex: 1, count: count)
+                TabBarBadgeApplier.apply(tab: .queue, count: count)
             }
             .onReceive(
                 NotificationCenter.default.publisher(for: .earshotQueueDidChange)
@@ -276,6 +276,10 @@ struct RootView: View {
     /// or the `.task` seeds it from the initial preference. A notification tap can
     /// also set it to switch to Library.
     @State private var selectedTab: RootTab?
+    #if EARSHOT_NAVIGATION_PREVIEW
+    @AppStorage(PreviewOrder.enabledKey) private var previewEnabled = false
+    @SceneStorage("earshot.navigationPreview.v1.selected") private var previewSelection = ""
+    #endif
     // SceneStorage is keyed per window. A second Earshot window starts with its
     // own tab and restores that tab independently of the first window.
     @SceneStorage("earshot.selectedTab") private var restoredTab = ""
@@ -335,63 +339,7 @@ struct RootView: View {
             }
         )
 
-        TabView(selection: tabSelection) {
-            NavigationStack {
-                InboxScreen(isActive: currentTab == .inbox)
-            }
-            .modifier(TabChrome())
-            .tabItem { Label("Inbox", systemImage: "tray") }
-            .tag(RootTab.inbox)
-
-            NavigationStack {
-                DeferredTabContent(isSelected: currentTab == .queue) {
-                    QueueScreen()
-                }
-            }
-            .modifier(TabChrome())
-            .tabItem { Label("Queue", systemImage: "list.bullet") }
-            .tag(RootTab.queue)
-
-            SubscriptionsView(
-                selectedPodcast: $selectedLibraryPodcast,
-                folderDestination: $libraryFolderDestination,
-                isReady: rootServicesActivated
-            )
-            .modifier(TabChrome())
-            .tabItem { Label("Library", systemImage: "books.vertical") }
-            .tag(RootTab.library)
-
-            NavigationStack {
-                DeferredTabContent(isSelected: currentTab == .downloads) {
-                    DownloadsScreen()
-                }
-            }
-            .modifier(TabChrome())
-            .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
-            .tag(RootTab.downloads)
-
-            NavigationStack {
-                #if DEBUG
-                // App Store screenshot capture (#643): the "Settings with
-                // auto-download" shot needs DownloadsSettingsView, which is a
-                // pushed destination in production. Rather than convert Settings'
-                // rows to value-based navigation just for a screenshot, render it
-                // as the tab root in screenshot mode only. No production change.
-                if ScreenshotHarness.requestedScreen == .feedRefresh {
-                    FeedRefreshSettingsView(feed: ScreenshotHarness.feedRetryFetcher)
-                } else if ScreenshotHarness.requestedScreen == .settings {
-                    DownloadsSettingsView()
-                } else {
-                    SettingsScreen()
-                }
-                #else
-                SettingsScreen()
-                #endif
-            }
-            .modifier(TabChrome())
-            .tabItem { Label("Settings", systemImage: "gearshape") }
-            .tag(RootTab.settings)
-        }
+        rootTabs(selection: tabSelection)
         // On iOS 26, make the player a native persistent tab accessory. Unlike
         // a per-tab safe-area inset, the system owns its geometry relative to
         // the floating tab bar, so VoiceOver Explore by Touch finds the player
@@ -404,6 +352,9 @@ struct RootView: View {
         // Native UITabBarItem badge for the Queue episode count (#491): same
         // mechanism and VoiceOver folding as the Inbox badge above, on tab 1.
         .background(QueueTabBadge(selectedTab: selectedTab))
+        #if EARSHOT_NAVIGATION_PREVIEW
+        .onChange(of: previewEnabled) { _, _ in TabBarBadgeApplier.refreshPositions() }
+        #endif
         .background(AppIconBadgeObserver())
         .background(FeedRepairScheduler())
         .background {
@@ -570,6 +521,93 @@ struct RootView: View {
         )
     }
 
+    private func selectRoot(_ tab: RootTab) {
+        #if EARSHOT_NAVIGATION_PREVIEW
+        if previewEnabled {
+            previewSelection = PreviewTab(tab).rawValue
+            return
+        }
+        #endif
+        selectedTab = tab
+    }
+
+    @ViewBuilder
+    private func rootTabs(selection: Binding<RootTab>) -> some View {
+        #if EARSHOT_NAVIGATION_PREVIEW
+        if previewEnabled {
+            PreviewRootTabs(
+                storedSelection: $previewSelection, launch: resolvedLaunchTab,
+                selectedPodcast: $selectedLibraryPodcast, folder: $libraryFolderDestination,
+                isReady: rootServicesActivated
+            )
+        } else {
+            legacyTabs(selection)
+        }
+        #else
+        legacyTabs(selection)
+        #endif
+    }
+
+    private func legacyTabs(_ tabSelection: Binding<RootTab>) -> some View {
+        TabView(selection: tabSelection) {
+            NavigationStack {
+                InboxScreen(isActive: currentTab == .inbox)
+            }
+            .modifier(TabChrome())
+            .tabItem { Label("Inbox", systemImage: "tray") }
+            .tag(RootTab.inbox)
+
+            NavigationStack {
+                DeferredTabContent(isSelected: currentTab == .queue) {
+                    QueueScreen()
+                }
+            }
+            .modifier(TabChrome())
+            .tabItem { Label("Queue", systemImage: "list.bullet") }
+            .tag(RootTab.queue)
+
+            SubscriptionsView(
+                selectedPodcast: $selectedLibraryPodcast,
+                folderDestination: $libraryFolderDestination,
+                isReady: rootServicesActivated
+            )
+            .modifier(TabChrome())
+            .tabItem { Label("Library", systemImage: "books.vertical") }
+            .tag(RootTab.library)
+
+            NavigationStack {
+                DeferredTabContent(isSelected: currentTab == .downloads) {
+                    DownloadsScreen()
+                }
+            }
+            .modifier(TabChrome())
+            .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
+            .tag(RootTab.downloads)
+
+            NavigationStack {
+                #if DEBUG
+                // App Store screenshot capture (#643): the "Settings with
+                // auto-download" shot needs DownloadsSettingsView, which is a
+                // pushed destination in production. Rather than convert Settings'
+                // rows to value-based navigation just for a screenshot, render it
+                // as the tab root in screenshot mode only. No production change.
+                if ScreenshotHarness.requestedScreen == .feedRefresh {
+                    FeedRefreshSettingsView(feed: ScreenshotHarness.feedRetryFetcher)
+                } else if ScreenshotHarness.requestedScreen == .settings {
+                    DownloadsSettingsView()
+                } else {
+                    SettingsScreen()
+                }
+                #else
+                SettingsScreen()
+                #endif
+            }
+            .modifier(TabChrome())
+            .tabItem { Label("Settings", systemImage: "gearshape") }
+            .tag(RootTab.settings)
+        }
+    }
+
     private func activateRoot() async {
         if selectedTab == nil { selectedTab = currentTab }
         let activationCompleted = await runtime.preparePlaybackServices(
@@ -594,7 +632,7 @@ struct RootView: View {
             ScreenshotHarness.apply(
                 in: modelContext,
                 player: player,
-                selectTab: { selectedTab = $0 },
+                selectTab: { selectRoot($0) },
                 pushLibrary: { selectedLibraryPodcast = $0.last }
             )
         }
@@ -640,7 +678,7 @@ struct RootView: View {
             $0.persistentModelID == folderID
         }) else { return }
 
-        selectedTab = .library
+        selectRoot(.library)
         selectedLibraryPodcast = nil
         libraryFolderDestination = nil
         DispatchQueue.main.async {
@@ -719,7 +757,7 @@ struct RootView: View {
             guard let episode = try? modelContext.fetch(episodes).first else { return }
             searchNotesEpisode = episode
         } else {
-            selectedTab = .library
+            selectRoot(.library)
             libraryFolderDestination = nil
             selectedLibraryPodcast = podcast
         }
@@ -765,7 +803,7 @@ struct RootView: View {
         }
 
         // Select the show in this window's Library sidebar.
-        selectedTab = .library
+        selectRoot(.library)
         selectedLibraryPodcast = podcast
     }
 
@@ -876,3 +914,96 @@ struct DeferredTabContent<Content: View>: View {
         }
     }
 }
+
+
+#if EARSHOT_NAVIGATION_PREVIEW
+private struct PreviewRootTabs: View {
+    @Environment(AppRuntime.self) private var runtime
+    @AppStorage(PreviewOrder.orderKey) private var storedOrder = ""
+    @Binding var storedSelection: String
+    let launch: RootTab
+    @Binding var selectedPodcast: Podcast?
+    @Binding var folder: PodcastFolder?
+    let isReady: Bool
+    @State private var detail: PreviewTab?
+    @State private var editing = false
+
+    private var order: PreviewOrder { PreviewOrder(storedOrder) }
+    private var destination: PreviewTab { PreviewTab(rawValue: storedSelection) ?? PreviewTab(launch) }
+    private var selected: PreviewTab { order.resolve(destination).selection }
+
+    private func select(_ target: PreviewTab) {
+        let route = order.resolve(target)
+        let old = selected
+        if let hidden = route.detail { detail = hidden }
+        storedSelection = route.selection.rawValue
+        guard old != target else { return }
+        if target == .inbox { runtime.requestTabFocus(.inbox) }
+        if target == .library { runtime.requestTabFocus(.library) }
+    }
+
+    var body: some View {
+        TabView(selection: Binding(get: { selected }, set: select)) {
+            ForEach(order.tabs) { tab in
+                tabContent(tab)
+                    .modifier(TabChrome())
+                    .tabItem { Label(tab.title, systemImage: tab.symbol) }
+                    .tag(tab)
+            }
+        }
+        .onChange(of: destination, initial: true) { _, target in
+            if order.resolve(target).detail != nil { select(target) }
+        }
+        .onChange(of: selected) { _, _ in TabBarBadgeApplier.refreshPositions() }
+        .onChange(of: order, initial: true) { _, next in
+            TabBarBadgeApplier.refreshPositions()
+            if let detail, next.pins.contains(detail) { self.detail = nil }
+            if next.resolve(destination).detail != nil { select(destination) }
+        }
+    }
+
+    @ViewBuilder
+    private func tabContent(_ tab: PreviewTab) -> some View {
+        switch tab {
+        case .library:
+            SubscriptionsView(selectedPodcast: $selectedPodcast, folderDestination: $folder, isReady: isReady)
+        case .navigate:
+            NavigationStack {
+                List {
+                    Section {
+                        ForEach(PreviewTab.allCases.filter { $0 != .navigate }) { target in
+                            Button { select(target) } label: {
+                                Label(target.title, systemImage: target.symbol)
+                            }
+                        }
+                    }
+                    Button("Manage Tabs") { editing = true }
+                }
+                .navigationTitle("Navigate")
+                .navigationDestination(item: $detail) { target in
+                    screen(target)
+                }
+                .sheet(isPresented: $editing) { PreviewTabEditor() }
+            }
+        default:
+            NavigationStack {
+                DeferredTabContent(isSelected: selected == tab) {
+                    screen(tab)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func screen(_ tab: PreviewTab) -> some View {
+        switch tab {
+        case .inbox: InboxScreen(isActive: selected == .inbox || (selected == .navigate && detail == .inbox))
+        case .queue: QueueScreen()
+        case .downloads: DownloadsScreen()
+        case .settings: SettingsScreen()
+        case .discover: AddPodcastView()
+        case .library, .navigate: EmptyView() // Permanently pinned, never a pushed detail.
+        }
+    }
+}
+#endif

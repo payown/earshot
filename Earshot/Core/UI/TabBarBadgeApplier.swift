@@ -31,10 +31,8 @@ enum TabBadgeFormat {
 /// `updateUIView` runs whenever `count` changes. Each connected Earshot window
 /// has its own native tab bar, so a badge update applies to all of them.
 struct TabBarBadgeApplier: UIViewRepresentable {
-    /// Zero-based index of the tab to badge (Inbox is 0, Queue is 1 in RootView's
-    /// TabView). UIKit folds the badge into that tab's VoiceOver announcement
-    /// ("Inbox, N items" / "Queue, N items") — see #491.
-    let tabIndex: Int
+    /// The count belongs to a destination, even if the user moves or unpins it.
+    let tab: RootTab
     /// Count to show. Zero or negative clears the badge entirely.
     let count: Int
 
@@ -47,8 +45,41 @@ struct TabBarBadgeApplier: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
-        Self.apply(tabIndex: tabIndex, count: count)
+        Self.apply(tab: tab, count: count)
     }
+
+    static func apply(tab: RootTab, count: Int) {
+        #if EARSHOT_NAVIGATION_PREVIEW
+        latest[tab] = count
+        if UserDefaults.standard.bool(forKey: PreviewOrder.enabledKey) {
+            refreshPositions()
+            return
+        }
+        #endif
+        if tab == .inbox { apply(tabIndex: 0, count: count) }
+        if tab == .queue { apply(tabIndex: 1, count: count) }
+    }
+
+    #if EARSHOT_NAVIGATION_PREVIEW
+    private static var latest: [RootTab: Int] = [:]
+
+    static func refreshPositions() {
+        let defaults = UserDefaults.standard
+        let tabs: [PreviewTab] = defaults.bool(forKey: PreviewOrder.enabledKey)
+            ? PreviewOrder(defaults.string(forKey: PreviewOrder.orderKey) ?? "").tabs
+            : [.inbox, .queue, .library, .downloads, .settings]
+        // Queue a complete snapshot in one run loop, including zeros for
+        // previously badged positions. All windows share this device's pins.
+        for (index, tab) in tabs.enumerated() {
+            let count = switch tab {
+            case .inbox: latest[.inbox] ?? 0
+            case .queue: latest[.queue] ?? 0
+            default: 0
+            }
+            apply(tabIndex: index, count: count)
+        }
+    }
+    #endif
 
     private static var pendingCounts: [Int: Int] = [:]
     private static var flushScheduled = false
