@@ -1,0 +1,51 @@
+# Navigation Preview 353 acceptance checks
+
+The issue numbers below refer to payown/earshot. “Tested” means a synthetic simulator or unit check. “Phone pending” means the implementation is present and the physical workflow remains to be checked. Local lab build numbers are independent of TestFlight.
+
+## [1130 — Bottom tabs](https://github.com/payown/earshot/issues/1130)
+
+- Tested. Move Queue before Inbox, move again without finding the same button, move in both directions, and return focus to the moved tab when a direction disappears. Move Left and Move Right correspond to horizontal tab order. The editor can be reached through Settings or Navigate. No drag required.
+- Tested. Four pins plus Navigate avoid More. Library can move but stays pinned for existing routes. Unpin, access the hidden Queue, relaunch with saved order, restore defaults and return to the legacy layout. Settings stays reachable.
+- Phone pending. Activate named row actions with the rotor, especially rapid repeats at an edge. Check the cursor and actual next action. Swap an optional pin for Personal Audio and back with test downloads, subscriptions and Queue populated. Only order preferences are changed by the editor.
+- Deferred. Directly dragging or moving from a native tab button. The system proxies did not reliably expose custom actions. Favorites has no matching standalone screen.
+
+## [1131 — Quick actions](https://github.com/payown/earshot/issues/1131)
+
+- Tested. Normal double-tap on Discover and Navigate and separate visible entry points. The app-owned Navigate list keys its actions by destination, independent of pinning.
+- Phone pending. Listen for selected state, try the Discover row's Search Podcasts action or the Settings row's Manage Tabs action, then Manage Navigate. Check gestures with downloads running, empty lists and reordered destinations. These actions navigate and should land on their destination. Returning should preserve the original screen.
+- Deferred. Native-tab actions while a different tab remains selected. The experimental Search Podcasts action did not appear reliably on the native tab. Navigate itself stays fixed and cannot infer which other tab to move. No replacement tab bar or parallel long-press menu.
+- Deferred. Downloads pause, resume, retry or removal, Queue playback or clearing, Inbox queue changes or clearing, Library refresh, recent folders and followed-show search, download preferences, imports and Favorites commands. These require separate state, error, cancellation or playback checks. No bulk command, confirmation, Undo or deletion path was introduced.
+
+## [1132 — Discover and player](https://github.com/payown/earshot/issues/1132)
+
+- Tested. Discover is a movable default tab. Existing browse, show details, paginated category return, RSS entry and cancel, query retention across Back and temporary tabs. The search shortcut uses the same Discover screen inside Navigate and leaves a separate open Discover stack alone.
+- Phone pending. Speech when results arrive and following succeeds, focus on the exact returning result, keyboard and interrupt behavior. Complete a public feed add only if desired.
+- Deferred. Optional Now Playing tab, empty state, notes, seek, skip and tab actions. A second player surface was outside this approval. The existing player and mini-player remain in use.
+
+## [1133 — Navigate](https://github.com/payown/earshot/issues/1133)
+
+- Tested. Inbox, Queue, Library, Discover, Downloads, Settings and Personal Audio are reachable without changing pin choices. Navigate order is separate, includes every supported destination once and survives relaunch. Move Up and Move Down are in Manage Navigate.
+- Phone pending. Check focus after Back from hidden Settings and Discover. Verify spoken position, row actions and ends of the vertical order.
+- Deferred. Optional pinned filter and customization of action order. All destinations stay visible. A Downloads action order and substitution of Pause for Resume depend on the corresponding commands.
+
+## [1134 — Personal shortcuts](https://github.com/payown/earshot/issues/1134)
+
+Deferred. Separate Navigate and tab-bar pins, VoiceOver and menu placement, live opening without autoplay, rename and missing-item recovery, replacing a full bar, reordering and non-destructive removal for shows, folders and optional individual episodes require durable item identities and lifecycle handling. Built-in Personal Audio opens the library, not a specific file. No individual shortcuts are stored.
+
+## [1135 — Listening Places](https://github.com/payown/earshot/issues/1135)
+
+Deferred. This source has folder-sharing preferences, not a list of named listening destinations. Neither a list pin nor individual place actions, rename, missing-place recovery, reorder, removal or playback changes are included. It stays off the default bar.
+
+## [1136 — Following and playback](https://github.com/payown/earshot/issues/1136)
+
+Track separately. The earlier lab simulation did not reproduce autoplay. The phone check must start with an unrelated episode playing. Open the unfollowed search result, go Back and follow without leaving search. Touch-explore that result and double-tap again. Only explicit Play should replace the episode. No speculative playback change was made.
+
+## How the checks were run
+
+The isolated Debug build uses the same three changed app files as local commit d27f77d9, with the phone-only sandbox and signing configuration from lab 352. Xcode 27.2, iOS 27.2 iPhone simulator and synthetic libraries. Build 353 is a local lab number only.
+
+The earlier editor cleared focus after every edit. Its delayed task could only target a tab label and never targeted a surviving button. In the updated editor the target is the destination plus direction, with the position label taking over at an edge. No application timer drives focus. An opt-in Debug test probe samples the VoiceOver object, role and label at the edit and about 100, 500 and 1600 milliseconds later. It is inactive during normal use. The service can report the outgoing control during the transition. Test rapid moves on the phone. The native action selector is not exposed by XCUIVoiceOverService. The row spoke “Actions available” but simulated swipes did not verify the individual commands.
+
+The iOS 27.1 Duo needed sidebar selectors. Its four horizontal moves passed before a separate failure to locate Done after restoring defaults. A vertical test confirmed moving Queue to first place, the new spoken position, settled focus and Done. Repeat full restore on Duo. No iOS 27.3 simulator was available.
+
+The separate instrumented 1136 scenarios used local audio and a synthetic directory and feed. There were 552 increasing, same-episode player samples with simulator VoiceOver and 299 with ordinary touch before explicit Play. Follow was a separate touch activation. Service startup initially timed out. Only runs with actual speech and a confirmed change after explicit Play were counted for the spoken scenario. These samples do not rule out subsecond audio gaps. The tester’s report remains open.
