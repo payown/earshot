@@ -236,6 +236,7 @@ struct SubscriptionsView: View {
                         .fontWidth(typeSize.isAccessibilitySize ? .compressed : .standard)
                         .allowsTightening(true)
                         .minimumScaleFactor(0.55)
+                        .frame(width: typeSize.isAccessibilitySize ? 68 : nil, height: 44)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($focusLaunchHeading)
                 }

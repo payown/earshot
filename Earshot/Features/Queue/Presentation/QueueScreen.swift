@@ -171,7 +171,7 @@ struct QueueScreen: View {
             // `.searchable` field; the match count is announced on SUBMIT only —
             // never per keystroke, never while the field is empty — while the
             // list itself narrows live as the user types.
-            .searchable(text: $searchText, prompt: "Search queue")
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search queue")
             .searchPresentationToolbarBehavior(.avoidHidingContent)
             .onSubmit(of: .search) { announceMatches() }
             .toolbar { toolbar }
