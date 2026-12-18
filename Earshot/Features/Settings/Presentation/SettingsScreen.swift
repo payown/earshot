@@ -22,7 +22,7 @@ struct SettingsScreen: View {
             // paywall sheet; entitled members instead get a thank-you and the
             // verified plan type. Restore remains directly reachable for both
             // states, but is visually secondary once access is active.
-            Section("Earshot Plus") {
+            Section {
                 if entitlements.isEntitled {
                     EarshotPlusThankYouRow(product: entitlements.activeProduct)
                     if PaywallLogic.hasPlanChangeOffers(currentProduct: entitlements.activeProduct) {
@@ -44,6 +44,8 @@ struct SettingsScreen: View {
                     .accessibilityHint("Unlimited podcast subscriptions, no free-tier cap")
                     RestorePurchasesRow()
                 }
+            } header: {
+                Text("Earshot Plus").foregroundStyle(AppColor.primaryText)
             }
             if supportsMultipleWindows {
                 Section("Windows") {

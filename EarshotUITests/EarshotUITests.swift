@@ -3450,6 +3450,54 @@ final class EarshotSurfaceTests: XCTestCase {
         print("AX351 | \(UIDevice.current.systemVersion) | \(name) | snapshot | \(item.label) | \(item.value ?? "-")")
     }
 
+    // These tests retain visual evidence alongside XCUI frames. A full accessible
+    // name alone cannot tell us whether the glyphs actually fit.
+    func testRenderedIntermediate() { captureRendered("XXXL") }
+    func testRenderedAccessibility() { captureRendered("AccessibilityM") }
+    func testRenderedLargest() { captureRendered("AccessibilityXXXL") }
+
+    func testVisibleGeometry() {
+        for screen in ["episodeList", "settings"] {
+            launch(screen)
+            let anchor = screen == "settings" ? "Accessibility" : "Podcast settings"
+            XCTAssertTrue(button(anchor).waitForExistence(timeout: 15))
+            for step in 0...2 {
+                if step > 0 {
+                    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.80))
+                    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.46))
+                    start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+                }
+                captureLayout("geo-\(screen)-\(step)")
+            }
+            app.terminate()
+        }
+    }
+
+    private func captureLayout(_ name: String) {
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "pic-" + name
+        image.lifetime = .keepAlways
+        add(image)
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "tree-" + name
+        tree.lifetime = .keepAlways
+        add(tree)
+    }
+
+    private func captureRendered(_ suffix: String) {
+        let size = "UICTContentSizeCategory" + suffix
+        let heights = listActionHeights(size: size)
+        XCTAssertEqual(heights.count, 7)
+        for screen in ["queue", "inbox", "downloads"] {
+            launch(screen, extra: ["-UIPreferredContentSizeCategoryName", size])
+            let field = app.searchFields["Search " + screen].firstMatch
+            if !field.isHittable { app.swipeDown() }
+            check(field, .searchField)
+            captureLayout(suffix + "-" + screen)
+            app.terminate()
+        }
+    }
+
     func testEpisodeBadgeWrapping() {
         for size in ["UICTContentSizeCategoryXXXL", "UICTContentSizeCategoryAccessibilityXXL"] {
             launch("episodeList", extra: ["-UIPreferredContentSizeCategoryName", size])
@@ -3494,6 +3542,16 @@ final class EarshotSurfaceTests: XCTestCase {
             ("settings", ["Apple Watch Downloads", "Apple Watch Playback", "History & Stats"])
         ] {
             launch(screen, extra: ["-UIPreferredContentSizeCategoryName", size])
+            if screen == "episodeList" {
+                XCTAssertTrue(button("Podcast settings").waitForExistence(timeout: 15))
+                let bar = app.navigationBars.firstMatch
+                let headings = app.staticTexts.matching(NSPredicate(
+                    format: "label == %@", "Technically Working"
+                )).allElementsBoundByIndex
+                let content = headings.filter { $0.frame.minY >= bar.frame.maxY && $0.isHittable }
+                XCTAssertEqual(content.count, 1, "Expected one visible show title below the navigation bar")
+                captureLayout(size + "-title")
+            }
             for name in labels {
                 let control = app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
                 for _ in 0..<6 where !control.isHittable {
@@ -3507,17 +3565,15 @@ final class EarshotSurfaceTests: XCTestCase {
                     app.swipeUp(velocity: .slow)
                 }
                 check(control, .button)
+                captureLayout(size + "-" + name)
                 heights[name] = control.frame.height
                 print("List size \(size) \(name) \(control.frame)")
-                let capture = XCTAttachment(screenshot: app.screenshot())
-                capture.name = "\(size) \(name)"
-                capture.lifetime = .keepAlways
-                add(capture)
             }
             if screen == "episodeList" {
                 let count = app.staticTexts["5 unplayed episodes"].firstMatch
                 for _ in 0..<3 where !count.exists || !count.isHittable { app.swipeUp(velocity: .slow) }
                 XCTAssertTrue(count.exists && count.isHittable)
+                captureLayout(size + "-count")
                 heights["Count"] = count.frame.height
                 print("List size \(size) Count \(count.frame)")
             }
@@ -3574,8 +3630,11 @@ final class EarshotSurfaceTests: XCTestCase {
 
     func testUpgradeContrastControl() {
         launch("settings")
+        let heading = app.staticTexts["Earshot Plus"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 10))
         let upgrade = app.buttons["Upgrade to Earshot Plus"].firstMatch
         check(upgrade, .button)
+        XCTAssertLessThanOrEqual(heading.frame.maxY, upgrade.frame.minY + 0.5)
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.name = "Upgrade contrast"
         capture.lifetime = .keepAlways

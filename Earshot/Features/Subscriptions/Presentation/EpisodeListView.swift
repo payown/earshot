@@ -1047,9 +1047,13 @@ struct EpisodeListView: View {
     private var header: some View {
         VStack(alignment: .center, spacing: Spacing.sm) {
             PodcastArtwork(urlString: podcast.artworkURL, size: 120, cornerRadius: 12)
+            // The inline navigation title shares space with the toolbar. Keep the
+            // existing heading and its rotor action readable at their full height.
             Text(podcast.displayName)
                 .font(.headline)
                 .multilineTextAlignment(.center)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 // Screen-level VoiceOver rotor equivalent of the toolbar button
                 // (#640) — this is a whole-podcast bulk action, not a per-row
