@@ -98,11 +98,29 @@ struct NavigationPreviewSettings: View {
     }
 }
 
+enum PreviewFocus: Hashable {
+    case position(PreviewTab)
+    case left(PreviewTab)
+    case right(PreviewTab)
+    case pin(PreviewTab)
+
+    func resolved(in pins: [PreviewTab]) -> Self {
+        switch self {
+        case .left(let tab) where pins.first == tab: .position(tab)
+        case .right(let tab) where pins.last == tab: .position(tab)
+        default: self
+        }
+    }
+}
+
 struct PreviewTabEditor: View {
     @AppStorage(PreviewOrder.orderKey) private var stored = ""
     @Environment(\.dismiss) private var dismiss
-    @AccessibilityFocusState private var focused: PreviewTab?
-    @State private var pendingFocus: PreviewTab?
+    @AccessibilityFocusState private var focused: PreviewFocus?
+    @State private var pendingFocus: PreviewFocus?
+    #if DEBUG
+    @State private var focusTrace = ""
+    #endif
     @State private var feedback: String?
     private var order: PreviewOrder { PreviewOrder(stored) }
 
@@ -122,7 +140,7 @@ struct PreviewTabEditor: View {
                     ForEach(order.available) { tab in
                         Button("Pin \(tab.title)") { toggle(tab) }
                             .disabled(order.pins.count >= PreviewOrder.capacity)
-                            .accessibilityFocused($focused, equals: tab)
+                            .accessibilityFocused($focused, equals: .pin(tab))
                             .frame(minHeight: 44)
                     }
                     Button("Restore Default Tabs") {
@@ -137,21 +155,40 @@ struct PreviewTabEditor: View {
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("Manage Tabs")
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-            .task(id: feedback) {
-                guard let message = feedback else { return }
-                // Let the rows finish moving before asking VoiceOver to
-                // locate the same tab, including when an edge button vanished.
-                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-                if let pendingFocus {
-                    if !order.pins.contains(pendingFocus) || order.pins.first == pendingFocus || order.pins.last == pendingFocus {
-                        focused = pendingFocus
+                ToolbarItem(placement: .confirmationAction) {
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-traceTabFocus") {
+                        Button("Done") { dismiss() }.accessibilityValue(focusTrace)
+                    } else {
+                        Button("Done") { dismiss() }
                     }
-                    self.pendingFocus = nil
-                    do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+                    #else
+                    Button("Done") { dismiss() }
+                    #endif
                 }
-                Announcer.announce(message)
+            }
+            #if DEBUG
+            .task(id: stored) {
+                guard ProcessInfo.processInfo.arguments.contains("-traceTabFocus") else { return }
+                var trace = [stored]
+                for ms in [0, 100, 400, 1100] {
+                    do { try await Task.sleep(for: .milliseconds(ms)) } catch { return }
+                    let item = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject
+                    // SwiftUI's focus objects can omit UIAccessibilityIdentification.
+                    // Record the object, role and unique control label separately from speech.
+                    let role = item?.accessibilityTraits.contains(.button) == true ? "button" : "text"
+                    let identity = item.map { String(describing: ObjectIdentifier($0)) } ?? "none"
+                    trace.append(identity + ":" + role + ":" + (item?.accessibilityLabel ?? "nil"))
+                }
+                focusTrace = trace.joined(separator: "|")
+            }
+            #endif
+            .onChange(of: stored) { _, _ in
+                // Resolve the target against the committed layout. The same
+                // directional button can stay focused across consecutive edits.
+                if let pendingFocus { focused = pendingFocus }
+                pendingFocus = nil
+                if let feedback { Announcer.announce(feedback) }
                 feedback = nil
             }
         }
@@ -163,15 +200,28 @@ struct PreviewTabEditor: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("\(tab.title), \(index + 1) of \(order.pins.count)")
                     .font(.headline)
-                    .accessibilityFocused($focused, equals: tab)
+                    .accessibilityIdentifier("position.\(tab.rawValue)")
+                    .accessibilityFocused($focused, equals: .position(tab))
+                    .accessibilityActions {
+                        if index > 0 {
+                            Button("Move Left") { move(tab, -1, from: .position(tab)) }
+                        }
+                        if index + 1 < order.pins.count {
+                            Button("Move Right") { move(tab, 1, from: .position(tab)) }
+                        }
+                    }
                 if index > 0 {
-                    Button("Move Left") { move(tab, -1) }
+                    Button("Move Left") { move(tab, -1, from: .left(tab)) }
                         .accessibilityLabel("Move Left, \(tab.title)")
+                        .accessibilityIdentifier("Left.\(tab.rawValue)")
+                        .accessibilityFocused($focused, equals: .left(tab))
                         .frame(minHeight: 44)
                 }
                 if index + 1 < order.pins.count {
-                    Button("Move Right") { move(tab, 1) }
+                    Button("Move Right") { move(tab, 1, from: .right(tab)) }
                         .accessibilityLabel("Move Right, \(tab.title)")
+                        .accessibilityIdentifier("Right.\(tab.rawValue)")
+                        .accessibilityFocused($focused, equals: .right(tab))
                         .frame(minHeight: 44)
                 }
                 if tab != .library {
@@ -183,28 +233,27 @@ struct PreviewTabEditor: View {
         }
     }
 
-    private func move(_ tab: PreviewTab, _ delta: Int) {
+    private func move(_ tab: PreviewTab, _ delta: Int, from origin: PreviewFocus) {
         var next = order
         next.move(tab, by: delta)
-        save(next, focusing: tab)
+        guard next != order, let index = next.pins.firstIndex(of: tab) else { return }
+        let target = origin.resolved(in: next.pins)
+        pendingFocus = target
+        // The position label itself speaks the result when focus moves there.
+        if target != .position(tab) {
+            feedback = String(localized: "\(tab.title), position \(index + 1) of \(next.pins.count)")
+        }
+        stored = next.encoded
     }
 
     private func toggle(_ tab: PreviewTab) {
         var next = order
         next.toggle(tab)
-        save(next, focusing: tab)
-    }
-
-    private func save(_ next: PreviewOrder, focusing tab: PreviewTab) {
         guard next != order else { return }
+        let pinned = next.pins.contains(tab)
+        pendingFocus = pinned ? .position(tab) : .pin(tab)
+        if !pinned { feedback = String(localized: "\(tab.title) unpinned. Available in Navigate.") }
         stored = next.encoded
-        focused = nil
-        pendingFocus = tab
-        if let index = next.pins.firstIndex(of: tab) {
-            feedback = String(localized: "\(tab.title), position \(index + 1) of \(next.pins.count)")
-        } else {
-            feedback = String(localized: "\(tab.title) unpinned. Available in Navigate.")
-        }
     }
 }
 #endif

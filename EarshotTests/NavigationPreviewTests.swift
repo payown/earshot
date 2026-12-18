@@ -29,6 +29,23 @@ final class NavigationPreviewTests: XCTestCase {
         XCTAssertEqual(order.tabs, [.inbox,.library,.discover,.settings,.navigate])
     }
 
+    func testMoveFocusFollowsDestinationAndValidDirection() {
+        for layout in ["inbox,library", "library,queue,downloads", "settings,discover,queue,library"] {
+            let order = PreviewOrder(layout)
+            for (index, tab) in order.pins.enumerated() {
+                for step in [-1, 1] where order.pins.indices.contains(index + step) {
+                    var next = order
+                    next.move(tab, by: step)
+                    let control = step < 0 ? PreviewFocus.left(tab) : .right(tab)
+                    let stillAvailable = next.pins.indices.contains(index + 2 * step)
+                    XCTAssertEqual(control.resolved(in: next.pins), stillAvailable ? control : .position(tab))
+                    XCTAssertEqual(PreviewFocus.position(tab).resolved(in: next.pins), .position(tab))
+                    XCTAssertEqual(next.pins[index + step], tab)
+                }
+            }
+        }
+    }
+
     func testResolveAll() {
         for layout in ["", "library", "settings,downloads,library,discover"] {
             let order = PreviewOrder(layout)

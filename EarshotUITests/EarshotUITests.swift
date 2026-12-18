@@ -4256,6 +4256,14 @@ final class NavigationPreviewUITests: XCTestCase {
     }
 
     func testVoiceOverMove() async throws {
+        try await exerciseMoves(settings: false)
+    }
+
+    func testSettingsVoiceOverMoves() async throws {
+        try await exerciseMoves(settings: true)
+    }
+
+    private func exerciseMoves(settings: Bool) async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
         let vo = XCUIDevice.shared.voiceOverService
         let original = vo.isEnabled
@@ -4263,53 +4271,111 @@ final class NavigationPreviewUITests: XCTestCase {
         defer {
             if original { try? vo.enable() } else { try? vo.disable() }
         }
-        launch(["-earshot.navigationPreview.v1.enabled", "YES"])
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus"])
         tabs["Navigate"].tap()
+        if settings { tap("Settings") }
         tap("Manage Tabs")
-        let move = app.buttons["Move Right, Inbox"].firstMatch
-        XCTAssertTrue(move.waitForExistence(timeout: 8))
+        if settings {
+            tap("Unpin Discover")
+            app.swipeDown()
+        }
+        var pins = settings ? ["Inbox", "Queue", "Library"] : ["Inbox", "Queue", "Library", "Discover"]
         try vo.enable()
-        move.tap()
-        print("NAV focused", try vo.currentSpeech().utterance)
-        move.doubleTap()
-        let deadline = ContinuousClock.now + .seconds(7)
-        var spoken = ""
-        repeat {
-            if let output = try? vo.currentSpeech().utterance, output != spoken {
-                spoken = output
-                print("NAV move", spoken)
-                if spoken.contains("Inbox") && spoken.contains("2 of 4") { break }
+        func speech(_ fragment: String) async throws -> String {
+            let deadline = ContinuousClock.now + .seconds(7)
+            var last = ""
+            repeat {
+                if let output = try? vo.currentSpeech().utterance, output != last {
+                    print("EDITOR speech", output)
+                    last = output
+                    if output.contains(fragment) { return output }
+                }
+                try await Task.sleep(for: .milliseconds(120))
+            } while ContinuousClock.now < deadline
+            XCTFail("Expected \(fragment) but heard \(last)")
+            return last
+        }
+
+        func move(_ tab: String, _ delta: Int, keepFocus: Bool = false) async throws {
+            let id = tab.lowercased()
+            let direction = delta < 0 ? "Left" : "Right"
+            let control = direction + "." + id
+            let button = app.buttons[control].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 5) && button.isHittable, control)
+            if !keepFocus {
+                button.tap()
+                _ = try await speech("Move \(direction), \(tab)")
             }
-            try await Task.sleep(for: .milliseconds(150))
-        } while ContinuousClock.now < deadline
-        let next = try vo.moveForward().utterance
-        let previous = try vo.moveBackward().utterance
-        print("NAV next and return", next, previous)
-        // UIKit may keep the exact activating button focused instead of
-        // accepting the focus request on the updated position text.
-        let stayedOnAction = previous.contains("Move Right") && previous.contains("Inbox")
-        let onPosition = previous.contains("Inbox") && previous.contains("2 of 4")
-        XCTAssertTrue(stayedOnAction || onPosition, previous)
-        let left = app.buttons["Move Left, Inbox"].firstMatch
-        left.tap()
-        left.doubleTap()
-        let edgeDeadline = ContinuousClock.now + .seconds(6)
-        var edge = ""
-        repeat {
-            edge = (try? vo.currentSpeech().utterance) ?? ""
-            if edge.contains("Inbox") && edge.contains("1 of 4") { break }
-            try await Task.sleep(for: .milliseconds(150))
-        } while ContinuousClock.now < edgeDeadline
-        print("NAV edge", edge)
-        let edgeNext = try vo.moveForward().utterance
-        let edgeReturn = try vo.moveBackward().utterance
-        print("NAV edge next and return", edgeNext, edgeReturn)
+            button.doubleTap()
+            let old = try XCTUnwrap(pins.firstIndex(of: tab))
+            let index = old + delta
+            pins.swapAt(old, index)
+            let edge = !pins.indices.contains(index + delta)
+            let target = edge ? "position." + id : control
+            let spoken = try await speech("\(index + 1) of \(pins.count)")
+            XCTAssertTrue(spoken.contains(tab))
+            let expected = pins.map { $0.lowercased() }.joined(separator: ",")
+            let done = app.buttons["Done"].firstMatch
+            let ready = NSPredicate(format: "value BEGINSWITH %@", expected + "|")
+            let result = await fulfillmentResult(ready, on: done)
+            XCTAssertTrue(result)
+            let trace = (done.value as? String ?? "").components(separatedBy: "|")
+            print("EDITOR targets", trace)
+            XCTAssertEqual(trace.first, expected)
+            let element = app.descendants(matching: .any)[target].firstMatch
+            XCTAssertTrue(element.exists)
+            let role = edge ? "text" : "button"
+            XCTAssertTrue(trace.last?.hasSuffix(":\(role):" + element.label) == true, target)
+            XCTAssertTrue(trace.dropFirst().allSatisfy { $0.contains(tab) }, "Focus left the moving tab")
+            XCTAssertEqual(button.exists, !edge)
+        }
+
+        if settings {
+            try await move("Queue", -1)
+            try await move("Queue", 1)
+            try await move("Queue", 1, keepFocus: true)
+            try await move("Queue", -1)
+        } else {
+            try await move("Inbox", 1)
+            try await move("Inbox", 1, keepFocus: true)
+            try await move("Inbox", -1)
+            try await move("Inbox", -1, keepFocus: true)
+        }
         try vo.disable()
+        tap("Restore Default Tabs")
         tap("Done")
         verifyTabs(standard)
-        XCTAssertTrue(spoken.contains("Inbox") && spoken.contains("2 of 4"))
-        XCTAssertTrue(edge.contains("Inbox") && edge.contains("1 of 4"))
-        XCTAssertTrue(edgeReturn.contains("Inbox") && edgeReturn.contains("1 of 4"), edgeReturn)
+    }
+
+    private func fulfillmentResult(_ predicate: NSPredicate, on item: XCUIElement) async -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: item)
+        return await XCTWaiter.fulfillment(of: [expectation], timeout: 6) == .completed
+    }
+
+    func testMoveRowAdvertisesVoiceOverActions() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
+        let vo = XCUIDevice.shared.voiceOverService
+        let original = vo.isEnabled
+        if original { try vo.disable() }
+        defer {
+            if original { try? vo.enable() } else { try? vo.disable() }
+        }
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus"])
+        tabs["Navigate"].tap()
+        tap("Manage Tabs")
+        let item = app.descendants(matching: .any)["position.inbox"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        try vo.enable()
+        item.tap()
+        let initial = try vo.currentSpeech().utterance
+        print("ROW initial", initial)
+        XCTAssertTrue(initial.contains("Inbox") && initial.contains("Actions available"))
+        // The simulator speech service exposes no select-custom-action API.
+        // Synthetic drags explore other rows and cannot verify the rotor.
+        try vo.disable()
+        XCTAssertFalse(app.buttons["Left.inbox"].exists)
+        XCTAssertTrue(app.buttons["Right.inbox"].isHittable)
+        tap("Done")
     }
 
     func testVoiceOverTabs() async throws {
