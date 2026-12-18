@@ -94,6 +94,27 @@ final class NavigationPreviewTests: XCTestCase {
         XCTAssertFalse(PreviewOrder().pins.contains(.personalAudio))
     }
 
+    func testDestinationNeighborsFollowRepeatedMovesAndRelaunch() throws {
+        var order = PreviewOrder("inbox,library,queue", destinations: true)
+        func check(_ delta: Int, _ before: PreviewTab?, _ after: PreviewTab?,
+                   file: StaticString = #filePath, line: UInt = #line) throws {
+            order.move(.inbox, by: delta)
+            let saved = PreviewOrder(order.encoded, destinations: true)
+            XCTAssertEqual(saved, order, file: file, line: line)
+            let index = try XCTUnwrap(saved.pins.firstIndex(of: .inbox))
+            XCTAssertEqual(index > 0 ? saved.pins[index - 1] : nil, before, file: file, line: line)
+            XCTAssertEqual(index + 1 < saved.pins.count ? saved.pins[index + 1] : nil, after, file: file, line: line)
+        }
+        try check(-1, nil, .library)
+        try check(1, .library, .queue)
+        try check(1, .queue, .discover)
+        try check(-1, .library, .queue)
+        try check(1, .queue, .discover)
+        order.move(.inbox, to: order.pins.count - 1)
+        try check(1, .personalAudio, nil)
+        try check(-1, .settings, .personalAudio)
+    }
+
     func testResolveAll() {
         for layout in ["", "library", "settings,downloads,library,discover"] {
             let order = PreviewOrder(layout)

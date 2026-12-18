@@ -213,6 +213,7 @@ struct PreviewTabEditor: View {
                     Announcer.announce(destinations ? "Navigate order restored" : "Default tabs restored")
                 }
                 .frame(minHeight: 44)
+                .accessibilitySortPriority(destinationPriority(order.pins.count))
             }
             .padding()
         }
@@ -241,9 +242,14 @@ struct PreviewTabEditor: View {
         #if targetEnvironment(simulator)
         .task {
             let args = ProcessInfo.processInfo.arguments
-            guard args.contains("-uiTestScreenshotSeed"), args.contains("-exerciseQueueActions"),
-                  args.contains("-traceTabFocus"), !destinations else { return }
-            await exerciseQueueActions()
+            guard args.contains("-uiTestScreenshotSeed"), args.contains("-traceTabFocus") else { return }
+            if destinations && args.contains("-exerciseDestinationActions") {
+                let moves = args.contains("-reverseDestination")
+                    ? ["Move Down", "Move Down", "Move Up", "Move Down", "Move Up"] : ["Move Down"]
+                await exerciseActions(on: "Inbox", names: moves)
+            } else if !destinations && args.contains("-exerciseQueueActions") {
+                await exerciseActions(on: "Queue", names: ["Unpin", "Pin", "Move Left", "Move Left", "Move Right", "Unpin"])
+            }
         }
         #endif
         .task(id: stored) {
@@ -267,13 +273,13 @@ struct PreviewTabEditor: View {
     // XCUIVoiceOverService can navigate but cannot select rotor actions. On
     // seeded simulator runs only, invoke the actual focused element's public
     // handlers. Stop on lost focus instead of moving it from the test.
-    private func exerciseQueueActions() async {
-        for name in ["Unpin", "Pin", "Move Left", "Move Left", "Move Right", "Unpin"] {
+    private func exerciseActions(on title: String, names: [String]) async {
+        for name in names {
             let deadline = ContinuousClock.now + .seconds(45)
             while !Task.isCancelled {
                 guard ContinuousClock.now < deadline else { return }
                 if let item = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject,
-                   item.accessibilityLabel?.components(separatedBy: ",").first == "Queue",
+                   item.accessibilityLabel?.components(separatedBy: ",").first == title,
                    let action = item.accessibilityCustomActions?.first(where: { $0.name == name }),
                    let invoke = action.actionHandler {
                     guard invoke(action) else { return }
@@ -307,6 +313,13 @@ struct PreviewTabEditor: View {
         }
     }
 
+    // Stable IDs preserve focus when a row moves. Also give VoiceOver the
+    // current reading order, including Restore after the last destination.
+    // In Edit, keep the system ordering of each row and its adjacent buttons.
+    private func destinationPriority(_ index: Int) -> Double {
+        destinations && !editingOrder ? -Double(index + 1) : 0
+    }
+
     @ViewBuilder
     private func editorRow(_ tab: PreviewTab) -> some View {
         if let index = order.pins.firstIndex(of: tab) {
@@ -314,6 +327,7 @@ struct PreviewTabEditor: View {
                 Text("\(tab.title), \(index + 1) of \(order.pins.count)")
                     .font(.headline)
                     .accessibilityIdentifier("position.\(tab.rawValue)")
+                    .accessibilitySortPriority(destinationPriority(index))
                     .accessibilityFocused($focused, equals: .position(tab))
                     .accessibilityActions {
                         if index > 0 {
