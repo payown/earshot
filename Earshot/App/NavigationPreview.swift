@@ -91,10 +91,23 @@ struct PreviewOrder: Equatable {
         pins.insert(tab, at: target)
     }
 
-    mutating func toggle(_ tab: PreviewTab) {
-        guard tab != .library, tab != .navigate else { return }
-        if pins.contains(tab) { pins.removeAll { $0 == tab } }
-        else if pins.count < Self.capacity { pins.append(tab) }
+    var isFull: Bool { pins.count >= Self.capacity }
+
+    func canUnpin(_ tab: PreviewTab) -> Bool {
+        tab != .library && tab != .navigate && pins.contains(tab)
+    }
+
+    // A delayed action must never toggle the destination back the other way.
+    @discardableResult
+    mutating func setPinned(_ pinned: Bool, tab: PreviewTab) -> Bool {
+        if pinned {
+            guard !isFull, available.contains(tab) else { return false }
+            pins.append(tab)
+        } else {
+            guard canUnpin(tab) else { return false }
+            pins.removeAll { $0 == tab }
+        }
+        return true
     }
 }
 
@@ -136,6 +149,7 @@ struct PreviewTabEditor: View {
         _stored = AppStorage(wrappedValue: "", destinations ? PreviewOrder.destinationsKey : PreviewOrder.orderKey)
     }
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @AccessibilityFocusState private var focused: PreviewFocus?
     @State private var pendingFocus: PreviewFocus?
     #if DEBUG
@@ -148,90 +162,148 @@ struct PreviewTabEditor: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(destinations ? "Destinations" : "Pinned tabs").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    if destinations {
-                        Text("Move destinations up or down without changing your bottom tabs.")
-                    } else {
-                        Text("Pin up to four tabs. Library stays pinned. Navigate is always last and includes every destination.")
-                    }
-                    ForEach(order.pins) { tab in
-                        editorRow(tab)
-                            .padding()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.background, in: RoundedRectangle(cornerRadius: 14))
-                            .dropDestination(for: String.self, action: { items, _ in
-                                guard editingOrder, items.count == 1,
-                                      let source = order.pins.first(where: { dragID($0) == items[0] }),
-                                      let target = order.pins.firstIndex(of: tab), source != tab else { return false }
-                                commitMove(source, to: target, from: .position(source))
-                                return true
-                            }, isTargeted: { _ in })
-                    }
-                    if !destinations {
-                        Text("Other destinations").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        ForEach(order.available) { tab in
-                            Button("Pin \(tab.title)") { toggle(tab) }
-                                .disabled(order.pins.count >= PreviewOrder.capacity)
-                                .accessibilityFocused($focused, equals: .pin(tab))
-                                .frame(minHeight: 44)
+            ScrollViewReader { scroll in
+                editor
+                    .onChange(of: stored) { _, _ in
+                        if let pendingFocus {
+                            if case .pin(let tab) = pendingFocus { scroll.scrollTo(tab) }
+                            if case .position(let tab) = pendingFocus { scroll.scrollTo(tab) }
+                            focused = pendingFocus
                         }
-                    }
-                    Button(destinations ? "Restore Navigate Order" : "Restore Default Tabs") {
                         pendingFocus = nil
-                        stored = PreviewOrder(destinations: destinations).encoded
-                        Announcer.announce(destinations ? "Navigate order restored" : "Default tabs restored")
+                        if let feedback { Announcer.announce(feedback) }
+                        feedback = nil
                     }
-                    .frame(minHeight: 44)
-                }
-                .padding()
             }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle(destinations ? "Manage Navigate" : "Manage Tabs")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(editingOrder ? "Finish Editing" : "Edit") {
-                        dragSession = UUID().uuidString
-                        editingOrder.toggle()
+        }
+    }
+
+    private var editor: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(destinations ? "Destinations" : "Pinned tabs").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                if destinations {
+                    Text("Move destinations up or down without changing your bottom tabs.")
+                } else {
+                    Text("Pin up to four tabs. Library stays pinned. Navigate is always last and includes every destination.")
+                }
+                ForEach(order.pins) { tab in
+                    editorRow(tab)
+                        .id(tab)
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.background, in: RoundedRectangle(cornerRadius: 14))
+                        .dropDestination(for: String.self, action: { items, _ in
+                            guard editingOrder, items.count == 1,
+                                  let source = order.pins.first(where: { dragID($0) == items[0] }),
+                                  let target = order.pins.firstIndex(of: tab), source != tab else { return false }
+                            commitMove(source, to: target, from: .position(source))
+                            return true
+                        }, isTargeted: { _ in })
+                }
+                if !destinations {
+                    Text("Other destinations").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    ForEach(order.available) { tab in
+                        availableRow(tab).id(tab)
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    #if DEBUG
-                    if ProcessInfo.processInfo.arguments.contains("-traceTabFocus") {
-                        Button("Done") { dismiss() }.accessibilityValue(focusTrace)
-                    } else {
-                        Button("Done") { dismiss() }
-                    }
-                    #else
+                Button(destinations ? "Restore Navigate Order" : "Restore Default Tabs") {
+                    pendingFocus = nil
+                    stored = PreviewOrder(destinations: destinations).encoded
+                    Announcer.announce(destinations ? "Navigate order restored" : "Default tabs restored")
+                }
+                .frame(minHeight: 44)
+            }
+            .padding()
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle(destinations ? "Manage Navigate" : "Manage Tabs")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(editingOrder ? "Finish Editing" : "Edit") {
+                    dragSession = UUID().uuidString
+                    editingOrder.toggle()
+                }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-traceTabFocus") {
+                    Button("Done") { dismiss() }.accessibilityValue(focusTrace)
+                } else {
                     Button("Done") { dismiss() }
-                    #endif
                 }
+                #else
+                Button("Done") { dismiss() }
+                #endif
             }
-            #if DEBUG
-            .task(id: stored) {
-                guard ProcessInfo.processInfo.arguments.contains("-traceTabFocus") else { return }
-                var trace = [stored]
-                for ms in [0, 100, 400, 1100] {
-                    do { try await Task.sleep(for: .milliseconds(ms)) } catch { return }
-                    let item = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject
-                    // SwiftUI's focus objects can omit UIAccessibilityIdentification.
-                    // Record the object, role and unique control label separately from speech.
-                    let role = item?.accessibilityTraits.contains(.button) == true ? "button" : "text"
-                    let identity = item.map { String(describing: ObjectIdentifier($0)) } ?? "none"
-                    trace.append(identity + ":" + role + ":" + (item?.accessibilityLabel ?? "nil"))
+        }
+        #if DEBUG
+        #if targetEnvironment(simulator)
+        .task {
+            let args = ProcessInfo.processInfo.arguments
+            guard args.contains("-uiTestScreenshotSeed"), args.contains("-exerciseQueueActions"),
+                  args.contains("-traceTabFocus"), !destinations else { return }
+            await exerciseQueueActions()
+        }
+        #endif
+        .task(id: stored) {
+            guard ProcessInfo.processInfo.arguments.contains("-traceTabFocus") else { return }
+            var trace = [stored]
+            for ms in [0, 100, 400, 1100] {
+                do { try await Task.sleep(for: .milliseconds(ms)) } catch { return }
+                let item = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject
+                // SwiftUI's focus objects can omit UIAccessibilityIdentification.
+                // Record the object, role and unique control label separately from speech.
+                let role = item?.accessibilityTraits.contains(.button) == true ? "button" : "text"
+                let identity = item.map { String(describing: ObjectIdentifier($0)) } ?? "none"
+                trace.append(identity + ":" + role + ":" + (item?.accessibilityLabel ?? "nil"))
+            }
+            focusTrace = trace.joined(separator: "|")
+        }
+        #endif
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    // XCUIVoiceOverService can navigate but cannot select rotor actions. On
+    // seeded simulator runs only, invoke the actual focused element's public
+    // handlers. Stop on lost focus instead of moving it from the test.
+    private func exerciseQueueActions() async {
+        for name in ["Unpin", "Pin", "Move Left", "Move Left", "Move Right", "Unpin"] {
+            let deadline = ContinuousClock.now + .seconds(45)
+            while !Task.isCancelled {
+                guard ContinuousClock.now < deadline else { return }
+                if let item = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject,
+                   item.accessibilityLabel?.components(separatedBy: ",").first == "Queue",
+                   let action = item.accessibilityCustomActions?.first(where: { $0.name == name }),
+                   let invoke = action.actionHandler {
+                    guard invoke(action) else { return }
+                    // Allow the existing focus samples and speech to complete.
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    break
                 }
-                focusTrace = trace.joined(separator: "|")
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             }
-            #endif
-            .onChange(of: stored) { _, _ in
-                // Resolve the target against the committed layout. The same
-                // directional button can stay focused across consecutive edits.
-                if let pendingFocus { focused = pendingFocus }
-                pendingFocus = nil
-                if let feedback { Announcer.announce(feedback) }
-                feedback = nil
-            }
+        }
+    }
+    #endif
+
+    private func availableRow(_ tab: PreviewTab) -> some View {
+        HStack {
+            Text(tab.title)
+                .accessibilityIdentifier("available.\(tab.rawValue)")
+                .accessibilityValue(order.isFull ? "Not pinned. Tabs full. Unpin another tab first." : "Not pinned")
+                .accessibilityFocused($focused, equals: .pin(tab))
+                .accessibilityActions {
+                    if !order.isFull {
+                        Button("Pin") { setPinned(true, tab: tab) }
+                    }
+                }
+            Spacer()
+            Button("Pin") { setPinned(true, tab: tab) }
+                .accessibilityLabel("Pin \(tab.title)")
+                .disabled(order.isFull)
+                .frame(minHeight: 44)
+                .accessibilityHidden(voiceOver)
         }
     }
 
@@ -250,6 +322,9 @@ struct PreviewTabEditor: View {
                         if index + 1 < order.pins.count {
                             Button(destinations ? "Move Down" : "Move Right") { move(tab, 1, from: .position(tab)) }
                         }
+                        if !destinations && order.canUnpin(tab) {
+                            Button("Unpin") { setPinned(false, tab: tab) }
+                        }
                     }
                 if editingOrder {
                     Image(systemName: "line.3.horizontal")
@@ -258,12 +333,14 @@ struct PreviewTabEditor: View {
                         .draggable(dragID(tab))
                         .accessibilityLabel("Drag \(tab.title)")
                         .accessibilityIdentifier("handle.\(tab.rawValue)")
+                        .accessibilityHidden(voiceOver)
                     if index > 0 {
                         Button(destinations ? "Move Up" : "Move Left") { move(tab, -1, from: .left(tab)) }
                             .accessibilityLabel(destinations ? "Move Up, \(tab.title)" : "Move Left, \(tab.title)")
                             .accessibilityIdentifier("Left.\(tab.rawValue)")
                             .accessibilityFocused($focused, equals: .left(tab))
                             .frame(minHeight: 44)
+                            .accessibilityHidden(voiceOver && !destinations)
                     }
                     if index + 1 < order.pins.count {
                         Button(destinations ? "Move Down" : "Move Right") { move(tab, 1, from: .right(tab)) }
@@ -271,11 +348,13 @@ struct PreviewTabEditor: View {
                             .accessibilityIdentifier("Right.\(tab.rawValue)")
                             .accessibilityFocused($focused, equals: .right(tab))
                             .frame(minHeight: 44)
+                            .accessibilityHidden(voiceOver && !destinations)
                     }
                 }
-                if !destinations && tab != .library {
-                    Button("Unpin \(tab.title)") { toggle(tab) }
+                if !destinations && order.canUnpin(tab) {
+                    Button("Unpin \(tab.title)") { setPinned(false, tab: tab) }
                         .frame(minHeight: 44)
+                        .accessibilityHidden(voiceOver)
                 }
             }
             .buttonStyle(.borderless)
@@ -302,13 +381,15 @@ struct PreviewTabEditor: View {
         stored = next.encoded
     }
 
-    private func toggle(_ tab: PreviewTab) {
+    private func setPinned(_ pinned: Bool, tab: PreviewTab) {
+        guard !destinations else { return }
         var next = order
-        next.toggle(tab)
-        guard next != order else { return }
-        let pinned = next.pins.contains(tab)
+        guard next.setPinned(pinned, tab: tab) else {
+            focused = next.pins.contains(tab) ? .position(tab) : .pin(tab)
+            return
+        }
+        // The newly focused row speaks the new state. No second announcement.
         pendingFocus = pinned ? .position(tab) : .pin(tab)
-        if !pinned { feedback = String(localized: "\(tab.title) unpinned. Available in Navigate.") }
         stored = next.encoded
     }
 }

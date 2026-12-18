@@ -32,21 +32,37 @@ final class NavigationPreviewTests: XCTestCase {
         }
     }
 
+    func testPinActionCannotReverseOrBypassCapacity() {
+        var order = PreviewOrder()
+        XCTAssertTrue(order.isFull)
+        XCTAssertFalse(order.setPinned(true, tab: .downloads))
+        XCTAssertFalse(order.setPinned(false, tab: .library))
+        XCTAssertFalse(order.setPinned(false, tab: .navigate))
+        XCTAssertTrue(order.setPinned(false, tab: .queue))
+        XCTAssertFalse(order.setPinned(false, tab: .queue))
+        XCTAssertFalse(order.setPinned(true, tab: .navigate))
+        XCTAssertFalse(order.setPinned(true, tab: .inbox))
+        XCTAssertTrue(order.setPinned(true, tab: .downloads))
+        XCTAssertFalse(order.setPinned(true, tab: .downloads))
+        XCTAssertFalse(order.setPinned(true, tab: .queue))
+        XCTAssertEqual(order.tabs, [.inbox, .library, .discover, .downloads, .navigate])
+    }
+
     func testMoveAndPin() {
         var order = PreviewOrder()
         order.move(.inbox, by: -1)
         order.move(.discover, by: 1)
         order.move(.library, by: 2)
-        order.toggle(.settings)
-        order.toggle(.library)
-        order.toggle(.navigate)
+        order.setPinned(true, tab: .settings)
+        order.setPinned(false, tab: .library)
+        order.setPinned(true, tab: .navigate)
         XCTAssertEqual(order, PreviewOrder())
         order.move(.inbox, by: 1)
         XCTAssertEqual(order.pins, [.queue, .inbox, .library, .discover])
         order.move(.inbox, by: -1)
         XCTAssertEqual(order, PreviewOrder())
-        order.toggle(.queue)
-        order.toggle(.settings)
+        order.setPinned(false, tab: .queue)
+        order.setPinned(true, tab: .settings)
         XCTAssertEqual(order.tabs, [.inbox,.library,.discover,.settings,.navigate])
     }
 
