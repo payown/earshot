@@ -885,7 +885,8 @@ extension SubscriptionRepository {
                     }
                     self.mergeBackgroundWrites(
                         affectedPodcastIDs: fullRefaults,
-                        singleInsertions: singleInsertions
+                        singleInsertions: singleInsertions,
+                        checkpointOnly: true
                     )
                 }
                 self.publishInboxReentries(
@@ -1177,12 +1178,18 @@ extension SubscriptionRepository {
     /// network refresh it follows.
     private func mergeBackgroundWrites(
         affectedPodcastIDs: [PersistentIdentifier] = [],
-        singleInsertions: [(podcastID: PersistentIdentifier, episodeID: PersistentIdentifier)] = []
+        singleInsertions: [(podcastID: PersistentIdentifier, episodeID: PersistentIdentifier)] = [],
+        checkpointOnly: Bool = false
     ) {
-        // Re-register podcast rows so the Library @Query and any held Podcast
-        // reflect the background save. Cheap — a few hundred small rows, no
-        // episode graph.
-        _ = try? context.fetch(FetchDescriptor<Podcast>())
+        // Refresh checkpoints already resolved the subscriptions that need
+        // a refault. Avoid fetching every show for each ten-feed batch.
+        // Imports and other writers retain the full reconciliation.
+        if checkpointOnly {
+            for id in affectedPodcastIDs { _ = podcast(forPersistentID: id) }
+            for item in singleInsertions { _ = podcast(forPersistentID: item.podcastID) }
+        } else {
+            _ = try? context.fetch(FetchDescriptor<Podcast>())
+        }
         // Re-fault ONLY the episodes of the podcasts this write actually touched,
         // one podcast at a time, instead of materializing the ENTIRE Episode table
         // at once. The old blanket `fetch(Episode)` was the #696 OOM: measured on

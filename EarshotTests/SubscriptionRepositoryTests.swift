@@ -126,6 +126,52 @@ private actor ConcurrentTaskBarrier {
 
 @MainActor
 final class SubscriptionRepositoryTests: XCTestCase {
+    func testRefreshCheckpointsUpdateHeldShowsWithoutChangingQueueOrPosition() async throws {
+        let context = TestStore.freshContext()
+        let fetcher = PerURLFeedFetcher()
+        let queue = QueueRepository(context: context)
+        let repo = SubscriptionRepository(context: context, feed: fetcher, queue: queue)
+        var shows: [Podcast] = []
+        var originals: [Episode] = []
+        // Cross multiple save boundaries and both refault paths. One third
+        // unchanged, one third with one new episode, one third with two.
+        for index in 0..<24 {
+            let url = "https://fixture.invalid/refresh-\(index).xml"
+            let existing = episode("old-\(index)", d1)
+            fetcher.setFeed(feed([existing]), for: url)
+            let show = try await repo.subscribe(feedURL: url)
+            let old = try XCTUnwrap(show.episodes?.first)
+            originals.append(old)
+            shows.append(show)
+            var incoming = [existing]
+            if index % 3 > 0 { incoming.append(episode("new-\(index)", d2)) }
+            if index % 3 == 2 { incoming.append(episode("latest-\(index)", d3)) }
+            fetcher.setFeed(feed(incoming), for: url)
+        }
+        queue.add([originals[2], originals[0], originals[1]])
+        originals[2].positionSeconds = 137
+        try context.save()
+        let descriptor = FetchDescriptor<QueueItem>(sortBy: [SortDescriptor(\.position)])
+        let before = try context.fetch(descriptor).compactMap { $0.episode?.persistentModelID }
+        XCTAssertEqual(before.count, 3)
+        var checkpoints = 0
+        let result = await repo.refreshAllReport(
+            trigger: .manualToolbar,
+            onDurableCheckpoint: { _ in checkpoints += 1 }
+        )
+        XCTAssertGreaterThan(checkpoints, 1)
+        XCTAssertEqual(result.succeeded, 24)
+        XCTAssertEqual(result.durableInsertions, 24)
+        for (index, show) in shows.enumerated() {
+            XCTAssertEqual(show.episodes?.count, 1 + index % 3)
+            XCTAssertEqual(show.lastSeenPubDate, [d1, d2, d3][index % 3])
+        }
+        let fresh = ModelContext(context.container)
+        let after = try fresh.fetch(descriptor).compactMap(\.episode)
+        XCTAssertEqual(after.map(\.persistentModelID), before)
+        XCTAssertEqual(after.first?.positionSeconds, 137)
+    }
+
     func testRefreshReportAnnouncementsDistinguishFullPartialAndFailure() {
         func report(
             succeeded: Int, total: Int, failed: Int, cancelled: Bool = false
