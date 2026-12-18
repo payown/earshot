@@ -920,6 +920,7 @@ struct DeferredTabContent<Content: View>: View {
 private struct PreviewRootTabs: View {
     @Environment(AppRuntime.self) private var runtime
     @AppStorage(PreviewOrder.orderKey) private var storedOrder = ""
+    @AppStorage(PreviewOrder.destinationsKey) private var destinationOrder = ""
     @Binding var storedSelection: String
     let launch: RootTab
     @Binding var selectedPodcast: Podcast?
@@ -927,6 +928,8 @@ private struct PreviewRootTabs: View {
     let isReady: Bool
     @State private var detail: PreviewTab?
     @State private var editing = false
+    @State private var editingDestinations = false
+    @AccessibilityFocusState private var origin: PreviewTab?
 
     private var order: PreviewOrder { PreviewOrder(storedOrder) }
     private var destination: PreviewTab { PreviewTab(rawValue: storedSelection) ?? PreviewTab(launch) }
@@ -971,19 +974,31 @@ private struct PreviewRootTabs: View {
             NavigationStack {
                 List {
                     Section {
-                        ForEach(PreviewTab.allCases.filter { $0 != .navigate }) { target in
+                        ForEach(PreviewOrder(destinationOrder, destinations: true).pins) { target in
                             Button { select(target) } label: {
                                 Label(target.title, systemImage: target.symbol)
+                            }
+                            .accessibilityFocused($origin, equals: target)
+                            .accessibilityActions {
+                                if target == .settings {
+                                    Button("Manage Tabs") { editing = true }
+                                }
+                                Button("Manage Navigate") { editingDestinations = true }
                             }
                         }
                     }
                     Button("Manage Tabs") { editing = true }
+                    Button("Manage Navigate") { editingDestinations = true }
                 }
                 .navigationTitle("Navigate")
                 .navigationDestination(item: $detail) { target in
                     screen(target)
                 }
+                .onChange(of: detail) { previous, current in
+                    if current == nil { origin = previous }
+                }
                 .sheet(isPresented: $editing) { PreviewTabEditor() }
+                .sheet(isPresented: $editingDestinations) { PreviewTabEditor(destinations: true) }
             }
         default:
             NavigationStack {
@@ -1002,6 +1017,7 @@ private struct PreviewRootTabs: View {
         case .downloads: DownloadsScreen()
         case .settings: SettingsScreen()
         case .discover: AddPodcastView()
+        case .personalAudio: PersonalAudioLibraryScreen()
         case .library, .navigate: EmptyView() // Permanently pinned, never a pushed detail.
         }
     }

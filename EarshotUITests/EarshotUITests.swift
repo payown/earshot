@@ -4092,6 +4092,21 @@ final class DiscoverRouteTests: XCTestCase {
 final class NavigationPreviewUITests: XCTestCase {
     private let app = XCUIApplication()
     private var tabs: XCUIElementQuery { app.tabBars.buttons }
+    override func setUp() async throws {
+        try await super.setUp()
+        if #available(iOS 27, *) {
+            let service = XCUIDevice.shared.voiceOverService
+            let wasEnabled = service.isEnabled
+            if wasEnabled { try service.disable() }
+            addTeardownBlock { @MainActor in
+                let service = XCUIDevice.shared.voiceOverService
+                if service.isEnabled != wasEnabled {
+                    if wasEnabled { try service.enable() } else { try service.disable() }
+                }
+            }
+        }
+    }
+
     private let standard = ["Inbox", "Queue", "Library", "Discover", "Navigate"]
     private let legacy = ["Inbox", "Queue", "Library", "Downloads", "Settings"]
 
@@ -4253,6 +4268,50 @@ final class NavigationPreviewUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Fiction"].waitForExistence(timeout: 8))
         XCTAssertTrue(added.isHittable)
         XCTAssertEqual(added.frame.midY, y, accuracy: 5)
+    }
+
+    func testManageNavigateAndPersonalAudio() {
+        startPreview()
+        tabs["Navigate"].tap()
+        tap("Manage Navigate")
+        XCTAssertFalse(app.buttons["Move Up, Inbox"].exists)
+        tap("Move Up, Queue")
+        tap("Done")
+        func verifyOrder() {
+            let inbox = app.buttons["Inbox"].firstMatch
+            let queue = app.buttons["Queue"].firstMatch
+            XCTAssertTrue(queue.waitForExistence(timeout: 6))
+            let list = app.collectionViews.firstMatch
+            XCTAssertLessThan(list.buttons["Queue"].firstMatch.frame.midY, list.buttons["Inbox"].firstMatch.frame.midY)
+            XCTAssertTrue(inbox.exists)
+            verifyTabs(standard)
+        }
+        verifyOrder()
+        app.terminate()
+        startPreview()
+        tabs["Navigate"].tap()
+        verifyOrder()
+        tap("Personal Audio")
+        XCTAssertTrue(app.navigationBars["Personal Audio"].waitForExistence(timeout: 8))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        tap("Manage Navigate")
+        tap("Restore Navigate Order")
+        tap("Done")
+        verifyTabs(standard)
+    }
+
+    func testUnpinnedSearchAndSettings() {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES",
+                "-earshot.navigationPreview.v1.order", "library,queue,inbox"])
+        tabs["Navigate"].tap()
+        tap("Discover")
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+        if app.buttons["Close"].firstMatch.isHittable { app.buttons["Close"].firstMatch.tap() }
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        tap("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        verifyTabs(["Library", "Queue", "Inbox", "Navigate"])
     }
 
     func testVoiceOverMove() async throws {

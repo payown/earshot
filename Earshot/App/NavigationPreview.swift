@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Device-local experiment. Neither key participates in synced app settings.
 enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
-    case inbox, queue, library, discover, downloads, settings, navigate
+    case inbox, queue, library, discover, downloads, settings, personalAudio, navigate
     var id: Self { self }
 
     init(_ tab: RootTab) {
@@ -24,6 +24,7 @@ enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
         case .discover: String(localized: "Discover")
         case .downloads: String(localized: "Downloads")
         case .settings: String(localized: "Settings")
+        case .personalAudio: String(localized: "Personal Audio")
         case .navigate: String(localized: "Navigate")
         }
     }
@@ -36,6 +37,7 @@ enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
         case .discover: "magnifyingglass"
         case .downloads: "arrow.down.circle"
         case .settings: "gearshape"
+        case .personalAudio: "waveform"
         case .navigate: "square.grid.2x2"
         }
     }
@@ -44,6 +46,7 @@ enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
 struct PreviewOrder: Equatable {
     static let enabledKey = "earshot.navigationPreview.v1.enabled"
     static let orderKey = "earshot.navigationPreview.v1.order"
+    static let destinationsKey = "earshot.navigationPreview.v1.destinations"
     static let capacity = 4
     static let defaults: [PreviewTab] = [.inbox, .queue, .library, .discover]
     private(set) var pins: [PreviewTab]
@@ -51,12 +54,16 @@ struct PreviewOrder: Equatable {
     var available: [PreviewTab] { PreviewTab.allCases.filter { !tabs.contains($0) } }
     var encoded: String { pins.map(\.rawValue).joined(separator: ",") }
 
-    init(_ stored: String = "") {
+    init(_ stored: String = "", destinations: Bool = false) {
         var unique: [PreviewTab] = []
         for part in stored.split(separator: ",") {
             guard let tab = PreviewTab(rawValue: String(part)), tab != .navigate,
                   !unique.contains(tab) else { continue }
             unique.append(tab)
+        }
+        if destinations {
+            pins = unique + PreviewTab.allCases.filter { $0 != .navigate && !unique.contains($0) }
+            return
         }
         if unique.isEmpty { unique = Self.defaults }
         pins = Array(unique.prefix(Self.capacity))
@@ -114,7 +121,13 @@ enum PreviewFocus: Hashable {
 }
 
 struct PreviewTabEditor: View {
-    @AppStorage(PreviewOrder.orderKey) private var stored = ""
+    private let destinations: Bool
+    @AppStorage private var stored: String
+
+    init(destinations: Bool = false) {
+        self.destinations = destinations
+        _stored = AppStorage(wrappedValue: "", destinations ? PreviewOrder.destinationsKey : PreviewOrder.orderKey)
+    }
     @Environment(\.dismiss) private var dismiss
     @AccessibilityFocusState private var focused: PreviewFocus?
     @State private var pendingFocus: PreviewFocus?
@@ -122,38 +135,44 @@ struct PreviewTabEditor: View {
     @State private var focusTrace = ""
     #endif
     @State private var feedback: String?
-    private var order: PreviewOrder { PreviewOrder(stored) }
+    private var order: PreviewOrder { PreviewOrder(stored, destinations: destinations) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Pinned tabs").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    Text("Pin up to four tabs. Library stays pinned. Navigate is always last and includes every destination.")
+                    Text(destinations ? "Destinations" : "Pinned tabs").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    if destinations {
+                        Text("Move destinations up or down without changing your bottom tabs.")
+                    } else {
+                        Text("Pin up to four tabs. Library stays pinned. Navigate is always last and includes every destination.")
+                    }
                     ForEach(order.pins) { tab in
                         editorRow(tab)
                             .padding()
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(.background, in: RoundedRectangle(cornerRadius: 14))
                     }
-                    Text("Other destinations").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    ForEach(order.available) { tab in
-                        Button("Pin \(tab.title)") { toggle(tab) }
-                            .disabled(order.pins.count >= PreviewOrder.capacity)
-                            .accessibilityFocused($focused, equals: .pin(tab))
-                            .frame(minHeight: 44)
+                    if !destinations {
+                        Text("Other destinations").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        ForEach(order.available) { tab in
+                            Button("Pin \(tab.title)") { toggle(tab) }
+                                .disabled(order.pins.count >= PreviewOrder.capacity)
+                                .accessibilityFocused($focused, equals: .pin(tab))
+                                .frame(minHeight: 44)
+                        }
                     }
-                    Button("Restore Default Tabs") {
+                    Button(destinations ? "Restore Navigate Order" : "Restore Default Tabs") {
                         pendingFocus = nil
-                        stored = PreviewOrder().encoded
-                        feedback = String(localized: "Default tabs restored")
+                        stored = PreviewOrder(destinations: destinations).encoded
+                        Announcer.announce(destinations ? "Navigate order restored" : "Default tabs restored")
                     }
                     .frame(minHeight: 44)
                 }
                 .padding()
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("Manage Tabs")
+            .navigationTitle(destinations ? "Manage Navigate" : "Manage Tabs")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     #if DEBUG
@@ -204,27 +223,27 @@ struct PreviewTabEditor: View {
                     .accessibilityFocused($focused, equals: .position(tab))
                     .accessibilityActions {
                         if index > 0 {
-                            Button("Move Left") { move(tab, -1, from: .position(tab)) }
+                            Button(destinations ? "Move Up" : "Move Left") { move(tab, -1, from: .position(tab)) }
                         }
                         if index + 1 < order.pins.count {
-                            Button("Move Right") { move(tab, 1, from: .position(tab)) }
+                            Button(destinations ? "Move Down" : "Move Right") { move(tab, 1, from: .position(tab)) }
                         }
                     }
                 if index > 0 {
-                    Button("Move Left") { move(tab, -1, from: .left(tab)) }
-                        .accessibilityLabel("Move Left, \(tab.title)")
+                    Button(destinations ? "Move Up" : "Move Left") { move(tab, -1, from: .left(tab)) }
+                        .accessibilityLabel(destinations ? "Move Up, \(tab.title)" : "Move Left, \(tab.title)")
                         .accessibilityIdentifier("Left.\(tab.rawValue)")
                         .accessibilityFocused($focused, equals: .left(tab))
                         .frame(minHeight: 44)
                 }
                 if index + 1 < order.pins.count {
-                    Button("Move Right") { move(tab, 1, from: .right(tab)) }
-                        .accessibilityLabel("Move Right, \(tab.title)")
+                    Button(destinations ? "Move Down" : "Move Right") { move(tab, 1, from: .right(tab)) }
+                        .accessibilityLabel(destinations ? "Move Down, \(tab.title)" : "Move Right, \(tab.title)")
                         .accessibilityIdentifier("Right.\(tab.rawValue)")
                         .accessibilityFocused($focused, equals: .right(tab))
                         .frame(minHeight: 44)
                 }
-                if tab != .library {
+                if !destinations && tab != .library {
                     Button("Unpin \(tab.title)") { toggle(tab) }
                         .frame(minHeight: 44)
                 }

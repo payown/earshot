@@ -46,6 +46,17 @@ final class NavigationPreviewTests: XCTestCase {
         }
     }
 
+    func testNavigateOrderIsCompleteAndIndependent() {
+        var order = PreviewOrder("queue,unknown,queue,navigate", destinations: true)
+        XCTAssertEqual(order.pins.first, .queue)
+        XCTAssertEqual(order.pins.count, PreviewTab.allCases.count - 1)
+        XCTAssertEqual(Set(order.pins), Set(PreviewTab.allCases).subtracting([.navigate]))
+        order.move(.queue, by: 1)
+        XCTAssertEqual(PreviewOrder(order.encoded, destinations: true), order)
+        XCTAssertEqual(PreviewOrder().pins, [.inbox, .queue, .library, .discover])
+        XCTAssertFalse(PreviewOrder().pins.contains(.personalAudio))
+    }
+
     func testResolveAll() {
         for layout in ["", "library", "settings,downloads,library,discover"] {
             let order = PreviewOrder(layout)
