@@ -352,8 +352,8 @@ struct EpisodeRowContent: View {
                     .foregroundStyle(AppColor.primaryText)
                     .multilineTextAlignment(.leading)
             }
-            // At accessibility sizes, adjacent badges can wrap to one letter per line.
-            let badges = typeSize.isAccessibilitySize
+            // Even before accessibility sizes, adjacent badges can wrap to one letter per line.
+            let badges = typeSize >= .xLarge
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 8))
             badges {
@@ -411,6 +411,8 @@ struct EpisodeRowContent: View {
                 // spoken state rides in the wrapper's single `accessibilityLabel`.
                 DownloadStateBadge(status: episode.downloadStatus)
             }
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

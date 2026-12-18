@@ -26,7 +26,7 @@ GROUPS = {
         "LibraryControls", "QueueControls", "LibraryDisabled", "QueueDisabled", "DuplicateHeadings")],
     "screens": ["EarshotSurfaceTests/test" + name for name in (
         "Inbox", "Settings", "Player", "Downloads", "Library", "Discover", "EpisodePlayTargets", "SearchFieldsAtLargestText",
-        "ListActionsAtLargestText", "UpgradeContrastControl")],
+        "ListActionsAtLargestText", "EpisodeBadgeWrapping", "UpgradeContrastControl")],
     "audit": ["EarshotSurfaceTests/testAudit" + name for name in (
         "Inbox", "Library", "EpisodeList", "Queue", "Downloads", "Settings", "Player")],
     "journeys": ["EarshotUITests/test" + name for name in JOURNEYS],

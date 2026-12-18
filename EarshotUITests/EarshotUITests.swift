@@ -3450,6 +3450,33 @@ final class EarshotSurfaceTests: XCTestCase {
         print("AX351 | \(UIDevice.current.systemVersion) | \(name) | snapshot | \(item.label) | \(item.value ?? "-")")
     }
 
+    func testEpisodeBadgeWrapping() {
+        for size in ["UICTContentSizeCategoryXXXL", "UICTContentSizeCategoryAccessibilityXXL"] {
+            launch("episodeList", extra: ["-UIPreferredContentSizeCategoryName", size])
+            let row = button("In Inbox, #169")
+            for _ in 0..<6 where !row.exists || row.frame.midY > app.frame.maxY - 160 {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                    .press(forDuration: 0.2,
+                           thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.47)),
+                           withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            check(row, .button)
+            let capture = XCTAttachment(screenshot: app.screenshot())
+            capture.name = "Badge wrapping " + size
+            capture.lifetime = .keepAlways
+            add(capture)
+            let placement = row.staticTexts["In Inbox"].firstMatch
+            let duration = row.staticTexts["40 min left · 55 min total"].firstMatch
+            guard placement.exists && duration.exists else {
+                XCTFail("Missing episode badge layout in " + size)
+                return
+            }
+            XCTAssertLessThanOrEqual(placement.frame.maxY, duration.frame.minY, size)
+            XCTAssertGreaterThan(duration.frame.width, row.frame.width / 2, size)
+            app.terminate()
+        }
+    }
+
     func testListActionsAtLargestText() {
         let standard = listActionHeights(size: "UICTContentSizeCategoryL")
         let largest = listActionHeights(size: "UICTContentSizeCategoryAccessibilityXXXL")
