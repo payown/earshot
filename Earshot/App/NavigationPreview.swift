@@ -81,7 +81,14 @@ struct PreviewOrder: Equatable {
     mutating func move(_ tab: PreviewTab, by delta: Int) {
         guard delta == -1 || delta == 1, let index = pins.firstIndex(of: tab),
               pins.indices.contains(index + delta) else { return }
-        pins.swapAt(index, index + delta)
+        move(tab, to: index + delta)
+    }
+
+    mutating func move(_ tab: PreviewTab, to target: Int) {
+        guard let index = pins.firstIndex(of: tab), pins.indices.contains(target),
+              index != target else { return }
+        pins.remove(at: index)
+        pins.insert(tab, at: target)
     }
 
     mutating func toggle(_ tab: PreviewTab) {
@@ -134,6 +141,8 @@ struct PreviewTabEditor: View {
     #if DEBUG
     @State private var focusTrace = ""
     #endif
+    @State private var editingOrder = false
+    @State private var dragSession = UUID().uuidString
     @State private var feedback: String?
     private var order: PreviewOrder { PreviewOrder(stored, destinations: destinations) }
 
@@ -152,6 +161,13 @@ struct PreviewTabEditor: View {
                             .padding()
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(.background, in: RoundedRectangle(cornerRadius: 14))
+                            .dropDestination(for: String.self, action: { items, _ in
+                                guard editingOrder, items.count == 1,
+                                      let source = order.pins.first(where: { dragID($0) == items[0] }),
+                                      let target = order.pins.firstIndex(of: tab), source != tab else { return false }
+                                commitMove(source, to: target, from: .position(source))
+                                return true
+                            }, isTargeted: { _ in })
                     }
                     if !destinations {
                         Text("Other destinations").font(.title2.bold()).accessibilityAddTraits(.isHeader)
@@ -174,6 +190,12 @@ struct PreviewTabEditor: View {
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle(destinations ? "Manage Navigate" : "Manage Tabs")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(editingOrder ? "Finish Editing" : "Edit") {
+                        dragSession = UUID().uuidString
+                        editingOrder.toggle()
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("-traceTabFocus") {
@@ -229,19 +251,27 @@ struct PreviewTabEditor: View {
                             Button(destinations ? "Move Down" : "Move Right") { move(tab, 1, from: .position(tab)) }
                         }
                     }
-                if index > 0 {
-                    Button(destinations ? "Move Up" : "Move Left") { move(tab, -1, from: .left(tab)) }
-                        .accessibilityLabel(destinations ? "Move Up, \(tab.title)" : "Move Left, \(tab.title)")
-                        .accessibilityIdentifier("Left.\(tab.rawValue)")
-                        .accessibilityFocused($focused, equals: .left(tab))
-                        .frame(minHeight: 44)
-                }
-                if index + 1 < order.pins.count {
-                    Button(destinations ? "Move Down" : "Move Right") { move(tab, 1, from: .right(tab)) }
-                        .accessibilityLabel(destinations ? "Move Down, \(tab.title)" : "Move Right, \(tab.title)")
-                        .accessibilityIdentifier("Right.\(tab.rawValue)")
-                        .accessibilityFocused($focused, equals: .right(tab))
-                        .frame(minHeight: 44)
+                if editingOrder {
+                    Image(systemName: "line.3.horizontal")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                        .draggable(dragID(tab))
+                        .accessibilityLabel("Drag \(tab.title)")
+                        .accessibilityIdentifier("handle.\(tab.rawValue)")
+                    if index > 0 {
+                        Button(destinations ? "Move Up" : "Move Left") { move(tab, -1, from: .left(tab)) }
+                            .accessibilityLabel(destinations ? "Move Up, \(tab.title)" : "Move Left, \(tab.title)")
+                            .accessibilityIdentifier("Left.\(tab.rawValue)")
+                            .accessibilityFocused($focused, equals: .left(tab))
+                            .frame(minHeight: 44)
+                    }
+                    if index + 1 < order.pins.count {
+                        Button(destinations ? "Move Down" : "Move Right") { move(tab, 1, from: .right(tab)) }
+                            .accessibilityLabel(destinations ? "Move Down, \(tab.title)" : "Move Right, \(tab.title)")
+                            .accessibilityIdentifier("Right.\(tab.rawValue)")
+                            .accessibilityFocused($focused, equals: .right(tab))
+                            .frame(minHeight: 44)
+                    }
                 }
                 if !destinations && tab != .library {
                     Button("Unpin \(tab.title)") { toggle(tab) }
@@ -253,8 +283,15 @@ struct PreviewTabEditor: View {
     }
 
     private func move(_ tab: PreviewTab, _ delta: Int, from origin: PreviewFocus) {
+        guard let index = order.pins.firstIndex(of: tab) else { return }
+        commitMove(tab, to: index + delta, from: origin)
+    }
+
+    private func dragID(_ tab: PreviewTab) -> String { dragSession + tab.rawValue }
+
+    private func commitMove(_ tab: PreviewTab, to destination: Int, from origin: PreviewFocus) {
         var next = order
-        next.move(tab, by: delta)
+        next.move(tab, to: destination)
         guard next != order, let index = next.pins.firstIndex(of: tab) else { return }
         let target = origin.resolved(in: next.pins)
         pendingFocus = target

@@ -4188,6 +4188,8 @@ final class NavigationPreviewUITests: XCTestCase {
         capture("Default pins")
         tabs["Navigate"].tap()
         tap("Manage Tabs")
+        XCTAssertFalse(app.buttons["Right.inbox"].exists)
+        tap("Edit")
         XCTAssertFalse(app.buttons["Move Left, Inbox"].exists)
         XCTAssertFalse(app.buttons["Move Right, Discover"].exists)
         XCTAssertFalse(app.buttons["Unpin Library"].exists)
@@ -4297,10 +4299,63 @@ final class NavigationPreviewUITests: XCTestCase {
         verifyTabs(["Queue", "Library", "Navigate"])
     }
 
+    func testDragInEditorsKeepsNavigateSelected() {
+        // Don't override the order via launch arguments. That higher priority
+        // defaults domain masks changes while the editor is still presented.
+        launch(["-earshot.navigationPreview.v1.enabled", "YES"])
+        tabs["Navigate"].tap()
+        for editor in ["Manage Tabs", "Manage Navigate"] {
+            tap(editor)
+            tap(editor == "Manage Tabs" ? "Restore Default Tabs" : "Restore Navigate Order")
+            app.swipeDown()
+            let handle = app.descendants(matching: .any)["handle.inbox"].firstMatch
+            XCTAssertFalse(handle.exists)
+            tap("Edit")
+            XCTAssertTrue(handle.waitForExistence(timeout: 5))
+            let destination = app.descendants(matching: .any)["position.queue"].firstMatch
+            handle.press(forDuration: 1.1, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 0.8)
+            let moved = app.descendants(matching: .any)["position.inbox"].firstMatch
+            let changed = expectation(for: NSPredicate(format: "label CONTAINS %@", "Inbox, 2 of"), evaluatedWith: moved)
+            wait(for: [changed], timeout: 6)
+            tap("Finish Editing")
+            XCTAssertFalse(handle.exists)
+            tap("Done")
+            XCTAssertTrue(tabs["Navigate"].isSelected)
+            XCTAssertFalse(app.buttons.matching(NSPredicate(
+                format: "label BEGINSWITH %@", "Mini player, "
+            )).firstMatch.exists, "Moving a destination must not start playback")
+            verifyTabs(["Queue", "Inbox", "Library", "Discover", "Navigate"])
+        }
+
+        app.terminate()
+        launch(["-earshot.navigationPreview.v1.enabled", "YES"])
+        verifyTabs(["Queue", "Inbox", "Library", "Discover", "Navigate"])
+        tabs["Navigate"].tap()
+        let list = app.collectionViews.firstMatch
+        func checkList(queueFirst: Bool) {
+            let queue = list.buttons["Queue"].firstMatch
+            XCTAssertTrue(queue.waitForExistence(timeout: 6))
+            XCTAssertEqual(queue.frame.midY < list.buttons["Inbox"].firstMatch.frame.midY, queueFirst)
+        }
+        checkList(queueFirst: true)
+        tap("Manage Tabs")
+        tap("Restore Default Tabs")
+        tap("Done")
+        verifyTabs(standard)
+        checkList(queueFirst: true)
+        tap("Manage Navigate")
+        tap("Restore Navigate Order")
+        tap("Done")
+        checkList(queueFirst: false)
+        verifyTabs(standard)
+    }
+
     func testManageNavigateAndPersonalAudio() {
         startPreview()
         tabs["Navigate"].tap()
         tap("Manage Navigate")
+        XCTAssertFalse(app.buttons["Left.queue"].exists)
+        tap("Edit")
         XCTAssertFalse(app.buttons["Move Up, Inbox"].exists)
         tap("Move Up, Queue")
         tap("Done")
@@ -4349,7 +4404,11 @@ final class NavigationPreviewUITests: XCTestCase {
         try await exerciseMoves(settings: true)
     }
 
-    private func exerciseMoves(settings: Bool) async throws {
+    func testNavigateVoiceOverMoves() async throws {
+        try await exerciseMoves(settings: false, vertical: true)
+    }
+
+    private func exerciseMoves(settings: Bool, vertical: Bool = false) async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
         let vo = XCUIDevice.shared.voiceOverService
         let original = vo.isEnabled
@@ -4360,12 +4419,16 @@ final class NavigationPreviewUITests: XCTestCase {
         launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus"])
         tabs["Navigate"].tap()
         if settings { tap("Settings") }
-        tap("Manage Tabs")
+        tap(vertical ? "Manage Navigate" : "Manage Tabs")
+        tap(vertical ? "Restore Navigate Order" : "Restore Default Tabs")
+        app.swipeDown()
         if settings {
             tap("Unpin Discover")
             app.swipeDown()
         }
+        tap("Edit")
         var pins = settings ? ["Inbox", "Queue", "Library"] : ["Inbox", "Queue", "Library", "Discover"]
+        if vertical { pins += ["Downloads", "Settings", "Personal Audio"] }
         try vo.enable()
         func speech(_ fragment: String) async throws -> String {
             let deadline = ContinuousClock.now + .seconds(7)
@@ -4390,7 +4453,8 @@ final class NavigationPreviewUITests: XCTestCase {
             XCTAssertTrue(button.waitForExistence(timeout: 5) && button.isHittable, control)
             if !keepFocus {
                 button.tap()
-                _ = try await speech("Move \(direction), \(tab)")
+                let spokenDirection = vertical ? (delta < 0 ? "Up" : "Down") : direction
+                _ = try await speech("Move \(spokenDirection), \(tab)")
             }
             button.doubleTap()
             let old = try XCTUnwrap(pins.firstIndex(of: tab))
@@ -4400,7 +4464,7 @@ final class NavigationPreviewUITests: XCTestCase {
             let target = edge ? "position." + id : control
             let spoken = try await speech("\(index + 1) of \(pins.count)")
             XCTAssertTrue(spoken.contains(tab))
-            let expected = pins.map { $0.lowercased() }.joined(separator: ",")
+            let expected = pins.map { $0 == "Personal Audio" ? "personalAudio" : $0.lowercased() }.joined(separator: ",")
             let done = app.buttons["Done"].firstMatch
             let ready = NSPredicate(format: "value BEGINSWITH %@", expected + "|")
             let result = await fulfillmentResult(ready, on: done)
@@ -4428,7 +4492,7 @@ final class NavigationPreviewUITests: XCTestCase {
             try await move("Inbox", -1, keepFocus: true)
         }
         try vo.disable()
-        tap("Restore Default Tabs")
+        tap(vertical ? "Restore Navigate Order" : "Restore Default Tabs")
         tap("Done")
         verifyTabs(standard)
     }
@@ -4460,7 +4524,7 @@ final class NavigationPreviewUITests: XCTestCase {
         // Synthetic drags explore other rows and cannot verify the rotor.
         try vo.disable()
         XCTAssertFalse(app.buttons["Left.inbox"].exists)
-        XCTAssertTrue(app.buttons["Right.inbox"].isHittable)
+        XCTAssertFalse(app.buttons["Right.inbox"].exists)
         tap("Done")
     }
 

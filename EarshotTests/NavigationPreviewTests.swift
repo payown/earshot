@@ -11,6 +11,27 @@ final class NavigationPreviewTests: XCTestCase {
         XCTAssertEqual(PreviewOrder(full.encoded), full)
     }
 
+    func testDragAndActionsAgreeAndRejectInvalidTargets() {
+        for isList in [false, true] {
+            let original = PreviewOrder(destinations: isList)
+            for (i, tab) in original.pins.enumerated() {
+                for target in original.pins.indices {
+                    var drag = original
+                    drag.move(tab, to: target)
+                    var buttons = original
+                    for _ in 0..<abs(i - target) { buttons.move(tab, by: target > i ? 1 : -1) }
+                    XCTAssertEqual(drag, buttons)
+                    XCTAssertEqual(PreviewOrder(drag.encoded, destinations: isList), drag)
+                }
+            }
+            var unchanged = original
+            unchanged.move(.navigate, to: 1)
+            unchanged.move(.queue, to: -1)
+            unchanged.move(.queue, to: original.pins.count)
+            XCTAssertEqual(unchanged, original)
+        }
+    }
+
     func testMoveAndPin() {
         var order = PreviewOrder()
         order.move(.inbox, by: -1)

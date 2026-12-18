@@ -49,3 +49,32 @@ The earlier editor cleared focus after every edit. Its delayed task could only t
 The iOS 27.1 Duo needed sidebar selectors. Its four horizontal moves passed before a separate failure to locate Done after restoring defaults. A vertical test confirmed moving Queue to first place, the new spoken position, settled focus and Done. Repeat full restore on Duo. No iOS 27.3 simulator was available.
 
 The separate instrumented 1136 scenarios used local audio and a synthetic directory and feed. There were 552 increasing, same-episode player samples with simulator VoiceOver and 299 with ordinary touch before explicit Play. Follow was a separate touch activation. Service startup initially timed out. Only runs with actual speech and a confirmed change after explicit Play were counted for the spoken scenario. These samples do not rule out subsecond audio gaps. The tester’s report remains open.
+
+## December 18 staged work after wireless 353
+
+The installed baseline remains 353. The following work is local.
+
+1. Clean up both editors. Keep directional VoiceOver Actions on the position row in the ordinary view. Use Edit for a drag handle and named buttons that also support keyboard activation. Test moving one slot, jumping several slots, edge fallback, independent Restore commands and saved order. Verify no playback or navigation change.
+2. Track direct reorder on the bottom tab separately under #1130. Track additional actions on an unselected bottom tab separately under #1131. First try Search Podcasts on Discover. A successful Navigate shortcut does not satisfy either tab requirement. Keep any replacement controls behind the preview gate until physical VoiceOver confirms names, badges, selected state, default activation, swipe order, focus and announcements after actions and moves.
+3. Add customizable action order under #1133 only after the action surfaces work. Keep this order independent of the Navigate list and pinned tabs.
+4. Try an optional Now Playing pin first, preserving the mini-player and never starting playback. Follow with Favorites and Listening Places once stable destinations exist, then a chosen show or folder, later a single place or episode. Keep Navigate fixed and the default bar uncluttered. Do not add bulk commands as part of this work.
+
+### Actual bottom-tab experiment
+
+On a disposable 27.2 simulator, a local prototype assigned a public UIAccessibilityCustomAction to the native Discover UITabBarItem. The app logged “Native action installed Search Podcasts” before the VoiceOver test. With Library selected, touching Discover produced “Tab Bar Discover Tab 4 of 5”. Double-tap opened the existing search field. A second focus produced “selected Discover Tab 4 of 5”. Neither utterance advertised actions. The app-owned position row in the same environment did speak “Actions available”. The service cannot enumerate or choose the rotor commands, so lack of an announcement does not prove the action is impossible on every device.
+
+The prototype was removed. A command attached to the item alone is insufficient evidence of working #1131. Direct #1130 movement on the physical tab remains open as well. Avoid reaching into private UIKit tab views. The next experiment should compare physical VoiceOver on a gated native prototype against 353 before considering custom tab controls. Preserve default selection and validate badges, focus, traversal and activation separately. No changes to #1136 playback behavior.
+
+### Local editor verification
+
+Run NavigationPreviewTests and NavigationPreviewUITests with config/NavigationPreview.xcconfig on a disposable iOS 27.2 simulator. Use the ordinary Settings or Navigate entry point. Only use synthetic screenshot fixtures. Overriding the order with a launch argument can mask an in-session change. The drag test restores orders through the controls instead, then checks both persisted values through the UI after relaunch.
+
+The December 18 drag case moved Inbox over Queue in both editors, dismissed each editor, checked Navigate selection, checked for unintended mini-player loading, verified badges and order, relaunched and restored each layout independently. Unit coverage compares all source and destination pairs with one-slot moves. The narrator checks distinguish the name of the moved destination, its updated spoken position and the actual focused element over time. Repeated polls can read the same current speech. They cannot count audible interruptions or prove a single audible announcement.
+
+On a future phone candidate, try the following in priority order.
+
+1. Use Navigate → Manage Tabs with Edit off. From Inbox use the Actions rotor to move right twice and left twice. Expect one position per move, no left action at the first position and focus on Inbox. Repeat with Move Up and Move Down in Manage Navigate.
+2. Turn Edit on. Repeat using the same visible button without finding it again. At an edge expect the position row. Repeat using Full Keyboard Access and with fewer pins. Try a drag several places. Check swipe order, badges, large text, no accidental activation and uninterrupted unrelated audio.
+3. Relaunch. Restore one order, check the other and then restore it. Check Discover search and returning to the same show. Recheck #1136 with the same search result before and after Follow. Only explicit Play should replace audio.
+
+Final local simulator results on 27.2 include nine passing navigation UI tests across uiFinal, focusFinal and vertical under /private/tmp/EarshotDec18. Both editor axes passed repeated visible-button moves with spoken positions and sampled element identity. Native tab selection and the separate Navigate search shortcut passed. The drag test started without active audio. Real rotor execution, hardware keyboard interaction, ongoing audio during drag and human speech timing remain physical checks.
