@@ -1644,6 +1644,9 @@ final class PlayerService {
 
         player.pause()
         player.replaceCurrentItem(with: nil)
+        // The detached item no longer needs its file. Release the playback
+        // lease so a committed download removal can succeed on the next retry.
+        currentPlaybackURL = nil
         // The per-item buffer KVO tokens would otherwise dangle on the
         // discarded item (mirrors observeCurrentItem's teardown). The
         // player-level timeControlStatus observation stays — it outlives items.

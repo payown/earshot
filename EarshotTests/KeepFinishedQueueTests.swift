@@ -360,6 +360,99 @@ final class KeepFinishedQueueTests: XCTestCase {
         XCTAssertNil(episodes[1].queueItem)
     }
 
+    func testUnloadingReleasesPendingRemovalWithoutDeletingTheNextDownload() throws {
+        let (context, episodes) = fixture()
+        let target = episodes[0]
+        let files = try stageDownloads(Array(episodes.prefix(2)), in: context)
+        let manager = DownloadManager()
+        manager.configureForTesting(context: context, isOnWifi: true)
+        let player = PlayerService()
+        player.configure(context: context)
+        defer { player.stopAndUnload() }
+        player.load(target)
+        let action = try XCTUnwrap(buildQueueActions(
+            episode: target, order: [.download], moveMode: .flat,
+            player: player, downloads: manager, context: context,
+            onShowNotes: {}, onFocus: { _ in }
+        ).first)
+        XCTAssertEqual(action.label, "Remove download")
+        action.run()
+        XCTAssertEqual(target.downloadStatus, .none)
+        XCTAssertNil(target.downloadPath)
+        XCTAssertFalse(target.isPlayed)
+        XCTAssertEqual(QueueRepository(context: context).queue().map(\.guid), ["0", "1", "2"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: files[0].path), "The loaded item still needs its file")
+        player.stopAndUnload()
+        XCTAssertNil(player.currentMediaURLForTesting)
+        XCTAssertTrue(DownloadCleanup.retryFileRemovals(in: context.container))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files[0].path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: files[1].path))
+    }
+
+    func testSkipForwardToEndWhilePlayingRespectsQueueRetention() async throws {
+        for keep in [false, true] {
+            let (context, episodes) = fixture()
+            let target = episodes[0]
+            let settings = AppSettingsStore(context: context)
+            settings.setBool(keep, for: SettingsKey.keepFinishedEpisodesInQueue)
+            settings.setBool(true, for: SettingsKey.deleteDownloadAfterPlayed)
+            settings.setBool(false, for: SettingsKey.continueAfterEpisode)
+            settings.setInt(10, for: SettingsKey.skipForwardSeconds)
+            let files = try stageDownloads(Array(episodes.prefix(2)), in: context)
+            let player = PlayerService()
+            player.configure(context: context)
+            defer { player.stopAndUnload() }
+            let ended = expectation(description: "Target download reached its real end")
+            let token = NotificationCenter.default.addObserver(
+                forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main
+            ) { note in
+                guard let item = note.object as? AVPlayerItem, let asset = item.asset as? AVURLAsset,
+                      asset.url.lastPathComponent == files[0].lastPathComponent else { return }
+                XCTAssertEqual(item.currentTime().seconds, 30, accuracy: 0.1)
+                ended.fulfill()
+            }
+            defer { NotificationCenter.default.removeObserver(token) }
+            player.play(target)
+            for _ in 0..<200 where !player.isActuallyPlaying { try await Task.sleep(for: .milliseconds(25)) }
+            guard player.isActuallyPlaying else { return XCTFail("Downloaded audio did not start") }
+            player.seek(to: 23)
+            for _ in 0..<100 where player.currentWatchSnapshotPosition < 22.9 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(player.currentWatchSnapshotPosition, 23, accuracy: 0.6)
+            player.skipForward()
+            await fulfillment(of: [ended], timeout: 3)
+            for _ in 0..<100 where !target.isPlayed { try await Task.sleep(for: .milliseconds(10)) }
+            let fresh = ModelContext(context.container)
+            let saved = try XCTUnwrap(fresh.fetch(FetchDescriptor<Episode>()).first { $0.guid == "0" })
+            XCTAssertTrue(saved.isPlayed)
+            XCTAssertEqual(QueueRepository(context: fresh).queue().map(\.guid), keep ? ["0", "1", "2"] : ["1", "2"])
+            XCTAssertNil(player.nowPlayingEpisodeID)
+            XCTAssertEqual(target.downloadStatus, .none)
+            player.stopAndUnload()
+            XCTAssertTrue(DownloadCleanup.retryFileRemovals(in: context.container))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: files[0].path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: files[1].path))
+        }
+    }
+
+    private func stageDownloads(_ episodes: [Episode], in context: ModelContext) throws -> [URL] {
+        let directory = try DownloadPaths.downloadsDirectory()
+        let files = try episodes.map { episode in
+            let source = try silentAudioURL()
+            defer { try? FileManager.default.removeItem(at: source) }
+            let url = directory.appendingPathComponent(source.lastPathComponent)
+            try FileManager.default.copyItem(at: source, to: url)
+            addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+            episode.durationSeconds = 30
+            episode.downloadPath = url.lastPathComponent
+            ActiveDownload.setDownloadStatus(.downloaded, on: episode, in: context)
+            return url
+        }
+        try context.save()
+        return files
+    }
+
     private func finish(_ player: PlayerService, expecting id: PersistentIdentifier?) async {
         NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
         for _ in 0..<200 {
