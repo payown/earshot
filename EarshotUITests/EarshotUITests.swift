@@ -3405,9 +3405,22 @@ final class EarshotSpeechTests: XCTestCase {
             XCTAssertLessThan(firstY, secondY)
             try await activateSpeech("queue")
             start.tap()
-            let first = try await findSpeech("queue", containing: "Double Tap", limit: 16)
-            XCTAssertTrue(first.localizedCaseInsensitiveContains("heading"))
+            // The tap can move focus before currentSpeech updates. A forward
+            // move here would skip the heading and match its name on Opening.
             let vo = XCUIDevice.shared.voiceOverService
+            let deadline = ContinuousClock.now + .seconds(8)
+            var first = ""
+            repeat {
+                first = try vo.currentSpeech().utterance
+                if first.hasPrefix("Double Tap, 1 episode") && first.localizedCaseInsensitiveContains("heading") {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(120))
+            } while ContinuousClock.now < deadline
+            record("grouped queue", "initial heading", first)
+            guard first.hasPrefix("Double Tap, 1 episode"), first.localizedCaseInsensitiveContains("heading") else {
+                return XCTFail("Expected the Double Tap heading before traversal, heard \(first)")
+            }
             // Sequential VoiceOver movement includes intervening episodes.
             // XCUIVoiceOverService cannot select the system Headings rotor.
             var path = ["Opening", "Disney", "Harbor lights", "Twilight crossing", second]
