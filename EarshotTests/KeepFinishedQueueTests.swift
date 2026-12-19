@@ -389,6 +389,37 @@ final class KeepFinishedQueueTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: files[1].path))
     }
 
+    func testOldUnloadAndDeletionCannotReleaseReplacementDownloadLease() throws {
+        let (context, episodes) = fixture()
+        let files = try stageDownloads(Array(episodes.prefix(2)), in: context)
+        let manager = DownloadManager()
+        manager.configureForTesting(context: context, isOnWifi: true)
+        let old = PlayerService()
+        let replacement = PlayerService()
+        old.configure(context: context)
+        replacement.configure(context: context)
+        defer { old.stopAndUnload(); replacement.stopAndUnload() }
+        old.load(episodes[0])
+        replacement.load(episodes[0])
+        XCTAssertTrue(manager.removeDownload(episodes[0]))
+        old.stopAndUnload()
+        XCTAssertTrue(DownloadCleanup.retryFileRemovals(in: context.container))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: files[0].path))
+
+        replacement.load(episodes[1])
+        XCTAssertTrue(manager.removeDownload(episodes[1]))
+        let oldIDs: Set<PersistentIdentifier> = [episodes[0].persistentModelID]
+        NotificationCenter.default.post(name: .earshotWillDeleteEpisodes, object: nil,
+                                        userInfo: [PlayerService.willDeleteEpisodeIDsKey: oldIDs])
+        XCTAssertEqual(replacement.nowPlayingEpisodeID, episodes[1].persistentModelID)
+        XCTAssertTrue(DownloadCleanup.retryFileRemovals(in: context.container))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files[0].path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: files[1].path))
+        replacement.stopAndUnload()
+        XCTAssertTrue(DownloadCleanup.retryFileRemovals(in: context.container))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files[1].path))
+    }
+
     func testSkipForwardToEndWhilePlayingRespectsQueueRetention() async throws {
         for keep in [false, true] {
             let (context, episodes) = fixture()
