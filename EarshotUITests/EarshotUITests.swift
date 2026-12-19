@@ -4526,11 +4526,19 @@ final class NavigationPreviewUITests: XCTestCase {
         try await exercisePair(reverse: true)
     }
 
-    private func exercisePair(reverse: Bool) async throws {
+    func testRelativeDestinationDrops() async throws {
+        try await exercisePair(reverse: false, relative: true, cancel: true)
+    }
+
+    func testDirectRelativeDrops() async throws {
+        try await exercisePair(reverse: false, relative: true)
+    }
+
+    private func exercisePair(reverse: Bool, relative: Bool = false, cancel: Bool = false) async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
         let vo = XCUIDevice.shared.voiceOverService
         launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus", "-exercisePair"]
-            + (reverse ? ["-reversePair"] : []))
+            + (reverse ? ["-reversePair"] : []) + (relative ? ["-relativeDrops"] : []) + (cancel ? ["-cancelFirst"] : []))
         tabs["Navigate"].tap()
         tap("Manage Navigate")
         tap("Restore Navigate Order")
@@ -4591,12 +4599,26 @@ final class NavigationPreviewUITests: XCTestCase {
             expected = ["Library, 2", "Inbox, 1", "Library, 2", "Queue, 3"]
         } else {
             hear(try vo.moveForward().utterance, "Inbox, 1")
+            if cancel {
+                try await position("Picked up Inbox")
+                hear(try vo.moveForward().utterance, "Library, 2")
+                hear(try vo.moveBackward().utterance, "Inbox, 1")
+                try await position("Move cancelled")
+            }
             hear(try vo.moveForward().utterance, "Library, 2")
             hear(try vo.moveForward().utterance, "Queue, 3")
+            if relative {
+                try await position("Picked up Queue")
+                hear(try vo.moveBackward().utterance, "Library, 2")
+            }
             try await position("Queue, 2")
             hear(try vo.moveForward().utterance, "Library, 3")
             hear(try vo.moveBackward().utterance, "Queue, 2")
             hear(try vo.moveBackward().utterance, "Inbox, 1")
+            if relative {
+                try await position("Picked up Inbox")
+                hear(try vo.moveForward().utterance, "Queue, 2")
+            }
             try await position("Inbox, 2")
             // No snapshots or focus resets between the second move and the flick.
             sequence = try [vo.moveForward(), vo.moveBackward(), vo.moveBackward(), vo.moveForward(), vo.moveForward()].map(\.utterance)

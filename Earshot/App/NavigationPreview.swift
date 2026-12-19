@@ -46,6 +46,27 @@ enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+/// A proposal belongs to one ordered collection. Never transfer membership.
+struct PreviewMove {
+    enum Side { case before, after }
+    let item: PreviewTab
+    let index: Int
+    let result: [PreviewTab]
+
+    init?(_ item: PreviewTab, relativeTo target: PreviewTab, side: Side, in members: [PreviewTab]) {
+        guard item != target, let old = members.firstIndex(of: item) else { return nil }
+        var next = members
+        next.remove(at: old)
+        guard let anchor = next.firstIndex(of: target) else { return nil }
+        let index = side == .before ? anchor : anchor + 1
+        guard index != old else { return nil }
+        next.insert(item, at: index)
+        self.item = item
+        self.index = index
+        result = next
+    }
+}
+
 struct PreviewOrder: Equatable {
     static let enabledKey = "earshot.navigationPreview.v1.enabled"
     static let orderKey = "earshot.navigationPreview.v1.order"
@@ -90,8 +111,9 @@ struct PreviewOrder: Equatable {
     mutating func move(_ tab: PreviewTab, to target: Int) {
         guard let index = pins.firstIndex(of: tab), pins.indices.contains(target),
               index != target else { return }
-        pins.remove(at: index)
-        pins.insert(tab, at: target)
+        guard let move = PreviewMove(tab, relativeTo: pins[target],
+                                     side: index < target ? .after : .before, in: pins) else { return }
+        pins = move.result
     }
 
     var isFull: Bool { pins.count >= Self.capacity }
@@ -147,15 +169,22 @@ enum PreviewFocus: Hashable {
 /// uses the existing SwiftUI controls, including the drag and keyboard paths.
 struct PreviewDestinationRows: UIViewRepresentable {
     let pins: [PreviewTab]
-    let move: (PreviewTab, Int, Int) -> [PreviewTab]?
+    let move: (PreviewTab, [PreviewTab], Int) -> [PreviewTab]?
 
     func makeUIView(context: Context) -> Stack {
         let stack = Stack()
+        NotificationCenter.default.addObserver(stack, selector: #selector(Stack.abandon),
+                                               name: UIApplication.didEnterBackgroundNotification, object: nil)
         stack.axis = .vertical
         stack.spacing = 12
         stack.isAccessibilityElement = false
         stack.accessibilityContainerType = .semanticGroup
         return stack
+    }
+
+    static func dismantleUIView(_ stack: Stack, coordinator: ()) {
+        NotificationCenter.default.removeObserver(stack)
+        stack.invalidate()
     }
 
     func updateUIView(_ stack: Stack, context: Context) {
@@ -173,11 +202,84 @@ struct PreviewDestinationRows: UIViewRepresentable {
     final class Stack: UIStackView {
         private var order: [PreviewTab] = []
         private var rows: [PreviewTab: UILabel] = [:]
-        private var apply: ((PreviewTab, Int, Int) -> [PreviewTab]?)?
+        private var apply: ((PreviewTab, [PreviewTab], Int) -> [PreviewTab]?)?
 
-        func render(_ pins: [PreviewTab], move: @escaping (PreviewTab, Int, Int) -> [PreviewTab]?) {
+        private var held: PreviewTab?
+        private var revision = 0
+
+        func invalidate() {
+            revision += 1
+            held = nil
+            apply = nil
+        }
+
+        @objc func abandon() {
+            guard held != nil else { return }
+            held = nil
+            configureActions()
+        }
+
+        private func configureActions() {
+            revision += 1
+            let token = revision
+            for (index, tab) in order.enumerated() {
+                var actions: [UIAccessibilityCustomAction] = []
+                func add(_ name: String, _ body: @escaping (Stack) -> Bool) {
+                    actions.append(UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                        guard let self, self.revision == token else { return false }
+                        return body(self)
+                    })
+                }
+                if let source = held {
+                    for side in [PreviewMove.Side.before, .after] {
+                        guard let proposal = PreviewMove(source, relativeTo: tab, side: side, in: order) else { continue }
+                        let name = side == .before ? String(localized: "Drop Before") : String(localized: "Drop After")
+                        add(name) { $0.finish(proposal.item, at: proposal.index) }
+                    }
+                    // Keep cancellation on the picked row. A focus jump from
+                    // another row can leave VoiceOver on the wrong destination.
+                    if source == tab {
+                        add(String(localized: "Cancel Move")) { stack in
+                            stack.abandon()
+                            Announcer.announce(String(localized: "Move cancelled"))
+                            return true
+                        }
+                    }
+                } else {
+                    if index > 0 {
+                        add(String(localized: "Move Up")) { $0.finish(tab, at: index - 1) }
+                    }
+                    if index + 1 < order.count {
+                        add(String(localized: "Move Down")) { $0.finish(tab, at: index + 1) }
+                    }
+                    if order.count > 1 {
+                        add(String(localized: "Pick Up")) { stack in
+                            stack.held = tab
+                            stack.configureActions()
+                            Announcer.announce(String(localized: "Picked up \(tab.title). Choose Drop Before or Drop After on a destination. Return to \(tab.title) to cancel."))
+                            return true
+                        }
+                    }
+                }
+                rows[tab]?.accessibilityCustomActions = actions
+            }
+        }
+
+        private func finish(_ tab: PreviewTab, at index: Int) -> Bool {
+            guard let apply, let next = apply(tab, order, index) else {
+                abandon()
+                return false
+            }
+            render(next, move: apply)
+            layoutIfNeeded()
+            UIAccessibility.post(notification: .layoutChanged, argument: rows[tab])
+            return true
+        }
+
+        func render(_ pins: [PreviewTab], move: @escaping (PreviewTab, [PreviewTab], Int) -> [PreviewTab]?) {
             apply = move
             guard order != pins else { return }
+            held = nil
             order = pins
             for (index, tab) in pins.enumerated() {
                 let label = rows[tab] ?? makeLabel()
@@ -189,23 +291,8 @@ struct PreviewDestinationRows: UIViewRepresentable {
                 }
                 label.text = String(localized: "\(tab.title), \(index + 1) of \(pins.count)")
                 label.accessibilityIdentifier = "position.\(tab.rawValue)"
-                var actions: [UIAccessibilityCustomAction] = []
-                func action(_ title: String, _ delta: Int) -> UIAccessibilityCustomAction {
-                    UIAccessibilityCustomAction(name: title) { [weak self] _ in
-                        guard let self, self.order == pins, let apply = self.apply,
-                              let next = apply(tab, index, delta) else { return false }
-                        // Commit the visual and accessible orders together, before
-                        // returning from the action. Do not wait for SwiftUI to diff rows.
-                        self.render(next, move: apply)
-                        self.layoutIfNeeded()
-                        UIAccessibility.post(notification: .layoutChanged, argument: self.rows[tab])
-                        return true
-                    }
-                }
-                if index > 0 { actions.append(action(String(localized: "Move Up"), -1)) }
-                if index + 1 < pins.count { actions.append(action(String(localized: "Move Down"), 1)) }
-                label.accessibilityCustomActions = actions
             }
+            configureActions()
             accessibilityElements = pins.compactMap { rows[$0] }
             setNeedsLayout()
         }
@@ -282,9 +369,9 @@ struct PreviewTabEditor: View {
                     Text("Pin up to four tabs. Library stays pinned. Navigate is always last and includes every destination.")
                 }
                 if destinations && !editingOrder {
-                    PreviewDestinationRows(pins: order.pins) { tab, index, delta in
-                        guard order.pins.firstIndex(of: tab) == index else { return nil }
-                        return commitMove(tab, to: index + delta, from: .position(tab))
+                    PreviewDestinationRows(pins: order.pins) { tab, snapshot, destination in
+                        guard !editingOrder, order.pins == snapshot else { return nil }
+                        return commitMove(tab, to: destination, from: .position(tab))
                     }
                 } else {
                     ForEach(order.pins) { tab in
@@ -380,8 +467,12 @@ struct PreviewTabEditor: View {
         defer { notify_cancel(token) }
         var changed: Int32 = 0
         notify_check(token, &changed)
-        for (title, name) in [(reverse ? "Inbox" : "Queue", "Move Up"),
-                              (reverse ? "Queue" : "Inbox", "Move Down")] {
+        let steps = ProcessInfo.processInfo.arguments.contains("-relativeDrops")
+            ? [("Inbox", "Pick Up"), ("Inbox", "Cancel Move"), ("Queue", "Pick Up"),
+               ("Library", "Drop Before"), ("Inbox", "Pick Up"), ("Queue", "Drop After")]
+            : [(reverse ? "Inbox" : "Queue", "Move Up"), (reverse ? "Queue" : "Inbox", "Move Down")]
+        let skip = ProcessInfo.processInfo.arguments.contains("-relativeDrops") && !ProcessInfo.processInfo.arguments.contains("-cancelFirst")
+        for (title, name) in steps.dropFirst(skip ? 2 : 0) {
             while !Task.isCancelled {
                 guard notify_check(token, &changed) == 0 else { return }
                 if changed != 0 { break }
