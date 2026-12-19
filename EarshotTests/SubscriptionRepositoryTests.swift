@@ -1610,9 +1610,24 @@ final class SubscriptionRepositoryTests: XCTestCase {
         player.configure(context: ctx)
         player.load(episode)
         XCTAssertEqual(player.currentTitle, "UI")
+        // Refresh cancellation and worker creation can outlast a fixed delay.
+        // The player synchronously unloads during this main-actor notification,
+        // before the repository yields for the UI transition and deletes the rows.
+        let willDelete = expectation(description: "Unfollow posts the target podcast before deletion")
+        let token = NotificationCenter.default.addObserver(
+            forName: .earshotWillDeleteEpisodes, object: nil, queue: .main
+        ) { note in
+            guard note.userInfo?[PlayerService.willDeletePodcastIDKey] as? PersistentIdentifier == id else { return }
+            willDelete.fulfill()
+        }
         let operation = Task { await repo.unsubscribeInBackground(podcast) }
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertTrue(SubscriptionRepository.isUnfollowing(id), "MainActor can respond while unfollow is pending")
+        await fulfillment(of: [willDelete], timeout: 3)
+        // Stop observing before the deletion worker posts its own notification.
+        NotificationCenter.default.removeObserver(token)
+        guard SubscriptionRepository.isUnfollowing(id) else {
+            _ = await operation.value
+            return XCTFail("MainActor must respond while unfollow is pending")
+        }
         XCTAssertNil(player.currentTitle, "Loaded target is released before deletion")
         player.load(episode)
         XCTAssertNil(player.currentTitle, "Target cannot be loaded again during deletion")
