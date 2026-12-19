@@ -312,6 +312,15 @@ actor HeldRefreshUITestFeed: FeedFetching {
     private var attempts = 0
 
     func fetch(_ urlString: String) async throws -> ParsedFeed {
+        if CommandLine.arguments.contains("-changedFeedsUITest") {
+            // Space out real save checkpoints while Settings is onscreen.
+            try await Task.sleep(for: .milliseconds(250))
+            attempts += 1
+            return ParsedFeed(title: "", episodes: [
+                ParsedEpisode(guid: "arrival-\(urlString)", title: "Refresh arrival",
+                              audioURL: "https://held-refresh.test/arrival-\(attempts).mp3", pubDate: .now)
+            ])
+        }
         attempts += 1
         if attempts == 1 { try await Task.sleep(for: .seconds(35)) }
         return ParsedFeed(title: "Held refresh", episodes: [])

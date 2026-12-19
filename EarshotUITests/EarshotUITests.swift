@@ -1879,6 +1879,45 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(show.waitForNonExistence(timeout: 10))
     }
 
+    func testSettingsVoiceOverDuringChangedFeedRefresh() throws {
+        guard #available(iOS 27.0, *) else {
+            throw XCTSkip("VoiceOver UI automation requires iOS 27")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshotSeed", "-screenshotScreen", "library",
+            "-heldRefreshUITest", "-changedFeedsUITest"
+        ]
+        app.launch()
+        let refresh = app.buttons["Refresh library"].firstMatch
+        XCTAssertTrue(refresh.waitForExistence(timeout: 20))
+        refresh.tap()
+        XCTAssertTrue(app.buttons["Refreshing library"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+
+        let voiceOver = XCUIDevice.shared.voiceOverService
+        try voiceOver.enable()
+        do {
+            defer { try? voiceOver.disable() }
+            var forward: [String] = []
+            for _ in 0..<5 { forward.append(try voiceOver.moveForward().utterance) }
+            XCTAssertEqual(try voiceOver.moveBackward().utterance, forward[3])
+            XCTAssertEqual(try voiceOver.moveBackward().utterance, forward[2])
+        }
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(app.buttons["Refreshing library"].exists)
+        XCTAssertTrue(refresh.waitForExistence(timeout: 60))
+        let show = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Our Perspective"
+        )).firstMatch
+        show.tap()
+        let arrival = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS %@", "Refresh arrival"
+        )).firstMatch
+        XCTAssertTrue(arrival.waitForExistence(timeout: 5))
+    }
+
     func testLargeLibraryPodcastActionsAndSettingsRemainReachableDuringHeldRefresh() {
         let app = XCUIApplication()
         app.launchArguments = [
