@@ -865,7 +865,9 @@ extension SubscriptionRepository {
                             || !$0.outcome.inboxDismissedEpisodeIDs.isEmpty
                     }
                     .compactMap { progress -> (PersistentIdentifier, RefreshOutcome)? in
-                        guard let id = self.podcast(forFeedURL: progress.feedURL)?.persistentModelID else { return nil }
+                        // Resolve the exact saved show once, skipping concurrently deleted rows.
+                        let id = progress.podcastID
+                        guard self.podcast(forPersistentID: id) != nil else { return nil }
                         return (id, progress.outcome)
                     }
                 // A normal 304/unchanged checkpoint has no Podcast/Episode model
@@ -1181,13 +1183,9 @@ extension SubscriptionRepository {
         singleInsertions: [(podcastID: PersistentIdentifier, episodeID: PersistentIdentifier)] = [],
         checkpointOnly: Bool = false
     ) {
-        // Refresh checkpoints already resolved the subscriptions that need
-        // a refault. Avoid fetching every show for each ten-feed batch.
+        // Refresh checkpoints already fetched each affected show by ID.
         // Imports and other writers retain the full reconciliation.
-        if checkpointOnly {
-            for id in affectedPodcastIDs { _ = podcast(forPersistentID: id) }
-            for item in singleInsertions { _ = podcast(forPersistentID: item.podcastID) }
-        } else {
+        if !checkpointOnly {
             _ = try? context.fetch(FetchDescriptor<Podcast>())
         }
         // Re-fault ONLY the episodes of the podcasts this write actually touched,

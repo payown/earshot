@@ -82,6 +82,11 @@ final class FeedRefreshActorTests: XCTestCase {
         XCTAssertEqual(report.failed, 0)
         XCTAssertEqual(report.results.count, 4)
         XCTAssertTrue(report.results.allSatisfy(\.wasNotModified))
+        let saved = try context.fetch(FetchDescriptor<Podcast>())
+        for result in report.results {
+            let show = try XCTUnwrap(saved.first { $0.feedURL == result.feedURL })
+            XCTAssertEqual(result.podcastID, show.persistentModelID)
+        }
         let rows = try ModelContext(container).fetch(FetchDescriptor<Episode>())
         XCTAssertEqual(rows.filter { $0.guid.hasPrefix("count-") && !$0.inboxDismissed }.count, 1)
         XCTAssertEqual(rows.filter { $0.guid.hasPrefix("age-") && !$0.inboxDismissed }.map(\.guid), ["age-0"])
@@ -1800,6 +1805,12 @@ final class FeedRefreshActorTests: XCTestCase {
             onInboxChange: { inboxChangeProgress.append(completed) }
         )
 
+        let saved = try ModelContext(container).fetch(FetchDescriptor<Podcast>())
+        XCTAssertEqual(report.results.count, urls.count)
+        for result in report.results {
+            let show = try XCTUnwrap(saved.first { $0.feedURL == result.feedURL })
+            XCTAssertEqual(result.podcastID, show.persistentModelID)
+        }
         XCTAssertEqual(report.durableInsertions, urls.count)
         XCTAssertEqual(inboxChangeProgress.count, 2)
         XCTAssertLessThan(inboxChangeProgress[0], urls.count)
