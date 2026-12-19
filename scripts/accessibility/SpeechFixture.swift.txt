@@ -27,10 +27,13 @@
                 do { try context.save() } catch { preconditionFailure("Paired speech seed failed: \(error)") }
                 return
             }
+            let headingPair = args.contains("-headingPair")
+            let distinct = args.contains("-distinctHeadings")
             let shows = [
                 Podcast(feedURL: "https://fixture.invalid/before", title: "Double Tap"),
-                Podcast(feedURL: featuredPodcastFeedURL, title: "Disney"),
-                Podcast(feedURL: "https://fixture.invalid/second", title: "Disney")
+                Podcast(feedURL: headingPair ? "https://public.invalid/show.xml" : featuredPodcastFeedURL, title: "Disney"),
+                Podcast(feedURL: headingPair ? "https://members.invalid/private/show.xml" : "https://fixture.invalid/second",
+                        title: distinct ? "Adventure" : "Disney")
             ]
             for show in shows { context.insert(show) }
             func add(_ title: String, show: Int, length: Int?, position: Int) {

@@ -3376,18 +3376,42 @@ final class EarshotSpeechTests: XCTestCase {
     func testQueueDisabled() async throws { try await controls("queue", disabled: true) }
 
     func testDuplicateHeadings() async throws {
+        try await checkQueueHeadings(distinct: false, reverseImmediately: false)
+    }
+
+    func testDuplicateHeadingsImmediate() async throws {
+        try await checkQueueHeadings(distinct: false, reverseImmediately: true)
+    }
+
+    func testDistinctHeadingsImmediate() async throws {
+        try await checkQueueHeadings(distinct: true, reverseImmediately: true)
+    }
+
+    private func checkQueueHeadings(distinct: Bool, reverseImmediately: Bool) async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
-        try await session("queue", args: ["-speechMatrix"]) { app in
+        let second = distinct ? "Adventure" : "Disney"
+        let args = ["-speechMatrix", "-headingPair"] + (distinct ? ["-distinctHeadings"] : [])
+        try await session("queue", args: args) { app in
             let start = app.staticTexts["Double Tap, 1 episode"].firstMatch
             guard start.waitForExistence(timeout: 20) else { XCTFail("Setup: missing grouped Queue"); return }
             let headers = app.staticTexts.matching(identifier: "Disney, 2 episodes")
-            XCTAssertEqual(headers.count, 2)
+            XCTAssertEqual(headers.count, distinct ? 1 : 2)
+            let other = app.staticTexts.matching(identifier: "\(second), 2 episodes")
+            XCTAssertEqual(other.count, distinct ? 1 : 2)
+            let firstY = headers.element(boundBy: 0).frame.midY
+            let secondY = other.element(boundBy: distinct ? 0 : 1).frame.midY
+            record("grouped queue", "heading centers", "\(start.frame.midY), \(firstY), \(secondY)")
+            XCTAssertLessThan(start.frame.midY, firstY)
+            XCTAssertLessThan(firstY, secondY)
             try await activateSpeech("queue")
             start.tap()
             let first = try await findSpeech("queue", containing: "Double Tap", limit: 16)
             XCTAssertTrue(first.localizedCaseInsensitiveContains("heading"))
             let vo = XCUIDevice.shared.voiceOverService
-            let path = ["Opening", "Disney", "Harbor lights", "Twilight crossing", "Disney", "Morning ferry"]
+            // Sequential VoiceOver movement includes intervening episodes.
+            // XCUIVoiceOverService cannot select the system Headings rotor.
+            var path = ["Opening", "Disney", "Harbor lights", "Twilight crossing", second]
+            if !reverseImmediately { path.append("Morning ferry") }
             for reverse in [false, true] {
                 let expected = reverse ? Array((["Double Tap"] + Array(path.dropLast())).reversed()) : path
                 for title in expected {
@@ -3395,7 +3419,7 @@ final class EarshotSpeechTests: XCTestCase {
                     let speech = output.utterance
                     record("grouped queue", reverse ? "backward" : "forward", speech)
                     XCTAssertTrue(hasName(speech, title), "Expected \(title), heard \(speech)")
-                    let header = title == "Disney" || title == "Double Tap"
+                    let header = title == "Disney" || title == second || title == "Double Tap"
                     XCTAssertEqual(speech.localizedCaseInsensitiveContains("heading"), header)
                     if title == "Morning ferry" { XCTAssertTrue(hasDuration(speech)) }
                 }
