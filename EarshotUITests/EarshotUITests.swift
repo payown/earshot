@@ -3205,6 +3205,63 @@ final class EarshotSpeechTests: XCTestCase {
         ])
     }
 
+    func testPairedDuration() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
+        let vo = XCUIDevice.shared.voiceOverService
+        for (show, marker) in [("Talking Scripture", "Mountain"), ("Meridian Magazine", "Sunrise")] {
+            try await session("library", args: ["-speechMatrix", "-pairedSpeech", show]) { app in
+                let podcast = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", show)).firstMatch
+                guard podcast.waitForExistence(timeout: 20) else { return XCTFail("Missing show " + show) }
+                podcast.tap()
+                var values: [String] = []
+                for surface in ["Library", "Queue"] {
+                    let context = show + " " + surface
+                    if surface == "Queue" { app.tabBars.buttons["Queue"].tap() }
+                    let rows = app.buttons.matching(NSPredicate(
+                        format: "label CONTAINS %@ AND NOT label BEGINSWITH %@", "River journey", "Play "
+                    ))
+                    let row = rows.firstMatch
+                    guard row.waitForExistence(timeout: 10), row.isHittable else {
+                        return XCTFail("Missing episode on " + context)
+                    }
+                    try await activateSpeech(context)
+                    let ready = XCTNSPredicateExpectation(
+                        predicate: NSPredicate(format: "value CONTAINS %@", marker), object: row
+                    )
+                    let result = await XCTWaiter.fulfillment(of: [ready], timeout: 8)
+                    XCTAssertEqual(result, .completed, context)
+                    XCTAssertEqual(rows.count, 1, context)
+                    let value = try XCTUnwrap(row.value as? String)
+                    values.append(value)
+                    record(context, "button", row.label + " | " + value)
+                    row.tap()
+                    let deadline = ContinuousClock.now + .seconds(8)
+                    var speech = ""
+                    repeat {
+                        speech = try vo.currentSpeech().utterance
+                        if hasName(speech, "River journey") { break }
+                        try await Task.sleep(for: .milliseconds(120))
+                    } while ContinuousClock.now < deadline
+                    record(context, "focused", speech)
+                    XCTAssertTrue(hasName(speech, "River journey"), context)
+                    let next = try vo.moveForward().utterance
+                    record(context, "forward", next)
+                    XCTAssertTrue(hasName(next, "Forest trail") && next.contains(marker), context)
+                    XCTAssertFalse(next.localizedCaseInsensitiveContains("minute"), context)
+                    let back = try vo.moveBackward().utterance
+                    record(context, "backward", back)
+                    XCTAssertTrue(hasName(back, "River journey"), context)
+                    for text in [value, speech, back] {
+                        let start = try XCTUnwrap(text.range(of: marker), context + " " + text)
+                        XCTAssertTrue(hasDuration(String(text[..<start.lowerBound])), context + " " + text)
+                    }
+                    try vo.disable()
+                }
+                XCTAssertEqual(values[0], values[1], show)
+            }
+        }
+    }
+
     func testLibraryKnownDuration() async throws { try await checkKnown("episodeList") }
     func testQueueKnownDuration() async throws { try await checkKnown("queue") }
 

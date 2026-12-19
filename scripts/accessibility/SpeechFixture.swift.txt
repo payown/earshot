@@ -5,6 +5,28 @@
             settings.setBool(true, for: SettingsKey.onboardingComplete)
             settings.setBool(!args.contains("-durationOff"), for: SettingsKey.spokenEpisodeDuration)
             settings.setQueueGrouping(args.contains("-flatQueue") ? .none : .podcast)
+            if let index = args.firstIndex(of: "-pairedSpeech") {
+                // Synthetic notes, with the same stored episode on both screens.
+                let name = args[index + 1]
+                let notes = name == "Talking Scripture"
+                    ? "<p>00:00 Mountain introduction</p> <p>03:12 Valley discussion</p>"
+                    : "Sunrise edition.\nA conversation on travel and culture."
+                let show = Podcast(feedURL: "https://fixture.invalid/show", title: name)
+                context.insert(show)
+                for (position, title) in ["River journey", "Forest trail"].enumerated() {
+                    let episode = Episode(
+                        guid: "paired-\(position)", title: title,
+                        audioURL: "https://fixture.invalid/paired-\(position).mp3",
+                        episodeDescription: notes, durationSeconds: position == 0 ? 2760 : nil,
+                        pubDate: Date(timeIntervalSince1970: 1_700_000_000 - Double(position) * 86400)
+                    )
+                    episode.podcast = show
+                    context.insert(episode)
+                    enqueue(episode, at: position, in: context)
+                }
+                do { try context.save() } catch { preconditionFailure("Paired speech seed failed: \(error)") }
+                return
+            }
             let shows = [
                 Podcast(feedURL: "https://fixture.invalid/before", title: "Double Tap"),
                 Podcast(feedURL: featuredPodcastFeedURL, title: "Disney"),
