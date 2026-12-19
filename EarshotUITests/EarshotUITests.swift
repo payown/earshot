@@ -1,3 +1,4 @@
+import notify
 import XCTest
 import UIKit
 
@@ -4299,6 +4300,11 @@ final class NavigationPreviewUITests: XCTestCase {
         verifyTabs(["Queue", "Library", "Navigate"])
     }
 
+    private func revealFirstPosition() {
+        // Pulling down when the sheet is already at the top dismisses it.
+        if !app.staticTexts["position.inbox"].firstMatch.isHittable { app.swipeDown() }
+    }
+
     func testDragInEditorsKeepsNavigateSelected() {
         // Don't override the order via launch arguments. That higher priority
         // defaults domain masks changes while the editor is still presented.
@@ -4307,7 +4313,7 @@ final class NavigationPreviewUITests: XCTestCase {
         for editor in ["Manage Tabs", "Manage Navigate"] {
             tap(editor)
             tap(editor == "Manage Tabs" ? "Restore Default Tabs" : "Restore Navigate Order")
-            app.swipeDown()
+            revealFirstPosition()
             let handle = app.descendants(matching: .any)["handle.inbox"].firstMatch
             XCTAssertFalse(handle.exists)
             tap("Edit")
@@ -4512,6 +4518,108 @@ final class NavigationPreviewUITests: XCTestCase {
         verifyTabs(standard)
     }
 
+    func testTwoDestinationActions() async throws {
+        try await exercisePair(reverse: false)
+    }
+
+    func testReverseDestinationActions() async throws {
+        try await exercisePair(reverse: true)
+    }
+
+    private func exercisePair(reverse: Bool) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
+        let vo = XCUIDevice.shared.voiceOverService
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus", "-exercisePair"]
+            + (reverse ? ["-reversePair"] : []))
+        tabs["Navigate"].tap()
+        tap("Manage Navigate")
+        tap("Restore Navigate Order")
+        revealFirstPosition()
+        tap("Edit")
+        tap(reverse ? "Move Up, Queue" : "Move Down, Queue")
+        tap("Finish Editing")
+        let inbox = app.staticTexts["position.inbox"].firstMatch
+        let library = app.staticTexts["position.library"].firstMatch
+        let queue = app.staticTexts["position.queue"].firstMatch
+        func checkOrder(_ rows: [XCUIElement]) {
+            for (first, second) in zip(rows, rows.dropFirst()) {
+                XCTAssertLessThan(first.frame.midY, second.frame.midY)
+            }
+        }
+        checkOrder(reverse ? [queue, inbox, library] : [inbox, library, queue])
+        try vo.enable()
+        defer { try? vo.disable() }
+        let startup = ContinuousClock.now + .seconds(35)
+        while (try? vo.currentSpeech().utterance.isEmpty) != false {
+            guard ContinuousClock.now < startup else {
+                XCTFail("No starting VoiceOver speech in Manage Navigate")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        let intro = app.staticTexts["Move destinations up or down without changing your bottom tabs."].firstMatch
+        intro.tap()
+        func hear(_ spoken: String, _ label: String) {
+            print("PAIR", label, spoken)
+            XCTAssertTrue(spoken.contains(label), spoken)
+        }
+        func position(_ label: String) async throws {
+            XCTAssertEqual(notify_post("media.payown.earshot.tests.destination"), 0)
+            let deadline = ContinuousClock.now + .seconds(10)
+            var last = ""
+            while ContinuousClock.now < deadline {
+                let speech = (try? vo.currentSpeech().utterance) ?? ""
+                if speech != last { print("PAIR speech", speech); last = speech }
+                if speech.contains(label) {
+                    print("PAIR moved", speech)
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("PAIR lost", app.buttons["Done"].firstMatch.value ?? "nil", try vo.moveForward().utterance)
+            XCTFail("Missing moved position " + label)
+        }
+        let sequence: [String]
+        let expected: [String]
+        if reverse {
+            hear(try vo.moveForward().utterance, "Queue, 1")
+            hear(try vo.moveForward().utterance, "Inbox, 2")
+            try await position("Inbox, 1")
+            hear(try vo.moveForward().utterance, "Queue, 2")
+            try await position("Queue, 3")
+            sequence = try [vo.moveBackward(), vo.moveBackward(), vo.moveForward(), vo.moveForward()].map(\.utterance)
+            expected = ["Library, 2", "Inbox, 1", "Library, 2", "Queue, 3"]
+        } else {
+            hear(try vo.moveForward().utterance, "Inbox, 1")
+            hear(try vo.moveForward().utterance, "Library, 2")
+            hear(try vo.moveForward().utterance, "Queue, 3")
+            try await position("Queue, 2")
+            hear(try vo.moveForward().utterance, "Library, 3")
+            hear(try vo.moveBackward().utterance, "Queue, 2")
+            hear(try vo.moveBackward().utterance, "Inbox, 1")
+            try await position("Inbox, 2")
+            // No snapshots or focus resets between the second move and the flick.
+            sequence = try [vo.moveForward(), vo.moveBackward(), vo.moveBackward(), vo.moveForward(), vo.moveForward()].map(\.utterance)
+            expected = ["Library, 3", "Inbox, 2", "Queue, 1", "Inbox, 2", "Library, 3"]
+        }
+        let trace = app.buttons["Done"].firstMatch.value as? String ?? ""
+        print("PAIR result", sequence, trace, queue.frame.midY, inbox.frame.midY, library.frame.midY)
+        for (speech, label) in zip(sequence, expected) {
+            hear(speech, label)
+        }
+        XCTAssertTrue(trace.hasPrefix(reverse ? "inbox,library,queue," : "queue,inbox,library,"))
+        checkOrder(reverse ? [inbox, library, queue] : [queue, inbox, library])
+        try vo.disable()
+        tap("Done")
+        app.terminate()
+        startPreview()
+        tabs["Navigate"].tap()
+        tap("Manage Navigate")
+        checkOrder(reverse ? [inbox, library, queue] : [queue, inbox, library])
+        tap("Restore Navigate Order")
+        tap("Done")
+    }
+
     func testDestinationRotorTraversal() async throws {
         try await exerciseDestinations(immediate: false, reverse: false)
     }
@@ -4533,7 +4641,7 @@ final class NavigationPreviewUITests: XCTestCase {
         tabs["Navigate"].tap()
         tap("Manage Navigate")
         tap("Restore Navigate Order")
-        app.swipeDown()
+        revealFirstPosition()
         tap("Edit")
         tap("Move Down, Queue")
         tap("Finish Editing")
@@ -4610,7 +4718,7 @@ final class NavigationPreviewUITests: XCTestCase {
         tabs["Navigate"].tap()
         tap("Manage Navigate")
         tap("Restore Navigate Order")
-        app.swipeDown()
+        revealFirstPosition()
         tap("Edit")
         var pins = ["Inbox", "Queue", "Library", "Discover", "Downloads", "Settings", "Personal Audio"]
         try vo.enable()

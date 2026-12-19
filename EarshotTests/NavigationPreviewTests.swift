@@ -1,5 +1,6 @@
 #if EARSHOT_NAVIGATION_PREVIEW
 import XCTest
+import UIKit
 @testable import Earshot
 
 final class NavigationPreviewTests: XCTestCase {
@@ -113,6 +114,38 @@ final class NavigationPreviewTests: XCTestCase {
         order.move(.inbox, to: order.pins.count - 1)
         try check(1, .personalAudio, nil)
         try check(-1, .settings, .personalAudio)
+    }
+
+    @MainActor
+    func testNavigateStackKeepsLabelsAndActionsInCurrentOrder() throws {
+        let stack = PreviewDestinationRows.Stack()
+        stack.axis = .vertical
+        stack.frame = CGRect(x: 0, y: 0, width: 360, height: 640)
+        var calls = 0
+        func render(_ names: [PreviewTab]) throws -> [UILabel] {
+            stack.render(names) { _, _, _ in calls += 1; return names }
+            stack.layoutIfNeeded()
+            let rows = try XCTUnwrap(stack.accessibilityElements as? [UILabel])
+            XCTAssertEqual(rows.map(\.accessibilityIdentifier), names.map { "position." + $0.rawValue })
+            XCTAssertEqual(rows.compactMap(\.superview), stack.arrangedSubviews)
+            for (index, row) in rows.enumerated() {
+                let expected = (index == 0 ? [] : ["Move Up"]) + (index == rows.count - 1 ? [] : ["Move Down"])
+                XCTAssertEqual(row.accessibilityCustomActions?.map(\.name) ?? [], expected)
+            }
+            return rows
+        }
+        let original = try render([.inbox, .library, .queue])
+        let old = try XCTUnwrap(original[2].accessibilityCustomActions?.first)
+        let first = try render([.inbox, .queue, .library])
+        XCTAssertTrue(first[1] === original[2])
+        XCTAssertEqual(old.actionHandler?(old), false)
+        let second = try render([.queue, .inbox, .library])
+        XCTAssertTrue(second[0] === original[2])
+        XCTAssertEqual(second.map(\.text), ["Queue, 1 of 3", "Inbox, 2 of 3", "Library, 3 of 3"])
+        XCTAssertEqual(calls, 0)
+        let down = try XCTUnwrap(second[0].accessibilityCustomActions?.first)
+        XCTAssertEqual(down.actionHandler?(down), true)
+        XCTAssertEqual(calls, 1)
     }
 
     func testResolveAll() {
