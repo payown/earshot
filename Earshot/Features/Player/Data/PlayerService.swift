@@ -2003,6 +2003,19 @@ final class PlayerService {
         publishCurrentPlaybackHandoff()
     }
 
+    /// The settings editor and player share the main context. Only a saved
+    /// change to the loaded show can supersede its session handoff speed.
+    func podcastSpeedDidChange(_ podcast: Podcast) {
+        guard currentEpisode?.podcast === podcast else { return }
+        effectiveRateRevision &+= 1
+        reapplyRate()
+        // applyRate publishes elapsed state only while playing. Keep the
+        // advertised resume speed current without creating a new session.
+        if !isPlaying && !cachedNowPlayingInfo.isEmpty {
+            updateNowPlayingElapsed()
+        }
+    }
+
     /// Sets the per-podcast speed override on the current episode's podcast and
     /// immediately re-applies the rate. No-op when nothing is loaded. Announces
     /// the change to VoiceOver unless `announce` is false — pass false from a

@@ -876,8 +876,7 @@ enum PodcastSettingsPersistence {
             podcast.speedOverride = previous
             throw error
         }
-        guard player.nowPlayingEpisode?.podcast === podcast else { return }
-        player.reapplyRate()
+        player.podcastSpeedDidChange(podcast)
     }
 
     static func save(
