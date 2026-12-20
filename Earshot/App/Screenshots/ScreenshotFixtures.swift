@@ -324,6 +324,18 @@ enum ScreenshotFixtures {
         // store loads it; no listener's saved order is rewritten.
         let args = CommandLine.arguments
         let quickActions = QuickActionRepository(context: context)
+        if args.contains("-catalogDownloadInventoryTest") {
+            do {
+                for (number, episode) in zip(166...170, [e166, e167, e168, e169, e170]) {
+                    try LocalStateStore.setTerminalDownloadState(
+                        .downloaded, path: "sc-tw-\(number).mp3", on: episode, in: context
+                    )
+                }
+                try context.save()
+            } catch {
+                preconditionFailure("Could not seed catalog inventory: \(error)")
+            }
+        }
         if args.contains("-uiTestEpisodeFirstRemoveDownload") {
             // Save the one downloaded test row in the device-local projection
             // after its permanent model ID exists, so launch reconciliation and

@@ -13,6 +13,16 @@ import UserNotifications
 @MainActor
 final class DownloadManagerTests: XCTestCase {
 
+    func testCatalogInventoryDoesNotClaimPendingTransfersAreOffline() {
+        var inventory = PodcastDownloadInventory()
+        for status: DownloadStatus in [.downloaded, .pending, .pending, .downloading, .failed, .none] {
+            inventory.record(status)
+        }
+        XCTAssertEqual(inventory.summary, "Available offline 1. Queued or downloading 1. Waiting for Wi-Fi 2.")
+        XCTAssertTrue(inventory.confirmation(keep: true).contains("new and existing downloads"))
+        XCTAssertTrue(inventory.confirmation(keep: false).contains("Existing retention settings stay unchanged"))
+    }
+
     func testDownloadAllDurationTotalSaturatesWithoutTrapping() {
         XCTAssertEqual(PodcastDownloadDurationTotal.adding(Int.max, to: 0), Int64.max)
         XCTAssertEqual(PodcastDownloadDurationTotal.adding(1, to: Int64.max), Int64.max)

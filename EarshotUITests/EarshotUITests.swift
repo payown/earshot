@@ -1301,6 +1301,56 @@ final class EarshotUITests: XCTestCase {
         XCTAssertFalse(row.waitForExistence(timeout: 3), "Played episode should leave Inbox")
     }
 
+    func testCatalogDownloadFromDetail() throws { try checkCatalogDownload(library: false) }
+    func testCatalogDownloadFromLibrary() throws { try checkCatalogDownload(library: true) }
+
+    private func checkCatalogDownload(library: Bool) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", library ? "library" : "episodeList", "-catalogDownloadInventoryTest"]
+        app.launch()
+        if library {
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Technically Working")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 15))
+            row.press(forDuration: 1)
+        }
+        let action = app.buttons["Download all episodes"].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 15))
+        action.tap()
+        let summary = "Available offline 5. Queued or downloading 0. Waiting for Wi-Fi 0."
+        let counts = app.staticTexts[summary].firstMatch
+        XCTAssertTrue(counts.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["1 episode to download"].exists)
+        if #available(iOS 27, *), !library {
+            let vo = XCUIDevice.shared.voiceOverService
+            try vo.enable()
+            defer { try? vo.disable() }
+            counts.tap()
+            let deadline = Date().addingTimeInterval(8)
+            while Date() < deadline && (try? vo.currentSpeech().utterance.contains("Waiting for Wi-Fi")) != true {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            }
+            XCTAssertTrue(try vo.currentSpeech().utterance.contains("Available offline 5"))
+        }
+        let keep = app.switches["Keep this batch until I remove it"].firstMatch
+        keep.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertEqual(keep.value as? String, "1")
+        let button = app.buttons["catalog.confirmDownloads"].firstMatch
+        app.swipeUp()
+        XCTAssertTrue(button.isHittable)
+        button.tap()
+        let start = app.buttons["Start downloads"].firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "new and existing downloads")).firstMatch.exists)
+        if app.buttons["Cancel"].firstMatch.exists {
+            app.buttons["Cancel"].firstMatch.tap()
+        } else {
+            app.otherElements["PopoverDismissRegion"].firstMatch
+                .coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.1)).tap()
+        }
+        XCTAssertTrue(start.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(counts.waitForExistence(timeout: 5))
+    }
+
     func testSpeedFromPodcastSettings() { changePodcastSpeed(entry: "episodeList") }
     func testSpeedFromLibraryQuickAction() { changePodcastSpeed(entry: "quick") }
     func testSpeedFromFolderPodcastSettings() { changePodcastSpeed(entry: "folder") }
