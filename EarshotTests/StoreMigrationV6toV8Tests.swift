@@ -1643,8 +1643,8 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             replacement.id
         )
 
-        try checkpointFixtureBeforeByteComparison(storeURL)
-        try checkpointFixtureBeforeByteComparison(localURL)
+        try checkpointFixtureWrites(storeURL)
+        try checkpointFixtureWrites(localURL)
         let livePrimaryBeforeFailedRestore = try Data(contentsOf: storeURL)
         let liveLocalBeforeFailedRestore = try Data(contentsOf: localURL)
         MigrationBackupManager.injectedRestoreFailureAfterPrimaryInstall = true
@@ -1843,6 +1843,7 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             ))
             try container.mainContext.save()
         }
+        try checkpointFixtureWrites(storeURL)
         let before = try Data(contentsOf: storeURL)
 
         XCTAssertThrowsError(try StoreMigration.rejectStoresNewerThanApp(
@@ -1859,9 +1860,9 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
     }
 
     // A saved SwiftData row may still live in the WAL until the last
-    // connection closes. Finish the fixture writes before taking a byte
-    // snapshot so a late checkpoint cannot change it during the assertion.
-    private func checkpointFixtureBeforeByteComparison(_ url: URL) throws {
+    // connection closes. Finish the fixture writes before comparing bytes
+    // or simulating a fresh launch in the same process.
+    private func checkpointFixtureWrites(_ url: URL) throws {
         var db: OpaquePointer?
         let result = sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil)
         defer { sqlite3_close(db) }
@@ -1895,7 +1896,7 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             container.mainContext.insert(row)
             try container.mainContext.save()
         }
-        try checkpointFixtureBeforeByteComparison(localURL)
+        try checkpointFixtureWrites(localURL)
         let before = try Data(contentsOf: localURL)
 
         XCTAssertThrowsError(try StoreMigration.rejectStoresNewerThanApp(
@@ -2551,6 +2552,9 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             try container.mainContext.save()
         }
 
+        // Model a later launch after the writer has finished closing both stores.
+        try checkpointFixtureWrites(storeURL)
+        try checkpointFixtureWrites(StoreMigration.localStoreURL(for: storeURL))
         let reopened = try StoreMigration.openOrMigrate(at: storeURL)
         let key = SettingsKey.themeOverride
         let rows = try reopened.mainContext.fetch(FetchDescriptor<AppSetting>(
