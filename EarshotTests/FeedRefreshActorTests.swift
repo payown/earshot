@@ -2587,6 +2587,42 @@ private final class ProgressBox: @unchecked Sendable {
 }
 
 extension FeedRefreshActorTests {
+    func testManualRefreshKeepsSpeedChangedWhileFetching() async throws {
+        let store = try ModelContainerFactory.makeInMemory()
+        let context = store.mainContext
+        let url = "https://example.invalid/refresh.xml"
+        let show = Podcast(feedURL: url, title: "Speed", lastSeenPubDate: .now.addingTimeInterval(-1000))
+        let original = Episode(guid: "current", title: "Current", audioURL: "https://example.invalid/current.mp3")
+        context.insert(show)
+        original.podcast = show
+        original.positionSeconds = 42
+        context.insert(original)
+        try context.save()
+        let player = PlayerService()
+        player.configure(context: context)
+        player.load(original)
+        defer { player.stopAndUnload() }
+        let position = player.currentPositionSeconds
+        let feed = BlockingBulkFeed(blockedURL: url, feed: ParsedFeed(title: "Speed", episodes: [
+            ParsedEpisode(guid: "new", title: "New", audioURL: "https://example.invalid/new.mp3",
+                          pubDate: .now.addingTimeInterval(-30))
+        ]))
+        let repo = SubscriptionRepository(context: context, feed: feed)
+        let task = Task { await repo.refreshAllReport(trigger: .manualToolbar) }
+        await feed.waitUntilBlockedFetchStarts()
+        player.setPodcastSpeedOverride(1.5, announce: false)
+        await feed.releaseBlockedFetch()
+        let report = await task.value
+        XCTAssertEqual(report.completion, .full)
+        XCTAssertEqual(report.succeeded, 1)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.currentPositionSeconds, position)
+        XCTAssertEqual(player.effectiveRate, 1.5)
+        let rows = try ModelContext(store).fetch(FetchDescriptor<Episode>())
+        XCTAssertEqual(Set(rows.map(\.guid)), ["current", "new"])
+        XCTAssertEqual(rows.first { $0.guid == "new" }?.podcast?.speedOverride, 1.5)
+    }
+
     func testSingleRefreshRejectsStaleSubscription() async throws {
         enum Change: CaseIterable { case none, repair, address, unfollow, refollow }
         for change in Change.allCases {

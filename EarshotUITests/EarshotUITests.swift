@@ -1895,6 +1895,39 @@ final class EarshotUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Cancel sleep timer"].exists)
     }
 
+    func testNowPlayingSpeedShortcutAndReset() throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator VoiceOver") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "nowPlaying"]
+        app.launch()
+        let badge = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "Playback speed")
+        ).firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 15))
+        let initial = try XCTUnwrap(badge.value as? String)
+        badge.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let speed = app.buttons["1.5 times"].firstMatch
+        XCTAssertTrue(speed.waitForExistence(timeout: 8))
+        let voiceOver = XCUIDevice.shared.voiceOverService
+        try voiceOver.enable()
+        defer { try? voiceOver.disable() }
+        speed.tap()
+        speed.doubleTap()
+        XCTAssertTrue(speed.isSelected)
+        try voiceOver.disable()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(badge.waitForExistence(timeout: 5))
+        XCTAssertTrue((badge.value as? String ?? "").contains("1.5"))
+        XCTAssertTrue((badge.value as? String ?? "").contains("podcast override active"))
+        badge.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let reset = app.buttons["Reset to global speed"].firstMatch
+        for _ in 0..<4 where !reset.isHittable { app.swipeUp() }
+        reset.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(badge.waitForExistence(timeout: 5))
+        XCTAssertEqual(badge.value as? String, initial)
+    }
+
     func testCustomSpeedAndMiniPlayerLabel() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "nowPlaying"]

@@ -2007,6 +2007,10 @@ final class PlayerService {
     /// change to the loaded show can supersede its session handoff speed.
     func podcastSpeedDidChange(_ podcast: Podcast) {
         guard currentEpisode?.podcast === podcast else { return }
+        applyEditedSpeed()
+    }
+
+    private func applyEditedSpeed() {
         effectiveRateRevision &+= 1
         reapplyRate()
         // applyRate publishes elapsed state only while playing. Keep the
@@ -2027,14 +2031,9 @@ final class PlayerService {
         handoffRateOverride = nil
         podcast.speedOverride = clamped
         if saveContext() {
-            NotificationCenter.default.post(
-                name: .earshotSubscriptionsDidChange,
-                object: podcast.feedURL
-            )
+            PodcastSettingsPersistence.publishSavedSettings(for: podcast)
         }
-        effectiveRateRevision &+= 1
-        applyRate()
-        publishCurrentPlaybackHandoff()
+        applyEditedSpeed()
         if announce {
             Announcer.announce("Speed set to \(PlaybackLogic.spokenRate(clamped)) for this podcast")
         }
@@ -2047,14 +2046,9 @@ final class PlayerService {
         handoffRateOverride = nil
         podcast.speedOverride = nil
         if saveContext() {
-            NotificationCenter.default.post(
-                name: .earshotSubscriptionsDidChange,
-                object: podcast.feedURL
-            )
+            PodcastSettingsPersistence.publishSavedSettings(for: podcast)
         }
-        effectiveRateRevision &+= 1
-        applyRate()
-        publishCurrentPlaybackHandoff()
+        applyEditedSpeed()
         let global = settings?.double(SettingsKey.globalSpeed, default: SettingsDefault.globalSpeed)
             ?? SettingsDefault.globalSpeed
         Announcer.announce("Speed reset to global \(PlaybackLogic.spokenRate(global))")
@@ -2073,14 +2067,9 @@ final class PlayerService {
         }
         currentEpisode?.podcast?.speedOverride = nil
         if saveContext(), let podcastWithClearedOverride {
-            NotificationCenter.default.post(
-                name: .earshotSubscriptionsDidChange,
-                object: podcastWithClearedOverride.feedURL
-            )
+            PodcastSettingsPersistence.publishSavedSettings(for: podcastWithClearedOverride)
         }
-        effectiveRateRevision &+= 1
-        applyRate()
-        publishCurrentPlaybackHandoff()
+        applyEditedSpeed()
         if announce {
             Announcer.announce("Speed set to \(PlaybackLogic.spokenRate(clamped)) globally")
         }

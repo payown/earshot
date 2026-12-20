@@ -884,6 +884,10 @@ enum PodcastSettingsPersistence {
         center: NotificationCenter = .default
     ) throws {
         if context.hasChanges { try context.save() }
+        publishSavedSettings(for: podcast, center: center)
+    }
+
+    static func publishSavedSettings(for podcast: Podcast, center: NotificationCenter = .default) {
         center.post(
             name: .earshotSubscriptionsDidChange,
             object: podcast.feedURL,
