@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 import SwiftData
 import UserNotifications
 import os
@@ -925,6 +926,63 @@ final class SubscriptionRepositoryTests: XCTestCase {
     /// Bug 1 also applies to the whole-library refresh path: `refreshAll()` must
     /// auto-download genuinely-new episodes discovered per podcast, matching
     /// `refresh(_:)`'s single-podcast behavior.
+    func testLibraryRefreshHonorsOppositePodcastPoliciesWithoutPlayback() async throws {
+        let context = TestStore.freshContext()
+        let settings = AppSettingsStore(context: context)
+        settings.setInt(0, for: SettingsKey.autoDownloadCount)
+        let fetcher = FakeFeedFetcher(feed([episode("old", d1)]))
+        let downloads = FakeDownloader()
+        let repo = makeManualLibraryRefreshRepository(
+            context: context, feed: fetcher, downloader: downloads, isEntitled: true
+        )
+        let inherited = try await repo.subscribe(feedURL: "https://x/inherited.xml")
+        let custom = try await repo.subscribe(feedURL: "https://x/custom.xml")
+        settings.setInt(1, for: SettingsKey.autoDownloadCount)
+        settings.setPodcastDownloadPolicy(.streamOnDemand, forFeedURL: custom.feedURL)
+        XCTAssertTrue(downloads.downloaded.isEmpty)
+        fetcher.feed = feed([episode("old", d1), episode("first", d2)])
+        _ = await repo.refreshAllReport()
+        XCTAssertEqual(downloads.downloaded.map(\.guid), ["first"])
+        XCTAssertEqual(downloads.downloaded.first?.podcast?.feedURL, inherited.feedURL)
+        downloads.reset()
+        settings.setInt(0, for: SettingsKey.autoDownloadCount)
+        settings.setPodcastDownloadPolicy(.automaticallyDownload, forFeedURL: custom.feedURL)
+        _ = await repo.refreshAllReport()
+        XCTAssertTrue(downloads.downloaded.isEmpty, "Changing policy must not enroll the back catalog")
+        fetcher.feed = feed([episode("old", d1), episode("first", d2), episode("second", d3)])
+        _ = await repo.refreshAllReport()
+        XCTAssertEqual(downloads.downloaded.map(\.guid), ["second"])
+        XCTAssertEqual(downloads.downloaded.first?.podcast?.feedURL, custom.feedURL)
+        _ = await repo.refreshAllReport()
+        XCTAssertEqual(downloads.downloaded.count, 1)
+        XCTAssertTrue(QueueRepository(context: context).queue().isEmpty)
+
+        // Simulate only completion of the recorded request, with no network.
+        // Switch back to streaming before first playback. A saved copy still wins.
+        let saved = try XCTUnwrap(downloads.downloaded.first)
+        let file = try DownloadPaths.downloadsDirectory().appendingPathComponent(UUID().uuidString + ".wav")
+        let player = PlayerService()
+        defer {
+            player.stopAndUnload()
+            try? FileManager.default.removeItem(at: file)
+        }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 80000))
+        buffer.frameLength = buffer.frameCapacity
+        buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
+        try AVAudioFile(forWriting: file, settings: format.settings).write(from: buffer)
+        saved.downloadPath = file.lastPathComponent
+        ActiveDownload.setDownloadStatus(.downloaded, on: saved, in: context)
+        try context.save()
+        settings.setPodcastDownloadPolicy(.streamOnDemand, forFeedURL: custom.feedURL)
+        XCTAssertEqual(saved.localAudioURL?.lastPathComponent, file.lastPathComponent)
+        player.configure(context: context)
+        player.play(saved)
+        for _ in 0..<200 where !player.isActuallyPlaying { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(player.isActuallyPlaying)
+        XCTAssertEqual(downloads.downloaded.count, 1)
+    }
+
     func testRefreshAllAutoDownloadsNewEpisodesAcrossPodcasts() async throws {
         let ctx = TestStore.freshContext()
         AppSettingsStore(context: ctx).setInt(1, for: SettingsKey.autoDownloadCount)
