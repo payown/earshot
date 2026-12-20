@@ -1643,6 +1643,8 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             replacement.id
         )
 
+        try checkpointFixtureBeforeByteComparison(storeURL)
+        try checkpointFixtureBeforeByteComparison(localURL)
         let livePrimaryBeforeFailedRestore = try Data(contentsOf: storeURL)
         let liveLocalBeforeFailedRestore = try Data(contentsOf: localURL)
         MigrationBackupManager.injectedRestoreFailureAfterPrimaryInstall = true
@@ -1856,6 +1858,23 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: storeURL), before)
     }
 
+    // A saved SwiftData row may still live in the WAL until the last
+    // connection closes. Finish the fixture writes before taking a byte
+    // snapshot so a late checkpoint cannot change it during the assertion.
+    private func checkpointFixtureBeforeByteComparison(_ url: URL) throws {
+        var db: OpaquePointer?
+        let result = sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(result, SQLITE_OK)
+        let connection = try XCTUnwrap(db)
+        sqlite3_busy_timeout(connection, 5000)
+        XCTAssertEqual(sqlite3_exec(connection, "PRAGMA wal_checkpoint(TRUNCATE)", nil, nil, nil), SQLITE_OK)
+        let wal = URL(fileURLWithPath: url.path + "-wal")
+        if FileManager.default.fileExists(atPath: wal.path) {
+            XCTAssertEqual(try Data(contentsOf: wal).count, 0)
+        }
+    }
+
     func testMetadataGateRejectsNewerV12LocalStoreWithoutMutation() throws {
         let localURL = StoreMigration.localStoreURL(for: storeURL)
         try autoreleasepool {
@@ -1876,21 +1895,7 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             container.mainContext.insert(row)
             try container.mainContext.save()
         }
-        // Finish the fixture's own SQLite writes before taking the byte snapshot.
-        // A saved SwiftData row may still live in the WAL until the last connection closes.
-        do {
-            var db: OpaquePointer?
-            let result = sqlite3_open_v2(localURL.path, &db, SQLITE_OPEN_READWRITE, nil)
-            defer { sqlite3_close(db) }
-            XCTAssertEqual(result, SQLITE_OK)
-            let connection = try XCTUnwrap(db)
-            sqlite3_busy_timeout(connection, 5000)
-            XCTAssertEqual(sqlite3_exec(connection, "PRAGMA wal_checkpoint(TRUNCATE)", nil, nil, nil), SQLITE_OK)
-            let wal = URL(fileURLWithPath: localURL.path + "-wal")
-            if FileManager.default.fileExists(atPath: wal.path) {
-                XCTAssertEqual(try Data(contentsOf: wal).count, 0)
-            }
-        }
+        try checkpointFixtureBeforeByteComparison(localURL)
         let before = try Data(contentsOf: localURL)
 
         XCTAssertThrowsError(try StoreMigration.rejectStoresNewerThanApp(
