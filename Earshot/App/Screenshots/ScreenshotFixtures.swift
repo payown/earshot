@@ -115,6 +115,18 @@ enum ScreenshotFixtures {
         context.insert(tw)
         context.insert(op)
 
+        if CommandLine.arguments.contains("-nestedPickerTest") {
+            for name in ["Work", "Technology"] {
+                let root = PodcastFolder(name: name)
+                context.insert(root)
+                let child = PodcastFolder(name: "Accessibility")
+                child.parent = root
+                context.insert(child)
+                if name == "Technology" {
+                    context.insert(FolderMembership(folder: child, podcast: tw))
+                }
+            }
+        }
         if CommandLine.arguments.contains("-heldRefreshUITest") {
             // Exercise Library navigation and actions at the reported scale.
             // This stays in the screenshot harness's in-memory store.

@@ -1336,6 +1336,56 @@ final class EarshotUITests: XCTestCase {
         XCTAssertEqual(speed.value as? String, "1.5 times speed")
     }
 
+    func testManageFoldersCreatesUnderSelectedBranch() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "episodeList", "-nestedPickerTest"]
+        app.launch()
+        let settings = app.buttons["Podcast settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let manage = app.buttons["Manage folders…"].firstMatch
+        for _ in 0..<12 where !manage.isHittable { app.swipeUp() }
+        manage.tap()
+        let parent = app.buttons["Technology › Accessibility"].firstMatch
+        let alternate = app.buttons["Work › Accessibility"].firstMatch
+        XCTAssertTrue(parent.waitForExistence(timeout: 5))
+        XCTAssertTrue(parent.isSelected)
+        XCTAssertFalse(alternate.isSelected)
+        app.buttons["New folder…"].firstMatch.tap()
+        let field = app.textFields["Folder name"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Screen Readers")
+        let path = "Technology, Accessibility, Screen Readers"
+        XCTAssertTrue(app.staticTexts["Create at: " + path].waitForExistence(timeout: 5))
+        app.buttons["Create and Add"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Create at " + path + "?"].waitForExistence(timeout: 5))
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@", "Create and Add"))
+            .allElementsBoundByIndex.first(where: { $0.isHittable })
+        try XCTUnwrap(confirm).tap()
+        let child = app.buttons["Technology › Accessibility › Screen Readers"].firstMatch
+        XCTAssertTrue(child.waitForExistence(timeout: 5))
+        XCTAssertTrue(child.isSelected)
+        XCTAssertTrue(parent.isSelected)
+        XCTAssertFalse(alternate.isSelected)
+        XCTAssertFalse(app.buttons["Work › Accessibility › Screen Readers"].exists)
+        if #available(iOS 27.0, *) {
+            let voiceOver = XCUIDevice.shared.voiceOverService
+            try voiceOver.enable()
+            defer { try? voiceOver.disable() }
+            var spoken = [String]()
+            for _ in 0..<10 {
+                let words = try voiceOver.moveForward().utterance
+                spoken.append(words)
+                if words.contains("Screen Readers") { break }
+            }
+            XCTAssertTrue(spoken.contains {
+                $0.contains("Technology") && $0.contains("Accessibility") && $0.contains("Screen Readers")
+            }, spoken.description)
+            print("NESTED PICKER", spoken)
+        }
+    }
+
     func testFolderMembershipPickerKeepsSelectionCurrent() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "episodeList"]
