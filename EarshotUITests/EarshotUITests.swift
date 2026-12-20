@@ -1301,6 +1301,41 @@ final class EarshotUITests: XCTestCase {
         XCTAssertFalse(row.waitForExistence(timeout: 3), "Played episode should leave Inbox")
     }
 
+    func testSpeedFromPodcastSettings() { changePodcastSpeed(entry: "episodeList") }
+    func testSpeedFromLibraryQuickAction() { changePodcastSpeed(entry: "quick") }
+    func testSpeedFromFolderPodcastSettings() { changePodcastSpeed(entry: "folder") }
+
+    private func changePodcastSpeed(entry: String) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen",
+                               entry == "episodeList" ? "episodeList" : "library"]
+        if entry == "folder" { app.launchArguments.append("-folderRunTest") }
+        app.launch()
+        if entry == "folder" {
+            let folders = app.buttons["Folders"].firstMatch
+            XCTAssertTrue(folders.waitForExistence(timeout: 15))
+            folders.tap()
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Folder path: Backlog test")).firstMatch.tap()
+            app.buttons["Folder test show"].firstMatch.tap()
+        }
+        if entry == "quick" {
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Technically Working")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 15))
+            row.press(forDuration: 1)
+            app.buttons["Edit per-podcast speed"].firstMatch.tap()
+        } else {
+            let settings = app.buttons["Podcast settings"].firstMatch
+            XCTAssertTrue(settings.waitForExistence(timeout: 15))
+            settings.tap()
+        }
+        let speed = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Playback speed")).firstMatch
+        for _ in 0..<8 where !speed.isHittable { app.swipeUp() }
+        XCTAssertTrue(speed.isHittable)
+        speed.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.65)).tap()
+        app.buttons["1.5×"].firstMatch.tap()
+        XCTAssertEqual(speed.value as? String, "1.5 times speed")
+    }
+
     func testFolderMembershipPickerKeepsSelectionCurrent() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "episodeList"]
