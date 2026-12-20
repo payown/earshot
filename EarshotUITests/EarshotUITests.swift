@@ -1460,6 +1460,25 @@ final class EarshotUITests: XCTestCase {
         )).firstMatch.exists)
     }
 
+    func testPlaybackChapterHelpNamesArtworkAndActions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library"]
+        app.launch()
+        let settings = app.tabBars.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let playback = app.buttons["Playback"]
+        XCTAssertTrue(playback.waitForExistence(timeout: 5))
+        playback.tap()
+        let help = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@", "focus Episode artwork in Now Playing"
+        )).firstMatch
+        for _ in 0..<5 where !help.isHittable { app.swipeUp() }
+        XCTAssertTrue(help.isHittable)
+        XCTAssertTrue(help.label.contains("VoiceOver Actions rotor"))
+        XCTAssertTrue(help.label.contains("Previous chapter or Next chapter"))
+    }
+
     func testPlaybackPositionAdjustmentSetting() {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library"]
