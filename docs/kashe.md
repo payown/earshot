@@ -76,6 +76,8 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- Renata and the interviewer both wonder who takes the dog’s leash home (Chapter 141, build 360).
+
 - The ferry captain’s granddaughter counts dogs separately. Some swim back.
   Kashe rewinds the interview again (Chapter 140, build 359).
 
@@ -4566,3 +4568,47 @@ Renata called just as she was winding the episode back.
 “I meant in the podcast.”
 
 “I know.”
+
+---
+
+What to try first
+
+Earshot 1.3.2 (360)
+
+Please try these with VoiceOver. If something goes wrong, tell us the show, episode and last control you used.
+
+1. While playing, change Playback speed in Podcast settings. The speed should change right away without losing your place. Pause, change it again and check that it stays paused. Resume and listen for the new speed.
+
+2. Turn off “Ask where to file newly followed podcasts.” Follow a show from Browse or Search. Did a folder picker appear, did playback change or did focus move away from the show?
+
+3. In Podcast settings, open Manage folders. Choose a parent and create a subfolder. Check the full path VoiceOver reads, then reopen the picker to check where it landed.
+
+4. Set one show to automatically download new episodes and another to stream. Turn off automatic Queue downloads for this check. After both publish, refresh Library and check Downloads before pressing Play. Which show started downloading?
+
+5. With Keep finished episodes in Queue off and Delete downloads when done on, play a downloaded episode near the credits. Use your custom two-finger swipe right for Skip Forward through the end. Does a Played row stay in Queue? Tell us what played next and whether the file cleared.
+
+6. Start in Inbox. Refresh from Library and immediately switch to Settings. Swipe forward and back. If speech or focus pauses, tell us where and for how long.
+
+Chapter 141 - The return trip, build 360
+
+“Play it for me,” Renata said.
+
+Kashe put the phone on speaker and backed up fifteen seconds.
+
+“Sometimes they swim back.”
+
+Renata laughed. “Well, now I want to know who takes the leash home.”
+
+Kashe stopped the episode.
+
+“What did you do that for?”
+
+“I was waiting for you to quit laughing.”
+
+From the speaker came the interviewer’s voice.
+
+“Who takes the leash home?”
+
+Kashe heard Renata draw a breath.
+
+“Don’t,” she said. “I’d like to get to the answer this time.”
