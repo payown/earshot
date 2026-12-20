@@ -308,6 +308,11 @@ enum ScreenshotFixtures {
         let settings = AppSettingsStore(context: context)
         settings.setBool(true, for: SettingsKey.onboardingComplete)
         settings.setInt(3, for: SettingsKey.autoDownloadCount)        // "3 most recent"
+        if ScreenshotHarness.isPreviewPagingTest {
+            // The directory fixture has synthetic media URLs. Never enroll them.
+            settings.setInt(0, for: SettingsKey.autoDownloadCount)
+            settings.setBool(false, for: SettingsKey.autoDownloadQueued)
+        }
         settings.setBool(true, for: SettingsKey.wifiOnlyDownloads)
         settings.setQueueGrouping(.podcast)                           // grouped queue shot
         settings.setLaunchScreen(.inbox)

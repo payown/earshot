@@ -365,7 +365,13 @@ final class SubscriptionRepository {
         // Hand the fetch/parse/insert/save to the background actor (off the main
         // thread). It returns only Sendable PersistentIdentifiers.
         let actor = await FeedRefreshActor.makeBackground(modelContainer: context.container)
+        #if DEBUG
+        let selectedFeed: FeedFetching = ScreenshotHarness.isPreviewPagingTest
+            && URL(string: canonical)?.host == "preview-paging.test"
+            ? PreviewPagingFeedFetcher() : (verifiedDirectoryFeed ?? feed)
+        #else
         let selectedFeed: FeedFetching = verifiedDirectoryFeed ?? feed
+        #endif
         let result = try await actor.subscribe(
             feedURL: canonical, feed: selectedFeed, inboxSeedCount: inboxSeedCount,
             maximumFollowedCount: maximumFollowedCount
