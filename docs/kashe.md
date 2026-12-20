@@ -76,6 +76,9 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- The ferry captain’s granddaughter counts dogs separately. Some swim back.
+  Kashe rewinds the interview again (Chapter 140, build 359).
+
 - The ferry captain’s granddaughter counts a passenger again on the return trip.
   Kashe gets to a minute and eleven seconds (Chapter 139, internal build 352).
 
@@ -4517,3 +4520,49 @@ She put the phone down and got her coat. Then she picked it up again.
 Renata sent back a single word.
 
 “Twenty-four.”
+
+---
+
+What to try first
+
+Earshot 1.3.2 (359)
+
+This build reduces repeated work during feed refresh and lets Earshot clean up downloaded audio after the player unloads it. Please retest these reports with VoiceOver.
+
+1. Start in Inbox. If you have a Refresh Inbox action, use it and tell us where you found it. Otherwise open Library and choose Refresh library. Let it finish. Repeat, switching immediately to Settings this time. Swipe forward and back. Compare with Settings while idle. If speech pauses, tell us the last control, how long it paused and whether focus kept moving.
+
+2. With spoken duration on, find the same unplayed episode in Library and Queue. Try Talking Scripture or Meridian Magazine if you follow them. Do you hear the length before the notes in both lists? Please include the episode and the exact words you heard.
+
+3. In Queue grouped by podcast, start one heading before two shows with the same name. Set the rotor to Headings. Swipe down twice, then immediately up once. Did you land on the first matching heading or skip both? Swipe right to identify the episode. Try again from farther down the list.
+
+4. With Keep finished episodes in Queue off and Delete downloads when done on, skip through the end of a downloaded episode. Does it leave Queue and does the download clear? Tell us which button or gesture you used and whether playback was paused.
+
+5. In Settings, Playback, check the new help for Chapter navigation buttons. With the buttons hidden, can you find both chapter actions on Episode artwork in Now Playing for an episode with chapters?
+
+Chapter 140 - The other column, build 359
+
+At a minute and twelve seconds the interviewer asked, “What’s that other column for?”
+
+“Dogs.”
+
+There was a pause.
+
+“Do they count twice too?”
+
+“Depends.”
+
+“On what?”
+
+“Sometimes they swim back.”
+
+Kashe pulled her coat off again.
+
+Renata called just as she was winding the episode back.
+
+“Where are you?”
+
+“Still at the house.”
+
+“I meant in the podcast.”
+
+“I know.”
