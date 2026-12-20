@@ -20,6 +20,7 @@ PlayerOptionsAndTouchTargetsAtLargestText InboxVoiceOverHasOneStopPerEpisode
 LOGIC = ["QuickActionBuildersTests", "EpisodeTimeLogicTests", "AccessibilitySpeechTests", "EpisodeRowLabelTests"]
 GROUPS = {
     "logic": LOGIC,
+    "refresh": ["EarshotUITests/testSettingsVoiceOverDuringChangedFeedRefresh"],
     "speech": ["EarshotSpeechTests/test" + name for name in (
         "DurationOracle", "PairedDuration", "LibraryKnownDuration", "QueueKnownDuration", "EpisodeDetails",
         "DetailUnknownDuration", "DetailPlayedDuration", "DetailDurationDisabled",
@@ -59,6 +60,29 @@ def stage(dst):
     fixture.write_text(code.replace(marker, marker + (HERE / "SpeechFixture.swift.txt").read_text()))
 
 
+def check_library_reload(src):
+    """Count synchronous completion loads in the disposable UI test build only."""
+    path = src / "Earshot/Features/Subscriptions/Presentation/SubscriptionsView.swift"
+    code = path.read_text()
+    # The journey returns from Settings before refresh finishes. Ignore the
+    # legitimate onAppear reload and count only from shared finish to speech.
+    for anchor, replacement in [
+        ("if !sharedRefreshInProgress { loadPodcasts() }",
+         "if !sharedRefreshInProgress { completionLoads = 0\n loadPodcasts() }"),
+        ("private func loadPodcasts() {", "private func loadPodcasts() {\n completionLoads? += 1"),
+        ("Announcer.announce(report.announcement)",
+         'if CommandLine.arguments.contains("-changedFeedsUITest") {\n'
+         '            precondition(completionLoads == 1, "Expected one Library completion load")\n'
+         '            completionLoads = nil\n'
+         '        }\n'
+         '        Announcer.announce(report.announcement)'),
+    ]:
+        if code.count(anchor) != 1:
+            raise RuntimeError(f"Review Library refresh probe at {anchor}")
+        code = code.replace(anchor, replacement)
+    path.write_text(code + "\n@MainActor private var completionLoads: Int?\n")
+
+
 def selection_passed(t, lines):
     if t in LOGIC:
         cases = [line for line in lines if line.startswith("Test Case '-[EarshotTests." + t + " test")
@@ -90,6 +114,8 @@ def run():
     with tempfile.TemporaryDirectory(prefix="EarshotAX-build-") as tmp:
         src = Path(tmp) / "source"
         stage(src)
+        if args.group in ("refresh", "all"):
+            check_library_reload(src)
         sim = output("xcrun", "simctl", "create", out.name, args.model, args.runtime)
         try:
             sp.run(["xcrun", "simctl", "bootstatus", sim, "-b"], check=True)
