@@ -467,6 +467,51 @@ final class KeepFinishedQueueTests: XCTestCase {
         }
     }
 
+    func testDownloadedNearEndSkipAndNaturalEndPreserveUnrelatedQueueRows() async throws {
+        enum Route: CaseIterable { case natural, playingSkip, pausedSkip }
+        for route in Route.allCases {
+            let (context, episodes) = fixture()
+            let target = episodes[0]
+            episodes[2].isPlayed = true
+            let settings = AppSettingsStore(context: context)
+            settings.setBool(false, for: SettingsKey.keepFinishedEpisodesInQueue)
+            settings.setBool(true, for: SettingsKey.deleteDownloadAfterPlayed)
+            settings.setBool(true, for: SettingsKey.continueAfterEpisode)
+            settings.setInt(10, for: SettingsKey.skipForwardSeconds)
+            let files = try stageDownloads(Array(episodes.prefix(2)), in: context)
+            let player = PlayerService()
+            player.configure(context: context)
+            defer { player.stopAndUnload() }
+            player.play(target)
+            for _ in 0..<200 where !player.isActuallyPlaying { try await Task.sleep(for: .milliseconds(25)) }
+            guard player.isActuallyPlaying else { return XCTFail("Local audio did not start") }
+            if route == .pausedSkip { player.pause() }
+            player.seek(to: 28)
+            for _ in 0..<100 where player.currentWatchSnapshotPosition < 27.9 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            if route != .natural { player.skipForward() }
+            if route == .pausedSkip {
+                try await Task.sleep(for: .milliseconds(500))
+                XCTAssertFalse(player.isPlaying)
+                XCTAssertFalse(target.isPlayed)
+                XCTAssertEqual(player.currentWatchSnapshotPosition, 30, accuracy: 0.1)
+            } else {
+                for _ in 0..<250 where player.nowPlayingEpisodeID != episodes[1].persistentModelID {
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                XCTAssertEqual(player.nowPlayingEpisodeID, episodes[1].persistentModelID)
+                XCTAssertTrue(target.isPlayed)
+                XCTAssertEqual(target.downloadStatus, .none)
+            }
+            let fresh = ModelContext(context.container)
+            let rows = QueueRepository(context: fresh).queue()
+            XCTAssertEqual(rows.map(\.guid), route == .pausedSkip ? ["0", "1", "2"] : ["1", "2"])
+            XCTAssertEqual(rows.last?.isPlayed, true)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: files[1].path))
+        }
+    }
+
     private func stageDownloads(_ episodes: [Episode], in context: ModelContext) throws -> [URL] {
         let directory = try DownloadPaths.downloadsDirectory()
         let files = try episodes.map { episode in
