@@ -1876,6 +1876,21 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             container.mainContext.insert(row)
             try container.mainContext.save()
         }
+        // Finish the fixture's own SQLite writes before taking the byte snapshot.
+        // A saved SwiftData row may still live in the WAL until the last connection closes.
+        do {
+            var db: OpaquePointer?
+            let result = sqlite3_open_v2(localURL.path, &db, SQLITE_OPEN_READWRITE, nil)
+            defer { sqlite3_close(db) }
+            XCTAssertEqual(result, SQLITE_OK)
+            let connection = try XCTUnwrap(db)
+            sqlite3_busy_timeout(connection, 5000)
+            XCTAssertEqual(sqlite3_exec(connection, "PRAGMA wal_checkpoint(TRUNCATE)", nil, nil, nil), SQLITE_OK)
+            let wal = URL(fileURLWithPath: localURL.path + "-wal")
+            if FileManager.default.fileExists(atPath: wal.path) {
+                XCTAssertEqual(try Data(contentsOf: wal).count, 0)
+            }
+        }
         let before = try Data(contentsOf: localURL)
 
         XCTAssertThrowsError(try StoreMigration.rejectStoresNewerThanApp(
