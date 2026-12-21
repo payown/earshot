@@ -941,7 +941,7 @@ extension SubscriptionRepository {
         // the actor boundary. Only notification-enabled podcasts with genuinely-new
         // episodes (never a backfill pass) earn a notification (#72).
         let notifications = notifications(from: results)
-        recordMediaTransportSnapshot(trigger: .fullRefresh)
+        MediaTransportDiagnostics.schedule(in: context.container, trigger: .fullRefresh)
         return SubscriptionRefreshReport(
             notifications: notifications,
             attempted: actorReport.attempted,
@@ -1101,7 +1101,7 @@ extension SubscriptionRepository {
             NotificationCenter.default.post(name: .earshotSubscriptionsDidChange, object: nil)
             NotificationCenter.default.post(name: .earshotInboxDidChange, object: nil)
         }
-        recordMediaTransportSnapshot(trigger: .bulkImport)
+        MediaTransportDiagnostics.schedule(in: context.container, trigger: .bulkImport)
         return BulkSubscribeResult(
             outcomes: outcomes,
             skippedForCap: actorReport.skippedForCap,
@@ -1109,18 +1109,6 @@ extension SubscriptionRepository {
             unresolved: results.count - outcomes.count,
             cancelled: Task.isCancelled
         )
-    }
-
-    private func recordMediaTransportSnapshot(
-        trigger: MediaTransportSnapshot.Trigger
-    ) {
-        do {
-            _ = try MediaTransportDiagnostics.capture(in: context, trigger: trigger)
-        } catch {
-            AppLog.networking.error(
-                "Media transport sample failed: \(NetworkDiagnostic.reason(error), privacy: .public) (#709)"
-            )
-        }
     }
 
     /// Auto-downloads the N most recent episodes according to each show's

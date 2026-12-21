@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class MediaTransportDiagnosticsTests: XCTestCase {
-    func testCaptureCountsSchemesWithoutPersistingContent() throws {
+    func testCaptureCountsSchemesWithoutPersistingContent() async throws {
         let container = try ModelContainerFactory.makeInMemory()
         let context = container.mainContext
         context.insert(Episode(guid: "http", title: "A", audioURL: "http://legacy.example/a.mp3"))
@@ -18,13 +18,19 @@ final class MediaTransportDiagnosticsTests: XCTestCase {
             url: directory.appending(path: "diagnostics.json")
         )
 
-        let snapshot = try MediaTransportDiagnostics.capture(
-            in: context,
+        context.autosaveEnabled = false
+        context.insert(Episode(guid: "pending", title: "Unsaved", audioURL: "https://pending.example/d.mp3"))
+        MediaTransportDiagnostics.schedule(
+            in: container,
             trigger: .fullRefresh,
             at: Date(timeIntervalSince1970: 10),
             store: store
         )
 
+        await MediaTransportDiagnostics.waitForPendingSamples()
+        let snapshot = try XCTUnwrap(store.load().first)
+        XCTAssertEqual(snapshot.recordedAt, Date(timeIntervalSince1970: 10))
+        XCTAssertEqual(snapshot.trigger, .fullRefresh)
         XCTAssertEqual(snapshot.totalEpisodes, 3)
         XCTAssertEqual(snapshot.cleartextHTTPEpisodes, 1)
         XCTAssertEqual(snapshot.secureHTTPSEpisodes, 1)
@@ -35,6 +41,29 @@ final class MediaTransportDiagnosticsTests: XCTestCase {
         XCTAssertFalse(persisted.contains("secure.example"))
         XCTAssertFalse(persisted.contains("http://"))
         XCTAssertFalse(persisted.contains("https://"))
+    }
+
+    func testRefreshAndImportPreserveOrderedHistoryAcrossContainers() async throws {
+        let first = try ModelContainerFactory.makeInMemory()
+        let second = try ModelContainerFactory.makeInMemory()
+        first.mainContext.insert(Episode(guid: "one", title: "A", audioURL: "https://test.invalid/a"))
+        try first.mainContext.save()
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MediaTransportDiagnosticStore(url: directory.appending(path: "history.json"), recordLimit: 3)
+
+        for index in 0..<10 {
+            let refresh = index.isMultiple(of: 2)
+            MediaTransportDiagnostics.schedule(
+                in: refresh ? first : second, trigger: refresh ? .fullRefresh : .bulkImport,
+                at: Date(timeIntervalSince1970: Double(index)), store: store
+            )
+        }
+        await MediaTransportDiagnostics.waitForPendingSamples()
+        let records = try store.load()
+        XCTAssertEqual(records.map(\.trigger), [.bulkImport, .fullRefresh, .bulkImport])
+        XCTAssertEqual(records.map(\.totalEpisodes), [0, 1, 0])
+        XCTAssertEqual(records.map { $0.recordedAt.timeIntervalSince1970 }, [7, 8, 9])
     }
 
     func testStoreKeepsNewestBoundedSnapshots() throws {
