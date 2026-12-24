@@ -130,7 +130,7 @@ struct InboxScreen: View {
                     isActive: isActive,
                     excludedEpisodeIDs: unfollowedEpisodeIDs
                 ) { candidates in
-                    inboxContent(candidates: candidates)
+                    inboxContent(inbox: candidates)
                 }
             } else {
                 AllInboxCandidates(
@@ -138,25 +138,16 @@ struct InboxScreen: View {
                     isActive: isActive,
                     excludedEpisodeIDs: unfollowedEpisodeIDs
                 ) { candidates in
-                    inboxContent(candidates: candidates)
+                    inboxContent(inbox: candidates)
                 }
             }
         }
     }
 
-    private func inboxContent(candidates: [Episode]) -> some View {
-        // Compute the inbox once per body so the list, empty-state check, title,
-        // count, and Clear dialog all read a single value instead of re-running
-        // the filter (formerly a re-fetch) several times per render.
-        // EpisodeStatus is stored as a Codable enum and is not translated by
-        // SwiftData predicates. This bounded scalar check is safe; the expensive
-        // Podcast relationship rules have already run in SQLite.
-        // An event-driven snapshot can briefly retain an Episode that refresh
-        // identity repair or CloudKit projection has deleted. Check SwiftData's
-        // backing-data state before touching any persisted property; a stale
-        // `status` getter traps rather than throwing (TestFlight build 210).
-        let inbox = InboxRepository.liveEpisodes(candidates, in: context)
-            .filter { $0.status == .newEpisode }
+    // Both snapshot views synchronously call currentEpisodes immediately
+    // before this builder. That is the deletion, status and dismissal guard.
+    // Keep action-time validation separate because selection can outlive a render.
+    private func inboxContent(inbox: [Episode]) -> some View {
         // What the list actually shows: the inbox narrowed by the search field
         // (#457). With no search active this IS `inbox` (same array, no copy).
         let visible = EpisodeSearchFilter.filter(inbox, query: searchText)
@@ -399,7 +390,7 @@ struct InboxScreen: View {
             }
         }
         .modifier(CandidateSnapshotSyncModifier(
-            candidates: candidates,
+            candidates: inbox,
             snapshot: $currentCandidateSnapshot
         ))
         .onAppear {
