@@ -467,13 +467,14 @@ final class DownloadManager {
         // Auto-download queued episodes (#downloads): every manual/opt-in enqueue
         // funnels through QueueRepository.save, which posts this. The scan is
         // bounded by the queue and idempotent, so it's safe to react to every
-        // queue mutation (adds, reorders, removals). Refresh-time auto-queue posts
-        // on a background context and is covered separately by SubscriptionRepository.
+        // queue mutation (adds, reorders, removals). Only skip our own
+        // explicit refresh sweep. Another manager may be handling background work.
         if queueChangeObserver == nil {
             queueChangeObserver = NotificationCenter.default.addObserver(
                 forName: .earshotQueueDidChange, object: nil, queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in await self?.downloadQueuedIfEnabled() }
+            ) { [weak self] notification in
+                guard let self, !notification.hasScheduledSweep(for: self) else { return }
+                Task { @MainActor [weak self] in await self?.downloadQueuedIfEnabled() }
             }
         }
     }

@@ -82,6 +82,24 @@ extension EpisodeDownloading {
 
 extension DownloadManager: EpisodeDownloading {}
 
+// Refresh awaits its own download sweep after the durable Queue change.
+// Keep the ordinary broadcast for other managers and every non-download observer.
+extension Notification {
+    private static let sweepOwnerKey = "earshotRefreshSweepOwner"
+
+    @MainActor
+    static func autoQueueChange(sweepOwner: EpisodeDownloading?) -> Notification {
+        Notification(
+            name: .earshotQueueDidChange, object: nil,
+            userInfo: sweepOwner.map { [sweepOwnerKey: ObjectIdentifier($0)] }
+        )
+    }
+
+    func hasScheduledSweep(for manager: EpisodeDownloading) -> Bool {
+        userInfo?[Self.sweepOwnerKey] as? ObjectIdentifier == ObjectIdentifier(manager)
+    }
+}
+
 /// The result of refreshing a single podcast. `added` is the count of genuinely
 /// new (non-future, newer-than-the-mark) episodes kept for Inbox/queue routing;
 /// `filteredCount` is the separately-budgeted count retained only in Library.
@@ -770,7 +788,7 @@ extension SubscriptionRepository {
         // CloudProjectionCoordinator exports the new item and queue consumers
         // refresh from committed state.
         if autoQueueEnabled, !outcome.newEpisodeIDs.isEmpty {
-            NotificationCenter.default.post(name: .earshotQueueDidChange, object: nil)
+            NotificationCenter.default.post(.autoQueueChange(sweepOwner: downloader))
         }
         if !outcome.correctedMedia.isEmpty {
             await downloader?.replaceCorrectedMedia(outcome.correctedMedia)
@@ -778,9 +796,7 @@ extension SubscriptionRepository {
         if downloader != nil, !outcome.newEpisodeIDs.isEmpty {
             await autoDownloadRecent(episodeIDsPerPodcast: [outcome.newEpisodeIDs])
         }
-        // Refresh-time auto-queue enqueues on a background context (no
-        // .earshotQueueDidChange), so trigger the queued-download sweep here on the
-        // main actor, where the downloader lives. No-op unless the setting is on.
+        // Preserve the single-show sweep even when no new episode was found.
         await downloader?.downloadQueuedIfEnabled()
         return outcome
     }
@@ -907,10 +923,7 @@ extension SubscriptionRepository {
                 // change forces a full Inbox reload at every such checkpoint.
                 let hasNewAutoQueueEpisodes = checkpoint.contains { $0.outcome.didAutoQueue }
                 if hasNewAutoQueueEpisodes {
-                    NotificationCenter.default.post(
-                        name: .earshotQueueDidChange,
-                        object: nil
-                    )
+                    NotificationCenter.default.post(.autoQueueChange(sweepOwner: self.downloader))
                 }
                 await self.autoDownloadRecent(
                     episodeIDsPerPodcast: newEpisodeIDGroups
