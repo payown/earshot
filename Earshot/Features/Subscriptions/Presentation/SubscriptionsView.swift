@@ -1068,9 +1068,26 @@ enum LibraryUnplayedCounts {
             let context = ModelContext(container)
             context.autosaveEnabled = false
             var counts: [PersistentIdentifier: Int] = [:]
+            // SwiftData on iOS 26.0 rejects the guarded relationship predicate.
+            // Only try it on verified runtimes. Fall back once per pass if the
+            // store rejects it, never treating an error as a confirmed zero.
+            var useDirectComparison = false
+            if #available(iOS 27.2, *) { useDirectComparison = true }
             for id in podcastIDs {
                 try Task.checkCancellation()
-                // Matches the existing Unplayed total on the podcast screen.
+                // Optional chaining here scaled with every episode per show.
+                // Guard orphans in the predicate, then compare the ID directly.
+                if useDirectComparison {
+                    let direct = FetchDescriptor<Episode>(predicate: #Predicate {
+                        $0.podcast != nil && $0.podcast!.persistentModelID == id && $0.playedAt == nil
+                    })
+                    if let count = try? context.fetchCount(direct) {
+                        counts[id] = count
+                        continue
+                    }
+                    try Task.checkCancellation()
+                    useDirectComparison = false
+                }
                 let descriptor = FetchDescriptor<Episode>(predicate: #Predicate {
                     $0.podcast?.persistentModelID == id && $0.playedAt == nil
                 })
