@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2 (362)] - 2026-12-24
+
+[TestFlight checklist](docs/testing/362-tester-notes.md) and [release verification](docs/testing/release-362.md).
+
 ### Changed
 
 - Library counts unplayed episodes more efficiently in large libraries on iOS 27.2 and later. Shows stay visible until a zero count is confirmed when Hide caught-up podcasts is on.
