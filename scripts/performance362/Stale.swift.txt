@@ -1,0 +1,85 @@
+
+// Only compiled in the disposable probe. The blocked continuation deliberately
+// ignores cancellation so an obsolete, nonempty result actually reaches the guard.
+@MainActor
+private enum BlockedCount {
+    enum Phase { case idle, checkpoint, capture, waitingForZero, replacingFocus, releasing, restoring, done }
+    static var phase = Phase.idle
+    static var blocked: CheckedContinuation<Void, Never>?
+    static var enabled: Bool { CommandLine.arguments.contains("-stale") }
+}
+
+extension SubscriptionsView {
+    private func exerciseFocus(_ id: PersistentIdentifier?) {
+        guard BlockedCount.enabled, let id, let first = sortedPodcasts.first else { return }
+        if BlockedCount.phase == .idle && id == first.persistentModelID && unplayedCounts[id] == 1 {
+            precondition(settings.hideCaughtUpPodcasts)
+            BlockedCount.phase = .checkpoint
+            let revision = countRevision
+            let episode = staleFixtureEpisode()
+            episode.positionSeconds = 20
+            try! context.save()
+            postEpisodeUserStateChanges([episode])
+            DispatchQueue.main.async {
+                precondition(countRevision == revision)
+                Audit.mark("positionIgnored")
+                BlockedCount.phase = .capture
+                countRevision += 1
+            }
+        }
+        if BlockedCount.phase == .replacingFocus && id == sortedPodcasts[1].persistentModelID {
+            precondition(!visiblePodcasts.contains(where: { $0 == first }))
+            Audit.mark("replacementFocus")
+            BlockedCount.phase = .releasing
+            BlockedCount.blocked!.resume()
+            BlockedCount.blocked = nil
+        }
+    }
+
+    private func staleFixtureEpisode() -> Episode {
+        try! context.fetch(FetchDescriptor<Episode>(predicate: #Predicate { $0.guid == "0-0" })).first!
+    }
+
+    private func blockSnapshot(_ counts: [PersistentIdentifier: Int]) async {
+        guard BlockedCount.enabled, let first = sortedPodcasts.first else { return }
+        let target = first.persistentModelID
+        switch BlockedCount.phase {
+        case .capture:
+            precondition(focusedRowID == target && counts[target] == 1)
+            await withCheckedContinuation { continuation in
+                BlockedCount.blocked = continuation
+                BlockedCount.phase = .waitingForZero
+                Audit.mark("heldOne")
+                precondition(InboxRepository(context: context).markPlayed(staleFixtureEpisode()))
+            }
+            precondition(Task.isCancelled)
+            Audit.mark("releasedOne")
+        case .waitingForZero:
+            precondition(counts[target] == 0 && unplayedCounts[target] == 1)
+            precondition(visiblePodcasts.contains(where: { $0 == first }) && focusedRowID == target)
+            Audit.mark("confirmedZero")
+            BlockedCount.phase = .replacingFocus
+        case .restoring:
+            precondition(counts[target] == 1)
+            BlockedCount.phase = .done
+            Audit.mark("restoredOne")
+        default: break
+        }
+    }
+
+    private func verifyRejectedSnapshot() {
+        guard BlockedCount.enabled && BlockedCount.phase == .releasing else { return }
+        let target = sortedPodcasts[0].persistentModelID
+        precondition(unplayedCounts[target] == 0 && !visiblePodcasts.contains(where: { $0.persistentModelID == target }))
+        Audit.mark("staleRejected")
+        BlockedCount.phase = .restoring
+        // Leave a window for the external UI assertion. Ordering above uses
+        // explicit gates, never the passage of time to decide which result wins.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            let episode = staleFixtureEpisode()
+            episode.isPlayed = false
+            try! context.save()
+            postEpisodeUserStateChanges([episode], playedChangedExplicitly: true)
+        }
+    }
+}

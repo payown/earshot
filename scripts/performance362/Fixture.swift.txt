@@ -1,0 +1,68 @@
+
+import UIKit
+final class Audit: @unchecked Sendable {
+    static let shared = Audit()
+    let lock = NSLock()
+    let file: FileHandle?
+    init() {
+        let path = URL.documentsDirectory.appending(path: "entry362.log")
+        if !FileManager.default.fileExists(atPath:path.path) { FileManager.default.createFile(atPath:path.path,contents:nil) }
+        file = try? FileHandle(forWritingTo:path)
+        _ = try? file?.seekToEnd()
+    }
+    static func mark(_ msg:String) {
+        let t = ProcessInfo.processInfo.systemUptime * 1000
+        shared.lock.withLock { try? shared.file?.write(contentsOf:Data("\(t) \(msg)\n".utf8)) }
+    }
+
+    @MainActor static func probe() {
+        mark("launch " + (CommandLine.arguments.last ?? ""))
+        for (event,label) in [(UIAccessibility.elementFocusedNotification,"focus"),(ModelContext.didSave,"didSave"),(.earshotInboxDidChange,"broadcast"),(.earshotQueueDidChange,"queue"),(.earshotFeedRefreshActivityDidChange,"activity")] {
+            _ = NotificationCenter.default.addObserver(forName:event,object:nil,queue:nil) { _ in mark(label) }
+        }
+        Task { @MainActor in
+            var last = ProcessInfo.processInfo.systemUptime
+            while true {
+                try await Task.sleep(for:.milliseconds(20))
+                let now = ProcessInfo.processInfo.systemUptime
+                if now-last > 0.03 { mark("gap \((now-last)*1000)") }
+                last = now
+            }
+        }
+    }
+    @MainActor static func seed(
+        _ context: ModelContext,
+        high: Bool = CommandLine.arguments.contains("-high"),
+        startProbe: Bool = true
+    ) {
+        let old = Date(timeIntervalSince1970: 1700000000)
+        let writer = ModelContext(context.container)
+        for i in 0..<(high ? 288 : 24) {
+            let p = Podcast(feedURL:"https://audit.invalid/\(i)",title:String(format:"Show %03d",i), refreshedAt:old,lastSeenPubDate:old)
+            writer.insert(p)
+            for j in 0..<(high ? 200 : 10) {
+                let url = (j%10 == 1 ? "http":"https") + "://fixture.invalid/audio/\(i)/\(j).mp3"
+                let e = Episode(guid:"\(i)-\(j)", title:"Audio \(i) \(j)", audioURL:url, episodeDescription:String(repeating:"A",count:384), pubDate:old.addingTimeInterval(-Double(j)), inboxDismissed:j>=10)
+                e.podcast = p
+                writer.insert(e)
+            }
+            if i%12 == 11 {try! writer.save()}
+        }
+        let settings = AppSettingsStore(context:context)
+        settings.setBool(true,for:SettingsKey.onboardingComplete)
+        settings.setInt(0,for:SettingsKey.autoDownloadCount)
+        settings.setBool(false,for:SettingsKey.autoDownloadQueued)
+        settings.setLaunchScreen(.inbox)
+        try! context.save()
+        guard startProbe else { return }
+        probe()
+        mark("seed \(high)")
+    }
+    static func container() -> ModelContainer {
+        let base = URL.temporaryDirectory.appending(path:UUID().uuidString)
+        try! FileManager.default.createDirectory(at:base,withIntermediateDirectories:true)
+        let a = ModelConfiguration("FutureMirrored",schema:Schema(EarshotSchemaV14.mirroredModels),url:base.appending(path:"a.store"),cloudKitDatabase:.none)
+        let b = ModelConfiguration("DeviceLocal",schema:Schema(EarshotSchemaV14.localModels),url:base.appending(path:"b.store"),cloudKitDatabase:.none)
+        return try! ModelContainer(for:Schema(versionedSchema:EarshotSchemaV14.self),configurations:a,b)
+    }
+}

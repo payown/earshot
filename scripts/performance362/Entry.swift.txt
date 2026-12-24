@@ -1,0 +1,70 @@
+
+extension EarshotUITests {
+    func testLibraryAndInboxEntries() {
+        for high in [false, true] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "settings",
+                                   "-previewPagingTest", high ? "-high" : "-small"]
+            app.launch()
+            let tabs = app.tabBars.buttons
+            XCTAssertTrue(tabs["Library"].waitForExistence(timeout: 140))
+            sleep(2)
+            for _ in 1...3 {
+                tabs["Library"].tap()
+                let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show 000'")).firstMatch
+                XCTAssertTrue(first.waitForExistence(timeout: 12))
+                XCTAssertTrue(first.isHittable)
+                let counted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@",
+                    high ? "Show 000, 200 unplayed" : "Show 000, 10 unplayed")).firstMatch
+                XCTAssertTrue(counted.waitForExistence(timeout: 12))
+                sleep(high ? 5 : 1)
+                tabs["Settings"].tap()
+                sleep(1)
+                tabs["Inbox"].tap()
+                XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Audio '"))
+                    .firstMatch.waitForExistence(timeout: 12))
+                sleep(1)
+                tabs["Settings"].tap()
+                sleep(1)
+            }
+            if high {
+                tabs["Library"].tap()
+                app.buttons["Discover podcasts"].firstMatch.tap()
+                app.buttons["Browse categories"].firstMatch.tap()
+                app.buttons["Fiction"].firstMatch.tap()
+                app.buttons["Top Fiction shows"].firstMatch.tap()
+                let more = app.buttons["Load 25 more results"].firstMatch
+                for _ in 1...3 {
+                    for _ in 0..<15 where !more.isHittable { app.swipeUp() }
+                    guard more.isHittable else { XCTFail("Missing next page"); return }
+                    more.tap()
+                }
+                let end = app.staticTexts["All available results loaded"].firstMatch
+                for _ in 0..<15 where !end.exists { app.swipeUp() }
+                XCTAssertTrue(end.exists)
+            }
+            app.terminate()
+        }
+    }
+}
+
+extension EarshotUITests {
+    func testBlockedNonemptyLibraryCount() throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-stale"]
+        app.launch()
+        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show 000, 1 unplayed episode'")).firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 25))
+        let service = XCUIDevice.shared.voiceOverService
+        try service.enable()
+        defer { try? service.disable() }
+        for _ in 0..<18 {
+            let label = try service.moveForward().utterance
+            if label.contains("Show 000") { break }
+        }
+        XCTAssertTrue(show.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show 001'")).firstMatch.exists)
+        XCTAssertTrue(show.waitForExistence(timeout: 10))
+    }
+}

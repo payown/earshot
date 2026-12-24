@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Library counts unplayed episodes more efficiently in large libraries on iOS 27.2 and later. Shows stay visible until a zero count is confirmed when Hide caught-up podcasts is on.
+- Inbox reuses the episode checks already performed for each global or folder snapshot.
+- Refresh avoids a second scan of the same Queue for automatic downloads. Existing Wi-Fi and download preferences still apply.
+
 - Quick Actions now calls its reversible setting “Mark as Played / Unplayed.” The offline Help guide explains how to find the existing Mark as unplayed action for an episode and for selected episodes. Episode-row actions and double-tap behavior are unchanged.
 - Podcast episode rows in Library and Library Search now show one placement badge: Now Playing, Queued, or In Inbox, in that order. VoiceOver speaks the same status before the episode title while keeping the existing played and download details.
 - Auto-queue count-cap eviction and catalog Queue removal now keep a completed episode Played when removing its Queue item, so it does not return to the Unplayed filter.
