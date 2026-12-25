@@ -1075,6 +1075,18 @@ final class SubscriptionRepositoryTests: XCTestCase {
 
     // MARK: Auto-queue on refresh
 
+    private func queueChangesDuringRefresh(
+        _ repo: SubscriptionRepository, trigger: FeedRefreshTrigger
+    ) async -> Int {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(
+            forName: .earshotQueueDidChange, object: nil, queue: nil
+        ) { _ in count.withLock { $0 += 1 } }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        _ = await repo.refreshAllReport(trigger: trigger)
+        return count.withLock { $0 }
+    }
+
     func testManualLibraryRefreshTriggersAutoQueueNewEpisodes() async throws {
         for trigger in [FeedRefreshTrigger.manualToolbar, .manualPullToRefresh] {
             let ctx = TestStore.freshContext()
@@ -1094,7 +1106,8 @@ final class SubscriptionRepositoryTests: XCTestCase {
                 downloader: downloader
             )
 
-            _ = await repo.refreshAllReport(trigger: trigger)
+            let changes = await queueChangesDuringRefresh(repo, trigger: trigger)
+            XCTAssertEqual(changes, 1)
 
             let refreshed = try XCTUnwrap(
                 ctx.fetch(FetchDescriptor<Episode>()).first
@@ -1118,12 +1131,15 @@ final class SubscriptionRepositoryTests: XCTestCase {
             )
             ctx.insert(podcast)
             try ctx.save()
+            let downloader = FakeDownloader()
             let repo = makeManualLibraryRefreshRepository(
                 context: ctx,
-                feed: FakeFeedFetcher(feed([episode("new", d2)]))
+                feed: FakeFeedFetcher(feed([episode("new", d2)])),
+                downloader: downloader
             )
 
-            _ = await repo.refreshAllReport(trigger: trigger)
+            let changes = await queueChangesDuringRefresh(repo, trigger: trigger)
+            XCTAssertEqual(changes, 0)
 
             let refreshed = try XCTUnwrap(
                 ctx.fetch(FetchDescriptor<Episode>()).first
@@ -1131,6 +1147,7 @@ final class SubscriptionRepositoryTests: XCTestCase {
             XCTAssertEqual(refreshed.status, .newEpisode)
             XCTAssertFalse(refreshed.inboxDismissed)
             XCTAssertNil(refreshed.queueItem)
+            XCTAssertEqual(downloader.queuedDownloadSweeps, 0)
         }
     }
 

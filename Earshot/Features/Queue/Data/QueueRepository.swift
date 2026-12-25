@@ -678,16 +678,9 @@ final class QueueRepository {
     /// when the episode genuinely finished playing.
     @discardableResult
     func cancelFromQueue(_ episode: Episode, keepDownload: Bool = false) -> Bool {
-        remove(episode) {
+        remove(episode, keepDownload: keepDownload) {
             if !$0.isPlayed { $0.status = .newEpisode }
             $0.inboxDismissed = true
-            // Reuse the existing opt-in download cleanup rule. A deliberate
-            // queue removal means the listener is done with this episode just
-            // as surely as marking it played, but it still must not count as a
-            // completed listen.
-            if !keepDownload {
-                DownloadCleanup.removeDownloadAfterPlayedIfEnabled($0, in: self.context)
-            }
         }
     }
 
@@ -759,14 +752,11 @@ final class QueueRepository {
             mutableEpisode.isPlayed = true
             mutableEpisode.inboxDismissed = true
             if resetPositionForCompletion { mutableEpisode.positionSeconds = 0 }
-            // Auto-delete the download once played, when the user opted in. In
-            // the same save as the played flip so the file and state clear atomically.
-            DownloadCleanup.removeDownloadAfterPlayedIfEnabled(mutableEpisode, in: self.context)
         }
         let saved: Bool
         if queuedEpisode != nil, keepingQueueMembership {
             mutate(episodeToMark)
-            saved = save()
+            saved = save(removingDownloads: [episodeToMark])
         } else if queuedEpisode != nil {
             saved = remove(episodeToMark, mutate)
         } else {
@@ -774,7 +764,7 @@ final class QueueRepository {
             // the episode. Marking played is still a valid episode mutation; only
             // queue removal is conditional.
             mutate(episodeToMark)
-            saved = save(notifyQueueChange: false)
+            saved = save(notifyQueueChange: false, removingDownloads: [episodeToMark])
         }
         guard saved else { return false }
         postEpisodeUserStateChanges([episodeToMark], playedChangedExplicitly: true)
@@ -796,8 +786,6 @@ final class QueueRepository {
     func clear() -> Bool {
         let items = orderedItems()
         let episodes = items.compactMap(\.episode)
-        let shouldDeleteDownloads = DownloadCleanup.deleteAfterPlayedEnabled(context)
-        let ownership = shouldDeleteDownloads ? DownloadCleanup.bulkOwnership(for: episodes, in: context) : nil
         var stagedFollowedRemoval = false
         for item in items {
             if let episode = item.episode {
@@ -808,16 +796,13 @@ final class QueueRepository {
                 ) || stagedFollowedRemoval
                 if !episode.isPlayed { episode.isPlayed = false }
                 episode.inboxDismissed = true
-                if shouldDeleteDownloads {
-                    DownloadCleanup.removeDownloadFileAndState(episode, in: context, ownership: ownership)
-                }
             }
             context.delete(item)
         }
         if stagedFollowedRemoval {
             PendingCloudQueueMutation.stageOrdering(in: context)
         }
-        guard save() else { return false }
+        guard save(removingDownloads: episodes) else { return false }
         postEpisodeUserStateChanges(episodes, playedChangedExplicitly: true)
         return true
     }
@@ -1289,7 +1274,7 @@ final class QueueRepository {
     }
 
     @discardableResult
-    private func remove(_ episode: Episode, _ mutate: (Episode) -> Void) -> Bool {
+    private func remove(_ episode: Episode, keepDownload: Bool = false, _ mutate: (Episode) -> Void) -> Bool {
         var items = orderedItems()
         guard let item = items.first(where: {
             $0.episode?.persistentModelID == episode.persistentModelID
@@ -1304,7 +1289,7 @@ final class QueueRepository {
         items.removeAll { $0.persistentModelID == item.persistentModelID }
         context.delete(item)
         mutate(canonicalEpisode)
-        return compact(items)
+        return compact(items, removingDownloads: keepDownload ? [] : [canonicalEpisode])
     }
 
     /// Applies a ``QueueLogic`` ordering op (keyed on queue-item ids) and
@@ -1363,18 +1348,20 @@ final class QueueRepository {
 
     /// Assigns dense positions `0..<N` over `ordered` and saves.
     @discardableResult
-    private func compact(_ ordered: [QueueItem]) -> Bool {
+    private func compact(_ ordered: [QueueItem], removingDownloads: [Episode] = []) -> Bool {
         for (index, item) in ordered.enumerated() where item.position != index {
             item.position = index
         }
-        return save()
+        return save(removingDownloads: removingDownloads)
     }
 
     @discardableResult
-    private func save(notifyQueueChange: Bool = true) -> Bool {
+    private func save(notifyQueueChange: Bool = true, removingDownloads: [Episode] = []) -> Bool {
         do {
+            let removal = try DownloadCleanup.Removal(removingDownloads, in: context)
             try ListeningPlacesEventJournal.stageCurrentLocalMutationsBeforeSave(in: context)
             try saveContext(context)
+            removal.committed()
             if notifyQueueChange {
                 NotificationCenter.default.post(name: .earshotQueueDidChange, object: nil)
             }

@@ -262,7 +262,7 @@ actor CloudProjectionCoordinator: ModelActor {
             || old.inboxAgeLimitHours != new.inboxAgeLimitHours
     }
 
-    private struct EpisodeKey: Hashable, Comparable, Sendable {
+    struct EpisodeKey: Hashable, Comparable, Sendable {
         let feedURL: String
         let guid: String
 
@@ -3437,6 +3437,68 @@ actor CloudProjectionCoordinator: ModelActor {
         try context.save()
     }
 
+    /// Keep episode resolution inside the same no-await transaction as the
+    /// membership decision. A fetch per podcast repeatedly scans a large catalog.
+    @MainActor
+    static func resolveQueueEpisodes(
+        _ keys: [EpisodeKey],
+        podcastByFeed: [String: Podcast],
+        fetch: (FetchDescriptor<Episode>) throws -> [Episode]
+    ) throws -> [EpisodeKey: Episode] {
+        var result: [EpisodeKey: Episode] = [:]
+        // Each key can contribute two bound values, one ID and one GUID.
+        let batchSize = 384
+        for start in stride(from: 0, to: keys.count, by: batchSize) {
+            let batch = keys[start...].prefix(batchSize)
+            let podcastIDs = Array(Set(batch.compactMap { podcastByFeed[$0.feedURL]?.persistentModelID }))
+            guard !podcastIDs.isEmpty else { continue }
+            if podcastIDs.count > 1 {
+                let guids = Array(Set(batch.map(\.guid)))
+                var descriptor = FetchDescriptor<Episode>(predicate: #Predicate {
+                    guids.contains($0.guid) && $0.podcast.flatMap { podcastIDs.contains($0.persistentModelID) } == true
+                })
+                // Common numbered GUIDs can match the cross product. Limit
+                // speculative reads and never use an incomplete result.
+                let limit = batch.count * 3 + 1
+                descriptor.fetchLimit = limit
+                let matches = try fetch(descriptor)
+                if matches.count < limit {
+                    let requested = Set(batch)
+                    var found: [EpisodeKey: Episode] = [:]
+                    var duplicate = false
+                    for episode in matches {
+                        guard let key = episodeKey(for: episode), requested.contains(key),
+                              episode.podcast === podcastByFeed[key.feedURL] else { continue }
+                        if found.updateValue(episode, forKey: key) != nil {
+                            duplicate = true
+                            break
+                        }
+                    }
+                    if !duplicate {
+                        result.merge(found) { first, _ in first }
+                        continue
+                    }
+                }
+            }
+
+            // Use the original per-show lookup for one show, excessive cross
+            // matches or ambiguous duplicates. Preserve the original winner.
+            for (feed, group) in Dictionary(grouping: batch, by: \.feedURL) {
+                guard let podcast = podcastByFeed[feed] else { continue }
+                let guids = group.map(\.guid)
+                let podcastID = podcast.persistentModelID
+                let episodes = try fetch(FetchDescriptor<Episode>(predicate: #Predicate {
+                    $0.podcast?.persistentModelID == podcastID && guids.contains($0.guid)
+                }))
+                for episode in episodes.sorted(by: episodeOrder) {
+                    let key = EpisodeKey(feedURL: feed, guid: episode.guid)
+                    if result[key] == nil { result[key] = episode }
+                }
+            }
+        }
+        return result
+    }
+
     /// Re-fetch, decide, mutate, and save without an actor suspension. This is
     /// deliberately a small application-store critical section; projection
     /// scanning and winner calculation stay on the Cloud actor.
@@ -3480,19 +3542,8 @@ actor CloudProjectionCoordinator: ModelActor {
                 podcastByFeed[feed] = podcast
             }
         }
-        let requestedByFeed = Dictionary(grouping: plan.entries.map(\.key), by: \.feedURL)
-        var episodesByKey: [EpisodeKey: Episode] = [:]
-        for (feed, keys) in requestedByFeed {
-            guard let podcast = podcastByFeed[feed] else { continue }
-            let guids = keys.map(\.guid)
-            let podcastID = podcast.persistentModelID
-            let episodes = try context.fetch(FetchDescriptor<Episode>(predicate: #Predicate {
-                $0.podcast?.persistentModelID == podcastID && guids.contains($0.guid)
-            }))
-            for episode in episodes.sorted(by: episodeOrder) {
-                let key = EpisodeKey(feedURL: feed, guid: episode.guid)
-                if episodesByKey[key] == nil { episodesByKey[key] = episode }
-            }
+        var episodesByKey = try resolveQueueEpisodes(plan.entries.map(\.key), podcastByFeed: podcastByFeed) {
+            try context.fetch($0)
         }
 
         let existing = try context.fetch(FetchDescriptor<QueueItem>(

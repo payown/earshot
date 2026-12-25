@@ -76,6 +76,26 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- The ferry captain’s granddaughter keeps a count on a clipboard. She
+  counts her granddad too. Kashe pauses after 58 seconds (Chapter 138,
+  build 351).
+
+- Kashe hears the ferry captain’s granddaughter at the end of the interview.
+  Renata points her to the next episode, which runs 48 minutes
+  (Chapter 137, internal build 350).
+
+- Kashe mistakes two knocks on the piano podcast for someone at her door.
+  She sends Renata the clip, and Renata goes downstairs to answer it
+  (Chapter 136, build 349).
+
+- Renata sends Kashe a list of 83 podcasts. Kashe picks two about ferries
+  and one about a woman who repairs pianos out of a van. Renata listens to
+  four shows about tuning pianos (Chapter 135, build 348).
+
+- Kashe listens to the opening seven seconds of an interview about a ferry
+  and its supper bell before a client visit. Renata recommended the episode
+  (Chapter 134, build 347).
+
 - Kashe opens a podcast from its folder, then returns to that row; a stale Inbox
   selection cannot mark a show Played after it leaves the chosen scope
   (Chapter 131).
@@ -4242,3 +4262,201 @@ What to try first:
 Kashe's story:
 
 Kashe opened a long-running show from Fiction. Its first episodes appeared without making her wait for the whole archive to become a list. She went back, returned to the show, and asked for more episodes when she was ready. The place she had come from was still close at hand.
+
+---
+
+Chapter 134 - The last word, build 347
+
+What to try first
+
+1. Update Earshot in place to 1.3.2 (347). Keep your library and downloads. With VoiceOver on and Larger Text at its largest setting, open a podcast you follow in Library. Pick one with a long description. From the description, flick right past “Read full description” and the episode controls. Can you reach the first two episodes without a three-finger swipe?
+
+2. In Library, open Discover Podcasts, then Browse Categories. Open a chart and pick a show you don’t follow. Try the same right flicks. If you hear “vertical scroll bar,” please tell us which screen you were on and what VoiceOver said just before it.
+
+3. Long descriptions now show a three-line preview at accessibility text sizes. VoiceOver should still read the whole description in one stop. Try “Read full description,” then Done. Where does focus land? If you use the mini-player, check that flicking left from it still takes you back into Discover. Please put your text size back where you like it afterward.
+
+Kashe’s story
+
+“Did you listen to the one about the ferry?” Renata asked.
+
+“I’m getting there.”
+
+“It’s eleven minutes.”
+
+“I know. I’ve been reading about the boat.”
+
+The last line of the description said the ferry captain’s daughter still had the bell. Kashe had a minute before her next visit. She flicked past the description, found the first episode and pressed Play.
+
+Two sharp rings. Then a woman said, “Dad used to do that to get us in for supper.”
+
+Kashe paused it and sent Renata a message.
+
+“You left out the best part.”
+
+“You’ve heard six seconds.”
+
+“Seven.”
+
+---
+
+Chapter 135 - The short list, build 348
+
+What to try first
+
+Update Earshot in place to 1.3.2 (348).
+
+1. Choose podcasts before importing. In Library, open Discover Podcasts, then Import OPML file. Pick a file. You should start with zero selected and Import disabled. Try Select All, then Deselect All. Select one show, search for another and try Select Matching. Clear the search. Did the first show stay selected?
+
+Try Cancel first. Nothing should be added. Open the file again, choose a few shows and use the Import button with the count. Check that only those shows and their folders were added. If you use VoiceOver, can you tell which rows are selected?
+
+2. Review a feed address. Use a public show you don’t mind removing. Please leave private feeds out of this test. In its podcast settings, choose Find New Address. Check a public replacement or choose Keep Old Address. A suggestion needs your approval. If you approve one, refresh the show, check its folder and saved place, then use Find New Address, Undo address update, Restore address. Automatic searches are off by default. You can turn them on in Settings, Feed Refresh. Unavailable shows awaiting a decision appear under Needs Review in Library.
+
+3. Check where focus returns. With VoiceOver on and Larger Text at its largest setting, open a followed show with a long description. Choose Read full description, then Done. You should be back on Read full description. Flick right to the episode controls and the first two episodes. Try it again on a show in Discover Podcasts, Browse Categories, then a chart. Please tell us what you hear when the description closes.
+
+Kashe’s story
+
+Renata sent over the list she’d promised.
+
+“You said you’d send me a couple of shows.”
+
+“There are a couple in there you’ll like.”
+
+Kashe opened the file. Eighty-three.
+
+She typed ferry into the search field and picked two. Then she looked for the show Renata had mentioned about a woman who repaired pianos out of the back of a van.
+
+The button said “Import 3.”
+
+She was halfway through tying her shoe when she thought of something. She went back and searched for piano again.
+
+“Renata, how many shows do you listen to about tuning pianos?”
+
+“Four.”
+
+“You don’t have a piano.”
+
+“Neither does the woman in the van.”
+
+---
+
+Chapter 136 - The second knock, build 349
+
+What to try first
+
+Update Earshot in place to 1.3.2 (349). Keep your library and iCloud settings as they are. This build reduces work when Earshot checks your Queue and refreshes shows. We’d like to know how VoiceOver feels on your phone.
+
+1. With VoiceOver on, open Queue when the library isn’t refreshing. Notice the first few episodes and your place in one you’ve started. Flick right through several rows, then left through the same ones. Does each flick get a prompt response?
+
+2. In Library, double-tap Refresh library. Go straight back to Queue. Repeat those flicks while it’s refreshing and again just after it finishes. If it finishes quickly, tell us that too. Try moving through Library as well. Do the words come one at a time or all at once after a pause?
+
+3. Check the order of the episodes you started with and your saved place. If you already use Earshot on a second device, compare after it syncs. No need to rearrange, remove or mark anything played.
+
+4. For comparison, go to Library, Discover podcasts, Browse categories, Fiction, Top Fiction shows. Notice the wait for the first shows separately from the next flick. If available, double-tap Load 25 more results, then flick left into the added shows. Switch to another app and back, then flick right. How quickly does it respond? This build has no Discover-specific change.
+
+If you hit a pause, please tell us the screen, the last thing VoiceOver said, what you tried next and roughly how long it took. Did focus move somewhere unexpected? Was a refresh running?
+
+Kashe’s story
+
+The piano tuner knocked twice.
+
+Kashe took out an earbud and opened the door.
+
+Nobody.
+
+She put the earbud back in.
+
+“Now listen to what happens when I put my hand on the lid.”
+
+Two more knocks.
+
+Kashe backed up fifteen seconds. Same two knocks, same distance down the hall.
+
+She sent Renata the episode and the time to start it.
+
+A minute later her phone rang.
+
+“Did you get up?” Kashe asked.
+
+“I went downstairs.”
+
+---
+
+Chapter 137 - One more stop, build 350
+
+What to try first
+
+This internal build is for checking Inbox responsiveness during a library refresh. If you’re still on 349, try these steps there first. Then update in place to 1.3.2 (350). Keep your library, filters and iCloud settings as they are.
+
+1. With VoiceOver on, open Inbox when no refresh is running. Note the Inbox count, the first few episodes in Queue and your playback position. Flick right through several Inbox rows and back again.
+
+2. In Library, double-tap Refresh library. Go straight to Inbox. On a large library, keep flicking right and left as new episodes arrive. Try the same rows again just after the refresh finishes. Does each flick speak promptly? Do you hear a pause followed by several items at once?
+
+3. Check the Inbox count against the new arrivals for your current filter. Check it again after leaving Inbox and coming back. Shows you already have set to auto-queue should still add episodes as usual. The order of the episodes already in Queue should stay the same. Playing audio should continue and paused audio should stay paused at the same place.
+
+If you notice a delay, please tell us the build, roughly how long it lasted, whether new episodes arrived and what VoiceOver said before and after. If the refresh finished before you got to Inbox, that’s useful to know too.
+
+Kashe’s story
+
+At the end of the ferry interview the man said he had one more stop to make.
+
+Kashe heard a gate swing open, a dog bark twice and a very small voice say, “You’re late.”
+
+Then the credits started.
+
+She sent Renata a message.
+
+“Who was waiting for him?”
+
+“His granddaughter. There’s another episode.”
+
+Kashe found it in her Inbox. Forty-eight minutes.
+
+She had nine before her next visit.
+
+She put the phone in her pocket and got out of the car.
+
+Eight minutes later she took it back out.
+
+Just the first minute.
+
+---
+
+Chapter 138 - The first minute, build 351
+
+What to try first
+
+Update in place to Earshot 1.3.2 (351). Keep your library and iCloud settings as they are. This build includes the Inbox speed change from 350 and three stability fixes.
+
+1. Open Inbox with VoiceOver on. Flick through a few episodes and back. In Library, double-tap Refresh library and try Inbox again as episodes arrive. Check the order in Queue and your saved playback position afterward.
+
+2. If you have two shows with the same name, try moving forward and backward by heading in Queue grouped by podcast. Do you land on both shows in both directions? In Library, open a show and listen to an unplayed episode with a known length. Compare that same row in Queue. Tell us which screen you used, your iOS version and exactly what VoiceOver spoke.
+
+3. The fixes cover unfollowing during a feed check, keeping audio when a removal can’t be saved, and avoiding guesses when two episodes could match during feed repair. If you use these features, please check that your saved place, bookmarks and downloads still belong to the right episode. No need to unfollow a favorite, delete a download or move a feed to test this.
+
+Kashe’s story
+
+The little girl had a clipboard.
+
+Kashe knew because every few seconds she could hear the clip snap shut.
+
+“How many people were on the ferry today?” the interviewer asked.
+
+“Twenty-three.”
+
+“Your granddad told me twenty-two.”
+
+“He never counts himself.”
+
+The clip snapped again.
+
+Kashe paused the episode and went inside for her next visit.
+
+When she came back out, Renata had left a message.
+
+“How far did you get?”
+
+Kashe checked.
+
+“Fifty-eight seconds.”
+
+“Are you feeling all right?”

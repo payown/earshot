@@ -361,32 +361,27 @@ final class InboxRepository {
     }
 
     /// Hides every current inbox episode.
-    func clearInbox() {
+    @discardableResult
+    func clearInbox() -> Bool {
         clearInbox(inboxEpisodes())
     }
 
     /// Hides exactly `episodes`, used by a folder-filtered Inbox so "Clear
     /// inbox" never dismisses episodes outside the visible scope (#763).
-    func clearInbox(_ episodes: [Episode]) {
-        let shouldDeleteDownloads = DownloadCleanup.deleteAfterPlayedEnabled(context)
-        let ownership = shouldDeleteDownloads ? DownloadCleanup.bulkOwnership(for: episodes, in: context) : nil
-        for episode in episodes {
-            episode.inboxDismissed = true
-            if shouldDeleteDownloads {
-                DownloadCleanup.removeDownloadFileAndState(episode, in: context, ownership: ownership)
-            }
-        }
-        save(changedEpisodes: episodes, inboxDismissedChangedExplicitly: true)
+    @discardableResult
+    func clearInbox(_ episodes: [Episode]) -> Bool {
+        for episode in episodes { episode.inboxDismissed = true }
+        return save(changedEpisodes: episodes, inboxDismissedChangedExplicitly: true, removingDownloads: true)
     }
 
     /// Removes one episode from Inbox without changing played state. This is an
     /// explicit user-authored dismissal, so it receives its own projection clock
     /// and remains independent from played-state synchronization (#824).
-    func dismiss(_ episode: Episode) {
-        guard !episode.inboxDismissed else { return }
+    @discardableResult
+    func dismiss(_ episode: Episode) -> Bool {
+        guard !episode.inboxDismissed else { return false }
         episode.inboxDismissed = true
-        DownloadCleanup.removeDownloadAfterPlayedIfEnabled(episode, in: context)
-        save(changedEpisodes: [episode], inboxDismissedChangedExplicitly: true)
+        return save(changedEpisodes: [episode], inboxDismissedChangedExplicitly: true, removingDownloads: true)
     }
 
     /// Marks `episode` played and dismisses it from the inbox durably (#546).
@@ -528,18 +523,21 @@ final class InboxRepository {
     private func save(
         changedEpisodes: [Episode] = [],
         playedChangedExplicitly: Bool = false,
-        inboxDismissedChangedExplicitly: Bool = false
+        inboxDismissedChangedExplicitly: Bool = false,
+        removingDownloads: Bool = false
     ) -> Bool {
         guard context.hasChanges else { return false }
         if playedChangedExplicitly {
             PendingCloudPlayedMutation.stage(changedEpisodes, in: context)
         }
         do {
+            let removal = try DownloadCleanup.Removal(removingDownloads ? changedEpisodes : [], in: context)
             try ListeningPlacesEventJournal.stageCurrentLocalMutationsBeforeSave(in: context)
             #if DEBUG
             try beforeSave?()
             #endif
             try context.save()
+            removal.committed()
             // Inbox membership changed (dismiss / clear / caps) — refresh the
             // tab badge without it having to poll on every save (#736).
             NotificationCenter.default.post(name: .earshotInboxDidChange, object: nil)

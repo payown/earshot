@@ -308,7 +308,10 @@ final class PlayerService {
     @ObservationIgnored private var mediaResolutionGeneration = 0
     @ObservationIgnored private var pendingCleartextPlaybackAction: (() -> Void)?
     @ObservationIgnored private var pendingCleartextApprovalKey: String?
-    @ObservationIgnored private var currentPlaybackURL: URL?
+    @ObservationIgnored private var playbackLease: DownloadCleanup.PlaybackLease?
+    @ObservationIgnored private var currentPlaybackURL: URL? {
+        didSet { playbackLease = DownloadCleanup.PlaybackLease(url: currentPlaybackURL) }
+    }
     @ObservationIgnored private var currentMediaResolutionComplete = true
 
     /// Non-nil only after the HTTPS probe proved that the selected episode must

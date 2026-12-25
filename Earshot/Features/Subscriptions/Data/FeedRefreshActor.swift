@@ -767,35 +767,55 @@ actor FeedRefreshActor {
         return report
     }
 
+    private var invalidatedSubscription: PersistentIdentifier?
+
+    // Called on this same executor before background deletion. It drains any
+    // synchronous apply already running, without waiting for the network.
+    func invalidateSingleRefresh(_ id: PersistentIdentifier) {
+        invalidatedSubscription = id
+    }
+
     /// Refreshes a single podcast (resolved by feed URL) on the background context.
     /// Used by the single-feed call site (`EpisodeListView`) so its writes also
     /// stay off the main actor. Returns nil if the URL no longer resolves.
     func refreshOne(
-        feedURL: String, feed: FeedFetching, autoQueueEnabled: Bool
+        feedURL: String, feed: FeedFetching, autoQueueEnabled: Bool,
+        expectedID: PersistentIdentifier? = nil
     ) async throws -> RefreshOutcome? {
         let canonical = FeedURLIdentity.canonical(feedURL)
-        guard let podcast = try PodcastIdentityService(context: modelContext)
-            .existingFollowed(feedURL: canonical)
-        else { return nil }
-        var record = FeedRepair.get(canonical, in: modelContext)
+        let container = modelContext.container
+        // Carry only identity across the fetch. The actor's context may still
+        // have a registered fault for a row deleted by another context.
+        guard let id = try PodcastIdentityService(context: ModelContext(container))
+            .existingFollowed(feedURL: canonical)?.persistentModelID,
+              expectedID == nil || expectedID == id else { return nil }
+        var record = FeedRepair.get(canonical, in: ModelContext(container))
+        func currentSubscription() throws -> Podcast? {
+            guard invalidatedSubscription != id else { return nil }
+            let reader = ModelContext(container)
+            guard try PodcastIdentityService(context: reader)
+                .existingFollowed(feedURL: canonical)?.persistentModelID == id else { return nil }
+            guard record == FeedRepair.get(canonical, in: reader) else { throw FeedRepair.Problem.changed }
+            guard let current = try PodcastIdentityService(context: modelContext)
+                .existingFollowed(feedURL: canonical), current.persistentModelID == id else { return nil }
+            return current
+        }
         let parsed: ParsedFeed
         do {
             parsed = record.mapped(try await feed.fetch(record.destination ?? canonical))
         } catch {
-            if !Task.isCancelled, record == FeedRepair.get(canonical, in: ModelContext(modelContext.container)) {
-                let previous = record
-                record.failed(FeedRepair.permanent(error))
-                if previous != record {
-                    try record.stage(canonical, in: modelContext)
-                    try saveIfNeeded()
-                }
+            try Task.checkCancellation()
+            guard try currentSubscription() != nil else { return nil }
+            let previous = record
+            record.failed(FeedRepair.permanent(error))
+            if previous != record {
+                try record.stage(canonical, in: modelContext)
+                try saveIfNeeded()
             }
             throw error
         }
         try Task.checkCancellation()
-        guard record == FeedRepair.get(canonical, in: ModelContext(modelContext.container)) else {
-            throw FeedRepair.Problem.changed
-        }
+        guard let podcast = try currentSubscription() else { return nil }
         do {
             if record.pending || record.failures > 0 || (parsed.podcastGUID != nil && record.podcastGUID != parsed.podcastGUID) {
                 record.recovered()
@@ -1963,7 +1983,12 @@ actor FeedRefreshActor {
 
         // Advance the mark to the newest non-future pub date; never retreat, never
         // to a future date (#296).
-        podcast.lastSeenPubDate = max(mark, Self.latestNonFuturePubDate(parsedEpisodes, now: now) ?? mark)
+        let nextMark = max(mark, Self.latestNonFuturePubDate(parsedEpisodes, now: now) ?? mark)
+        // SwiftData reports even an equal assignment as a Podcast update,
+        // causing Library and Discover rows to rebuild during refresh.
+        if podcast.lastSeenPubDate != nextMark {
+            podcast.lastSeenPubDate = nextMark
+        }
         LocalStateStore.setRefreshedAt(now, on: podcast, in: modelContext)
 
         // Enroll auto-queue episodes on this same background context, replicating
@@ -1996,6 +2021,7 @@ actor FeedRefreshActor {
                 added: added,
                 wasBackfill: false,
                 newestNewEpisodeGUID: newestNewGUID,
+                didAutoQueue: !autoQueued.isEmpty,
                 filteredCount: filtered,
                 recoveredLocalCount: recovered,
                 rejectedAllNewCandidates: selection.rejectedAllNewCandidates,
@@ -2294,6 +2320,7 @@ actor FeedRefreshActor {
                 added: genuinelyNew.count,
                 wasBackfill: false,
                 newestNewEpisodeGUID: newestNewGUID,
+                didAutoQueue: !autoQueued.isEmpty,
                 filteredCount: filtered,
                 rejectedAllNewCandidates: selection.rejectedAllNewCandidates,
                 keptOverflowCount: selection.keptOverflowCount,

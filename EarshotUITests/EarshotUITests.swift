@@ -2799,13 +2799,33 @@ final class EarshotUITests: XCTestCase {
         try await verifyShowText(preview: true, size: .accessibilityExtraExtraExtraLarge, readFull: true)
     }
 
-    func testDiscoverDescriptionEscape() async throws {
-        try await verifyShowText(preview: true, size: .accessibilityExtraExtraExtraLarge, readFull: true, escape: true)
+    func testDiscoverDescriptionInteractiveDismissal() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshotSeed", "-screenshotScreen", "library", "-previewPagingTest", "-showTextTest",
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+        ]
+        app.launch()
+        for label in ["Discover podcasts", "Browse categories", "Arts", "Top Arts shows"] {
+            let button = app.buttons[label].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15))
+            button.tap()
+        }
+        let show = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Fixture show 0")).firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 15))
+        show.tap()
+        let opener = app.buttons["Read full description"].firstMatch
+        XCTAssertTrue(opener.waitForExistence(timeout: 10))
+        opener.tap()
+        let sheet = app.navigationBars["Podcast Description"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        sheet.swipeDown()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(opener.exists)
+        XCTAssertTrue(app.navigationBars["Fixture show 0"].exists)
     }
 
-    private func verifyShowText(
-        preview: Bool, size: UIContentSizeCategory, readFull: Bool = false, escape: Bool = false
-    ) async throws {
+    private func verifyShowText(preview: Bool, size: UIContentSizeCategory, readFull: Bool = false) async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
         let app = XCUIApplication()
         app.launchArguments = [
@@ -2855,7 +2875,7 @@ final class EarshotUITests: XCTestCase {
                 XCTAssertTrue(described && !sorted)
                 readButton = true
                 if readFull {
-                    try await verifyDescriptionSheet(app, title: title, escape: escape)
+                    try await verifyDescriptionSheet(app, title: title)
                     return
                 }
             }
@@ -2881,7 +2901,7 @@ final class EarshotUITests: XCTestCase {
     }
 
     @available(iOS 27, *)
-    private func verifyDescriptionSheet(_ app: XCUIApplication, title: String, escape: Bool) async throws {
+    private func verifyDescriptionSheet(_ app: XCUIApplication, title: String) async throws {
         app.buttons["Read full description"].firstMatch.doubleTap()
         let sheet = app.navigationBars["Podcast Description"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 5))
@@ -2892,14 +2912,10 @@ final class EarshotUITests: XCTestCase {
             speech = try XCUIDevice.shared.voiceOverService.moveForward().utterance
         }
         XCTAssertTrue(speech.contains("A quiet morning") && speech.contains("the final crossing"))
-        if escape {
-            app.typeKey(.escape, modifierFlags: [])
-        } else {
-            let done = sheet.buttons["Done"].firstMatch
-            done.tap()
-            _ = try await waitForShowSpeech { $0.contains("Done") }
-            done.doubleTap()
-        }
+        let done = sheet.buttons["Done"].firstMatch
+        done.tap()
+        _ = try await waitForShowSpeech { $0.contains("Done") }
+        done.doubleTap()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.navigationBars[title].exists)
         // The sheet used to return to Back. Wait for actual VoiceOver output
