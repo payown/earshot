@@ -426,6 +426,7 @@
 		C57AC0DA03D2CC53E03EBDDD /* ListeningPlacesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A07688208C24EDE1B1BA29 /* ListeningPlacesSettingsView.swift */; };
 		C591E706C3B3930635BA9CEE /* InboxLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB277E3AB7A3AD6A261D149A /* InboxLogic.swift */; };
 		C5C819B83A38639C57E7E45E /* TranscriptParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7810695393637C415A3723 /* TranscriptParser.swift */; };
+		C5C9AD0E35EBBF6AC64D1619 /* OPMLImportPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F714AFD7BA7763FCFF61460 /* OPMLImportPreviewView.swift */; };
 		C6B3280AFB232F881A85A4B4 /* ChapterSleepTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EAB7EEAFAFF14EF3F9DFA14 /* ChapterSleepTests.swift */; };
 		C7FFE7CA3DC6BA90BD4972C5 /* CloudKitLaunchPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5A91F9AF1812A9FFC39767E /* CloudKitLaunchPolicyTests.swift */; };
 		C84A8A8808D8727FC8DC1C5C /* PlayerControlsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CDDEEB4DCCF1EAA40AA1518 /* PlayerControlsSheet.swift */; };
@@ -748,6 +749,7 @@
 		3CB9656C4AAD696C8EC66D69 /* QueueLineupStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueLineupStoreTests.swift; sourceTree = "<group>"; };
 		3EAB7EEAFAFF14EF3F9DFA14 /* ChapterSleepTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterSleepTests.swift; sourceTree = "<group>"; };
 		3EE0353AD7783E327892666E /* EpisodeSummaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeSummaryTests.swift; sourceTree = "<group>"; };
+		3F714AFD7BA7763FCFF61460 /* OPMLImportPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPMLImportPreviewView.swift; sourceTree = "<group>"; };
 		3F77D1588A5B1A03F4A2282F /* EpisodeSelectableRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeSelectableRow.swift; sourceTree = "<group>"; };
 		3F79EA143E09B3C02D977611 /* PaywallViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallViewModel.swift; sourceTree = "<group>"; };
 		3F992A474580C7C064FBD876 /* LargeLibraryMemoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LargeLibraryMemoryTests.swift; sourceTree = "<group>"; };
@@ -2043,6 +2045,7 @@
 				3F77D1588A5B1A03F4A2282F /* EpisodeSelectableRow.swift */,
 				156FD523B84AC0CFFE5973CD /* ImportProgressView.swift */,
 				0BB5D96E01928B51EDBFF641 /* OPMLImportCoordinator.swift */,
+				3F714AFD7BA7763FCFF61460 /* OPMLImportPreviewView.swift */,
 				9F23041C02EEE7AEC54DEC93 /* OPMLImportProgress.swift */,
 				C2AFBB00F8C76C7C8D5A7BF3 /* PodcastArtwork.swift */,
 				7985A02BBF0D3D558648069D /* PodcastDescriptionView.swift */,
@@ -2935,6 +2938,7 @@
 				A3B6D7635B7E6F694708D515 /* OPMLDocument.swift in Sources */,
 				706A0AC8085899F0DDF4435E /* OPMLFileImporter.swift in Sources */,
 				49A01198A1D4C6F0A2B7EF79 /* OPMLImportCoordinator.swift in Sources */,
+				C5C9AD0E35EBBF6AC64D1619 /* OPMLImportPreviewView.swift in Sources */,
 				ACABC15BDF7B8C9532023B3C /* OPMLImportProgress.swift in Sources */,
 				4E9CD397633F77B15C362FA5 /* OPMLImportService.swift in Sources */,
 				048CB4E68DC3B4C54EF6CFE9 /* OnboardingContent.swift in Sources */,

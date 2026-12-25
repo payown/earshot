@@ -40,6 +40,8 @@ struct ParsedFeed: Sendable {
     /// deferred to the next schema window (#384). Useful offline regardless
     /// (e.g. deriving the App Store age-rating answer from a feed check).
     var explicit: Bool? = nil
+    var podcastGUID: String? = nil
+    var unavailableStatus: Int? = nil
 }
 
 /// An `XMLParser`-based RSS reader covering the standard RSS elements plus the
@@ -75,6 +77,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
     /// ``feedImage`` (itunes:image / Atom logo/icon) so it can act as a
     /// lower-priority fallback regardless of element order in the feed.
     private var channelImageURL: String?
+    private var podcastGUID: String?
     private var feedDescription: String?
     private var feedSummary: String?
     private var feedAuthor: String?
@@ -236,7 +239,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
             language: feedLanguage?.trimmed,
             category: feedCategory?.trimmed,
             episodes: episodes,
-            explicit: feedExplicit
+            explicit: feedExplicit, podcastGUID: podcastGUID
         )
     }
 
@@ -398,6 +401,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
             switch elementName {
             // <image> has its own <title>/<link> children; don't let them
             // shadow the channel's title/link when <image> comes first.
+            case "podcast:guid": if let uuid = UUID(uuidString: value) { podcastGUID = uuid.uuidString }
             case "title": if feedTitle.isEmpty, !inChannelImage { feedTitle = value }
             case "description": if feedDescription == nil { feedDescription = value }
             // Atom feed-level description / image / author.

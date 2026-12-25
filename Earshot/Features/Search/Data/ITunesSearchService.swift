@@ -15,15 +15,17 @@ struct PodcastSearchResult: Identifiable, Equatable, Hashable, Sendable {
     /// Present only when this exact result came from a non-redirected Apple
     /// directory response. It is not proof that the feed itself is public.
     let directoryResponseURL: String?
+    let appleID: Int?
 
     init(id: String, title: String, author: String?, artworkURL: String?,
-         feedURL: String, directoryResponseURL: String? = nil) {
+         feedURL: String, directoryResponseURL: String? = nil, appleID: Int? = nil) {
         self.id = id
         self.title = title
         self.author = author
         self.artworkURL = artworkURL
         self.feedURL = feedURL
         self.directoryResponseURL = directoryResponseURL
+        self.appleID = appleID
     }
 }
 
@@ -146,6 +148,7 @@ private struct ITunesResponse: Decodable {
 }
 
 private struct ITunesPodcast: Decodable {
+    let collectionId: Int?
     let collectionName: String?
     let trackName: String?
     let artistName: String?
@@ -169,7 +172,7 @@ private struct ITunesPodcast: Decodable {
             author: artistName,
             artworkURL: artworkUrl600 ?? artworkUrl100,
             feedURL: feedUrl,
-            directoryResponseURL: directoryResponseURL
+            directoryResponseURL: directoryResponseURL, appleID: collectionId
         )
     }
 }

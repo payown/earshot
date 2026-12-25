@@ -264,10 +264,6 @@ struct RootView: View {
     @Environment(EntitlementStore.self) private var entitlements
 
     @State private var showOnboarding = false
-    @State private var showOPMLPaywall = false
-    @State private var resumeImportAfterPaywall = false
-    @State private var confirmOPMLReplacement = false
-    @State private var confirmUnreadableOPMLReplacement = false
     @State private var rootServicesActivated = false
     @State private var showsFullPlayer = false
     @State private var isFocusedWindow = false
@@ -427,16 +423,11 @@ struct RootView: View {
             }
         }
         .onChange(of: isFocusedWindow) { _, active in
-            guard active else {
-                confirmOPMLReplacement = false
-                confirmUnreadableOPMLReplacement = false
-                return
-            }
+            guard active else { return }
             presentPendingFullPlayer()
             routePendingNotification()
             if rootServicesActivated {
                 handlePendingIncomingFile()
-                handlePendingOPMLState()
             }
         }
         .onChange(of: selectedTab) { _, tab in
@@ -463,43 +454,6 @@ struct RootView: View {
         .onChange(of: runtime.pendingIncomingFileURL) { _, url in
             if url != nil, rootServicesActivated, isFocusedWindow { handlePendingIncomingFile() }
         }
-        .onChange(of: opmlImportCoordinator.state) { _, _ in
-            handlePendingOPMLState()
-        }
-        .confirmationDialog(
-            "Replace pending OPML import?",
-            isPresented: $confirmOPMLReplacement,
-            titleVisibility: .visible
-        ) {
-            Button("Replace pending import", role: .destructive) {
-                Task { try? await opmlImportCoordinator.confirmReplacement() }
-            }
-            Button("Keep pending import", role: .cancel) {
-                opmlImportCoordinator.cancelReplacement()
-            }
-        } message: {
-            Text("Earshot can keep one OPML file ready to continue. Replacing it discards the currently pending file.")
-        }
-        .confirmationDialog(
-            "Can't continue the saved OPML import",
-            isPresented: $confirmUnreadableOPMLReplacement,
-            titleVisibility: .visible
-        ) {
-            Button("Import the new file") {
-                Task {
-                    do {
-                        try await opmlImportCoordinator.confirmReplacement()
-                    } catch {
-                        Announcer.announce("Earshot couldn't preserve the previous import or save the new file. Try again.", assertive: true)
-                    }
-                }
-            }
-            Button("Cancel", role: .cancel) {
-                opmlImportCoordinator.cancelReplacement()
-            }
-        } message: {
-            Text("The saved import is damaged or uses an unsupported format. Earshot will keep a protected copy of it before importing the new file.")
-        }
         // Appearance preferences (#461): theme override, accent tint, and layout
         // density, applied at the root so every tab, push, and sheet follows.
         // SettingsStore is observed, so a change in Settings → Appearance
@@ -525,8 +479,10 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { player.persistForBackground() }
         }
+        .modifier(OPMLImportPresenter(active: rootServicesActivated && isFocusedWindow && !showOnboarding))
         .fullScreenCover(isPresented: $showOnboarding) {
             OnboardingView()
+                .modifier(OPMLImportPresenter(active: isFocusedWindow && showOnboarding))
                 // Designed-for-iPhone apps on macOS host full-screen covers in
                 // a separate presentation graph. Inject the shared observable
                 // services explicitly so first-launch onboarding cannot lose
@@ -554,35 +510,6 @@ struct RootView: View {
             player: player, settings: settings, isPresented: $showsFullPlayer
         ))
         .modifier(CleartextPlaybackWarningPresenter(player: player, isActiveWindow: isFocusedWindow))
-        .sheet(isPresented: $showOPMLPaywall, onDismiss: {
-            guard resumeImportAfterPaywall else { return }
-            resumeImportAfterPaywall = false
-            continuePendingOPMLImport()
-        }) {
-            PaywallView(showsRestorePurchases: true)
-        }
-        .onChange(of: entitlements.isEntitled) { wasEntitled, isEntitled in
-            guard !wasEntitled, isEntitled, showOPMLPaywall,
-                  opmlImportCoordinator.pendingImport?.stopReason == .freeTierLimit else { return }
-            resumeImportAfterPaywall = true
-            showOPMLPaywall = false
-        }
-        // Bulk OPML import progress, presented over whichever tab is active. The
-        // binding is read-only off the shared state: it appears when an import calls
-        // `start()` and auto-dismisses when `finish()` flips `isImporting` false.
-        // There's no manual dismiss for v1 (no cancel) — the import is short and the
-        // "Imported N podcasts" announcement closes the loop. `.interactiveDismiss`
-        // is disabled so a drag can't orphan an in-flight import; auto-dismiss is the
-        // only path, which also keeps it off a drag gesture screen-reader users
-        // can't reliably perform.
-        .sheet(isPresented: Binding(
-            get: { importProgress.isImporting },
-            set: { _ in }
-        )) {
-            ImportProgressView(progress: importProgress)
-                .interactiveDismissDisabled(true)
-                .presentationDetents([.medium])
-        }
         // Re-apply playback speed immediately when its setting changes.
         .onChange(of: settings.globalSpeed) { _, _ in
             player.reapplyRate()
@@ -662,6 +589,7 @@ struct RootView: View {
         #if DEBUG
         if ScreenshotHarness.isActive {
             showOnboarding = false
+            if ScreenshotHarness.isOPMLTest { ScreenshotHarness.openTestOPML(in: runtime) }
             ScreenshotHarness.apply(
                 in: modelContext,
                 player: player,
@@ -674,7 +602,6 @@ struct RootView: View {
         if isFocusedWindow {
             routePendingNotification()
             handlePendingIncomingFile()
-            handlePendingOPMLState()
         }
         presentPendingFullPlayer()
     }
@@ -761,20 +688,6 @@ struct RootView: View {
         handleIncomingFile(url)
     }
 
-    private func handlePendingOPMLState() {
-        guard isFocusedWindow else { return }
-        switch opmlImportCoordinator.state {
-        case .readyToImport where rootServicesActivated:
-            continuePendingOPMLImport()
-        case .replacementRequested:
-            confirmOPMLReplacement = true
-        case .unreadableReplacementRequested:
-            confirmUnreadableOPMLReplacement = true
-        default:
-            break
-        }
-    }
-
     /// Handles a file handed to Earshot via the share sheet or "Open in". Only
     /// acts on `.opml`/`.xml` file URLs (the document types we registered);
     /// anything else is ignored gracefully. Routes through the shared importer so
@@ -785,23 +698,7 @@ struct RootView: View {
         let ext = url.pathExtension.lowercased()
         guard ext == "opml" || ext == "xml" else { return }
         Task {
-            await OPMLFileImporter.stageFile(at: url, coordinator: opmlImportCoordinator)
-        }
-    }
-
-    private func continuePendingOPMLImport() {
-        guard !importProgress.isImporting else { return }
-        Task {
-            let result = await OPMLFileImporter.continuePendingImport(
-                coordinator: opmlImportCoordinator,
-                context: modelContext,
-                progress: importProgress,
-                downloader: downloads,
-                isEntitled: entitlements.isEntitled
-            )
-            if case .pending(_, .freeTierLimit) = result, !entitlements.isEntitled {
-                showOPMLPaywall = true
-            }
+            await OPMLFileImporter.previewFile(at: url, coordinator: opmlImportCoordinator)
         }
     }
 

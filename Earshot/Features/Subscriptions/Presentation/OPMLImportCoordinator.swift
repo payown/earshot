@@ -27,12 +27,8 @@ struct OPMLImportCandidate: Equatable, Sendable {
     let createdAt: Date
 }
 
-/// Application-root state machine for every OPML entry point.
-///
-/// This first delivery slice owns durable continuation state only. Presentation,
-/// entitlement verification, and the existing import service will be connected in
-/// the next slice; keeping those concerns out here makes relaunch and retry behavior
-/// deterministic and independently testable.
+/// The preview is transient. Only a confirmed subset ever enters the durable
+/// continuation state machine, including when replacing a previous import.
 @MainActor
 @Observable
 final class OPMLImportCoordinator {
@@ -41,6 +37,57 @@ final class OPMLImportCoordinator {
     private let loadStagedDocument: @Sendable () async throws -> StagedOPMLImport?
     private let stageDocument: @Sendable (Data, String, Date) async throws -> PendingOPMLImport
     private var stageRequestInProgress = false
+    private(set) var preview: OPMLImportPreview?
+
+    func previewFile(at url: URL) async {
+        switch state {
+        case .importing, .readyToImport, .replacementRequested, .unreadableReplacementRequested:
+            Announcer.announce("Finish the current import first.")
+            return
+        default: break
+        }
+        guard preview == nil, !stageRequestInProgress else {
+            Announcer.announce("Finish the current import first.")
+            return
+        }
+        let review = OPMLImportPreview(displayName: url.lastPathComponent)
+        preview = review
+        let result = await Task.detached(priority: .userInitiated) {
+            guard url.isFileURL else { return OPMLImportPreview.Result.unreadable }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let document = try? String(contentsOf: url, encoding: .utf8) else {
+                return OPMLImportPreview.Result.unreadable
+            }
+            guard let entries = OPMLDocument.validatedEntries(from: document) else { return .invalid }
+            return .ready(entries)
+        }.value
+        guard preview === review else { return }
+        review.load(result)
+    }
+
+    /// Run after sheet dismissal so progress or replacement confirmation
+    /// never competes with the preview for the same presentation.
+    func finishPreview(_ review: OPMLImportPreview) async {
+        guard preview === review else { return }
+        guard review.confirmed else {
+            preview = nil
+            return
+        }
+        let entries = review.entries
+        let selected = review.selected
+        let bytes = await Task.detached(priority: .userInitiated) {
+            OPMLDocument.selectedDocument(entries, ids: selected)
+        }.value
+        guard preview === review else { return }
+        preview = nil
+        guard let bytes else { return }
+        do {
+            try await requestStage(bytes, displayName: review.displayName)
+        } catch {
+            Announcer.announce("Couldn't save that OPML file for import", assertive: true)
+        }
+    }
 
     init(
         store: PendingOPMLImportStore,
@@ -164,6 +211,7 @@ final class OPMLImportCoordinator {
     }
 
     func prepareContinuation() {
+        guard preview == nil else { return }
         if case .importing = state { return }
         guard !stageRequestInProgress else { return }
         guard let pending = pendingImport else { return }
@@ -309,5 +357,60 @@ final class OPMLImportCoordinator {
             state = .failed(pending: previous, reason: .storageUnavailable)
             throw error
         }
+    }
+}
+
+@MainActor
+@Observable
+final class OPMLImportPreview: Identifiable {
+    enum Result: Sendable {
+        case loading, unreadable, invalid, ready([OPMLDocument.Entry])
+    }
+    let id = UUID()
+    let displayName: String
+    private(set) var result: Result = .loading
+    private(set) var entries: [OPMLDocument.Entry] = []
+    private(set) var matches: [OPMLDocument.Entry] = []
+    private(set) var selected = Set<String>()
+    private(set) var confirmed = false
+    private(set) var filtered = false
+    var query = "" { didSet { filter() } }
+
+    init(displayName: String) { self.displayName = displayName }
+
+    func load(_ result: Result) {
+        self.result = result
+        if case let .ready(entries) = result {
+            self.entries = entries
+            filter()
+        }
+    }
+
+    private func filter() {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        filtered = !term.isEmpty
+        matches = filtered ? entries.filter { $0.title.localizedStandardContains(term) } : entries
+    }
+
+    var countText: String {
+        String(localized: "\(selected.count) of \(entries.count) selected")
+    }
+
+    func toggle(_ entry: OPMLDocument.Entry) {
+        guard !confirmed else { return }
+        if !selected.insert(entry.id).inserted { selected.remove(entry.id) }
+    }
+
+    func select(_ enabled: Bool, matchingOnly: Bool) {
+        guard !confirmed else { return }
+        let scope = matchingOnly ? matches : entries
+        if enabled { selected.formUnion(scope.lazy.map(\.id)) }
+        else { selected.subtract(scope.lazy.map(\.id)) }
+    }
+
+    func confirm() -> Bool {
+        guard !selected.isEmpty, !confirmed else { return false }
+        confirmed = true
+        return true
     }
 }
