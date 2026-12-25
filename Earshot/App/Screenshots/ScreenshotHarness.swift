@@ -26,6 +26,10 @@ enum ScreenshotScreen: String {
 enum ScreenshotHarness {
     static let feedRetryFetcher = FeedRetryScreenshotFeed()
 
+    static let showTextDescription = """
+        A quiet morning on the river begins with the call of a heron. Our hosts follow the old ferry route from the edge of the city to the mountain villages upstream. Along the way they meet a boat builder who repairs wooden hulls, a teacher whose students record the sound of the tides and a family that has kept a notebook of every spring flood for three generations. Listen for a conversation on the bridge, a letter from a former lighthouse keeper and the bells of the evening ferry. Each week brings a different voice from the river and a new chapter in the history of the valley, from the first boats that carried mail across the water to the last lights on the final crossing.
+        """
+
     static var isPreviewPagingTest: Bool {
         isSeeding && CommandLine.arguments.contains("-previewPagingTest")
     }
@@ -64,6 +68,10 @@ enum ScreenshotHarness {
         case .queue:
             selectTab(.queue)
         case .library:
+            if CommandLine.arguments.contains("-showTextMini"),
+               let episode = try? context.fetch(FetchDescriptor<Episode>()).first {
+                player.load(episode)
+            }
             if CommandLine.arguments.contains("-personalAudioRowTest") {
                 context.insert(PersonalAudioItem(
                     title: "Field recording", originalFilename: "field.caf",
@@ -234,7 +242,8 @@ struct PreviewPagingCategoryFetcher: ApplePodcastCategoryFetching {
 struct PreviewPagingFeedFetcher: FeedFetching {
     func fetch(_ urlString: String) async throws -> ParsedFeed {
         ParsedFeed(
-            title: "Preview paging show", artworkURL: nil, description: nil,
+            title: "Preview paging show", artworkURL: nil,
+            description: CommandLine.arguments.contains("-showTextTest") ? ScreenshotHarness.showTextDescription : nil,
             author: nil, websiteURL: nil, language: nil, category: nil,
             episodes: (0..<120).map { index in
                 ParsedEpisode(

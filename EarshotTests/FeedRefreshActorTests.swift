@@ -728,6 +728,34 @@ final class FeedRefreshActorTests: XCTestCase {
         XCTAssertEqual(stored.audioURL, "https://x/repaired.mp3")
     }
 
+    func testFailedMediaCorrectionKeepsLiveTransferOwner() async throws {
+        let store = cleanContainer()
+        let context = ModelContext(store)
+        let show = Podcast(feedURL: "https://example.test/feed", title: "Show", lastSeenPubDate: d2)
+        let item = Episode(guid: "same", title: "Episode", audioURL: "https://example.test/old", pubDate: d2)
+        item.podcast = show
+        context.insert(show)
+        context.insert(item)
+        try context.save()
+        item.downloadAttemptID = "original"
+        LocalStateStore.setDownloadStatus(.downloading, on: item, in: context)
+        try context.save()
+        let actor = FeedRefreshActor(modelContainer: store)
+        await actor.forceNextSaveFailureForTesting()
+        do {
+            _ = try await actor.refreshOne(feedURL: show.feedURL, feed: FakeFeed(parsedFeed([
+                parsedEpisode("same", d2, audioURL: "https://example.test/new")
+            ])), autoQueueEnabled: false)
+            XCTFail("Expected save failure")
+        } catch { XCTAssertEqual((error as NSError).domain, "FeedRefreshActor.ForcedSaveFailure") }
+        let reader = ModelContext(store)
+        let row = try XCTUnwrap(reader.fetch(FetchDescriptor<LocalEpisodeState>()).first)
+        XCTAssertEqual(row.downloadAttemptID, "original")
+        XCTAssertEqual(row.downloadStatus, .downloading)
+        XCTAssertEqual(item.downloadAttemptID, "original")
+        XCTAssertEqual(item.downloadStatus, .downloading)
+    }
+
     func testCorrectedDownloadedMediaRequestsReplacementWithoutNewEpisodeEffects() async throws {
         let container = cleanContainer()
         let feedURL = "https://x/downloaded-correction.xml"
@@ -2174,6 +2202,23 @@ final class FeedRefreshActorTests: XCTestCase {
         XCTAssertEqual(already.count, 1, "The re-imported URL is already subscribed")
         XCTAssertEqual(try ModelContext(container).fetch(FetchDescriptor<Podcast>()).count, 2)
         XCTAssertEqual(try episodes(container).count, 2, "No duplicate episode rows")
+    }
+
+    func testUnlimitedPreflightVisitsEachCandidateOnceAcrossWindows() async throws {
+        let container = cleanContainer()
+        let actor = FeedRefreshActor(modelContainer: container)
+        let urls = (0..<50).map { "https://example.test/\($0)" }
+            + ["HTTPS://EXAMPLE.TEST:443/0#duplicate"]
+        let feed = RecordingFeed(parsedFeed([parsedEpisode("one", d1)]))
+        let results = await actor.subscribeAll(feedURLs: urls, feed: feed, inboxSeedCount: 3)
+        let requests = await feed.allURLs()
+        XCTAssertEqual(requests.sorted(), urls.dropLast().sorted())
+        XCTAssertEqual(results.map(\.feedURL), urls.map(FeedURLIdentity.canonical))
+        let visits = await actor.preflightVisits
+        XCTAssertEqual(visits, urls.count)
+        XCTAssertEqual(results.count, urls.count)
+        XCTAssertEqual(results.last?.alreadySubscribed, true)
+        XCTAssertEqual(try ModelContext(container).fetchCount(FetchDescriptor<Podcast>()), 50)
     }
 
     /// Canonical variants resolve through the bulk identity map without another

@@ -39,9 +39,13 @@ struct FoldersScreen: View {
                 .accessibilityFocused($focusEmptyState)
             } else {
                 let items = visibleItems
+                let counts = membershipCounts
+                let byParent = siblingsByParent
                 List {
                     ForEach(Array(items.enumerated()), id: \.element.folder.persistentModelID) { index, item in
-                        folderTreeRow(item, index: index, total: items.count)
+                        folderTreeRow(item, index: index, total: items.count,
+                                      count: counts[item.folder.persistentModelID, default: 0],
+                                      siblings: byParent[item.folder.parent?.persistentModelID, default: []])
                     }
                     // Dragging never reparents a folder. The flattened result is
                     // reduced back to the dragged folder's sibling group, so
@@ -103,16 +107,17 @@ struct FoldersScreen: View {
     }
 
     @ViewBuilder
-    private func folderTreeRow(_ item: FolderTreeItem, index: Int, total: Int) -> some View {
+    private func folderTreeRow(_ item: FolderTreeItem, index: Int, total: Int,
+                               count: Int, siblings: [PodcastFolder]) -> some View {
         let folder = item.folder
-        let actions = rowActions(for: item)
+        let actions = rowActions(for: item, siblings: siblings)
         let link = NavigationLink {
             FolderDetailScreen(folder: folder)
         } label: {
-            rowContent(for: item)
+            rowContent(for: item, podcastCount: count)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .accessibilityLabel(rowLabel(for: item, index: index, total: total))
+        .accessibilityLabel(rowLabel(for: item, index: index, total: total, podcastCount: count))
         .accessibilityHint(rowHint(for: item))
         .accessibilityFocused($focusedFolderID, equals: folder.persistentModelID)
         .rotorActions(actions)
@@ -154,10 +159,9 @@ struct FoldersScreen: View {
         }
     }
 
-    private func rowContent(for item: FolderTreeItem) -> some View {
+    private func rowContent(for item: FolderTreeItem, podcastCount: Int) -> some View {
         let folder = item.folder
         let childCount = folder.children?.count ?? 0
-        let podcastCount = podcastCount(in: folder)
         // Cap visual indentation so a deeply nested tree remains readable at
         // large Dynamic Type. VoiceOver receives the complete breadcrumb.
         let visualDepth = min(item.depth, 4)
@@ -175,20 +179,28 @@ struct FoldersScreen: View {
         .padding(.leading, CGFloat(visualDepth) * Spacing.lg)
     }
 
-    private func rowLabel(for item: FolderTreeItem, index: Int, total: Int) -> String {
+    private func rowLabel(for item: FolderTreeItem, index: Int, total: Int, podcastCount: Int) -> String {
         FolderTreeLabel.row(
             path: FolderLogic.folderPath(item.folder).map(\.name),
             subfolderCount: item.folder.children?.count ?? 0,
-            podcastCount: podcastCount(in: item.folder),
+            podcastCount: podcastCount,
             isExpanded: item.hasChildren ? item.isExpanded : nil,
             position: index + 1,
             total: total
         )
     }
 
-    private func podcastCount(in folder: PodcastFolder) -> Int {
-        let folderID = folder.persistentModelID
-        return memberships.lazy.filter { $0.folder?.persistentModelID == folderID }.count
+    // Derive both displays from this render’s query results. Keep duplicate
+    // memberships and the existing sibling tie breakers.
+    private var membershipCounts: [PersistentIdentifier: Int] {
+        return memberships.reduce(into: [:]) { counts, membership in
+            if let id = membership.folder?.persistentModelID { counts[id, default: 0] += 1 }
+        }
+    }
+
+    private var siblingsByParent: [PersistentIdentifier?: [PodcastFolder]] {
+        return Dictionary(grouping: folders) { $0.parent?.persistentModelID }
+            .mapValues { $0.sorted(by: FolderLogic.siblingOrder) }
     }
 
     private func rowHint(for item: FolderTreeItem) -> String {
@@ -198,12 +210,8 @@ struct FoldersScreen: View {
         return "Opens this folder. Use the Actions rotor to move or delete it without dragging."
     }
 
-    private func rowActions(for item: FolderTreeItem) -> [QuickActionItem] {
+    private func rowActions(for item: FolderTreeItem, siblings: [PodcastFolder]) -> [QuickActionItem] {
         let folder = item.folder
-        // Derive siblings from the screen's existing @Query snapshot. Do not
-        // perform a fresh SwiftData fetch for every visible row during body
-        // evaluation.
-        let siblings = siblingFolders(of: folder)
         guard let siblingIndex = siblings.firstIndex(where: {
             $0.persistentModelID == folder.persistentModelID
         }) else {
@@ -233,13 +241,6 @@ struct FoldersScreen: View {
             runFolder = folder
         })
         return actions
-    }
-
-    private func siblingFolders(of folder: PodcastFolder) -> [PodcastFolder] {
-        let parentID = folder.parent?.persistentModelID
-        return folders
-            .filter { $0.parent?.persistentModelID == parentID }
-            .sorted(by: FolderLogic.siblingOrder)
     }
 
     private func deleteAction(for folder: PodcastFolder) -> [QuickActionItem] {

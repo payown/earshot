@@ -760,6 +760,54 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         }
     }
 
+    func testFreshAliasTombstoneDeletionAndCancellationAfterActiveScan() async throws {
+        for action in ["tombstone", "delete", "cancel", "update"] {
+            let app = try makeApplicationContainer()
+            let projection = try makeProjectionContainer()
+            let row = CloudPodcastProjection()
+            row.feedURL = "https://example.test/feed"
+            row.modifiedAt = Date(timeIntervalSince1970: 1)
+            projection.mainContext.insert(row)
+            let unrelated = CloudPodcastProjection()
+            unrelated.feedURL = "https://example.test/Feed"
+            unrelated.deletedAt = .now
+            projection.mainContext.insert(unrelated)
+            try projection.mainContext.save()
+            let committed = Mutex<[String]>([])
+            let coordinator = await CloudProjectionCoordinator.makeForTesting(
+                applicationContainer: app, projectionContainer: projection,
+                remoteSubscriptionSave: { context in
+                    let titles = try context.fetch(FetchDescriptor<Podcast>()).map(\.title)
+                    try context.save()
+                    committed.withLock { $0.append(contentsOf: titles) }
+                }
+            )
+            await coordinator.setBeforeActiveReadsForTesting {
+                let context = projection.mainContext
+                if action == "cancel" {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                } else if action == "delete" {
+                    context.delete(try XCTUnwrap(context.fetch(FetchDescriptor<CloudPodcastProjection>()).first { $0.deletedAt == nil }))
+                } else {
+                    let newer = CloudPodcastProjection()
+                    newer.feedURL = "HTTPS://EXAMPLE.TEST:443/feed#alias"
+                    newer.modifiedAt = .now
+                    newer.title = "Updated"
+                    if action == "tombstone" { newer.deletedAt = newer.modifiedAt }
+                    context.insert(newer)
+                }
+                try context.save()
+            }
+            let task = Task { try await coordinator.reconcile() }
+            do {
+                try await task.value
+                XCTAssertNotEqual(action, "cancel")
+            } catch is CancellationError { XCTAssertEqual(action, "cancel") }
+            XCTAssertEqual(committed.withLock { $0 }, action == "update" ? ["Updated"] : [])
+            XCTAssertEqual(try ModelContext(app).fetchCount(FetchDescriptor<Podcast>()), action == "update" ? 1 : 0)
+        }
+    }
+
     func testImportedProjectionCreatesApplicationSubscription() async throws {
         let app = try makeApplicationContainer()
         let projection = try makeProjectionContainer()
@@ -3193,6 +3241,8 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
             now: Date(timeIntervalSince1970: 200)
         )
 
+        let passes = await coordinator.episodeLookupPasses
+        XCTAssertEqual(passes, 0)
         XCTAssertEqual(episode.positionSeconds, 10,
                        "compact publication must not mutate the application store")
         let row = try XCTUnwrap(projection.mainContext.fetch(
@@ -4317,6 +4367,31 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
             AppSettingsStore(context: app.mainContext).grandfatheredPodcastCount(),
             662
         )
+    }
+
+    func testBookmarksShareEpisodeLookupAcrossAliases() async throws {
+        let app = try makeApplicationContainerWithEpisode(position: 0)
+        let cloud = try makeProjectionContainer()
+        for index in 1...25 {
+            let row = CloudBookmarkProjection()
+            row.bookmarkID = "bookmark-\(index)"
+            row.feedURL = index.isMultiple(of: 2) ? "HTTPS://EXAMPLE.COM:443/feed#alias" : "https://example.com/feed"
+            row.episodeGUID = "episode"
+            row.positionSeconds = index
+            row.createdAt = Date(timeIntervalSince1970: Double(index))
+            row.modifiedAt = row.createdAt
+            row.sourceDeviceID = "peer"
+            cloud.mainContext.insert(row)
+        }
+        try cloud.mainContext.save()
+        let coordinator = await CloudProjectionCoordinator.makeForTesting(
+            applicationContainer: app, projectionContainer: cloud, center: NotificationCenter()
+        )
+        try await coordinator.reconcile()
+        let passes = await coordinator.episodeLookupPasses
+        let bookmarks = try ModelContext(app).fetch(FetchDescriptor<Bookmark>())
+        XCTAssertEqual(bookmarks.map(\.positionSeconds).sorted(), Array(1...25))
+        XCTAssertEqual(passes, 1)
     }
 
     func testBookmarksArriveAfterCatalogAndDeletionPropagates() async throws {

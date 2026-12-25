@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import AVFoundation
 import SwiftData
 
 /// App Store screenshot fixtures (#643). DEBUG-only — never compiled into a
@@ -41,10 +42,42 @@ enum ScreenshotFixtures {
     /// Feed URL of the show the "episode list" shot pushes into.
     static let featuredPodcastFeedURL = "https://pinecast.com/feed/technically-working"
 
+    @MainActor
+    private static func seedShowText(in context: ModelContext) throws {
+        let show = Podcast(feedURL: "https://stories.invalid/feed", title: "Sample Stories",
+                           author: "River Studio", podcastDescription: ScreenshotHarness.showTextDescription,
+                           refreshedAt: Date())
+        context.insert(show)
+        let settings = AppSettingsStore(context: context)
+        settings.setBool(true, for: SettingsKey.onboardingComplete)
+        settings.setLaunchScreen(.library)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("story.wav")
+        if CommandLine.arguments.contains("-showTextMini") {
+            let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 80000)!
+            buffer.frameLength = buffer.frameCapacity
+            buffer.floatChannelData![0].update(repeating: 0, count: Int(buffer.frameLength))
+            try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        }
+        for index in 1...12 {
+            let episode = Episode(guid: "story-\(index)", title: "River Episode \(index)",
+                                  audioURL: url.absoluteString, durationSeconds: 10,
+                                  pubDate: Date(timeIntervalSince1970: 1_700_000_000 - Double(index) * 86400))
+            episode.podcast = show
+            context.insert(episode)
+        }
+        try context.save()
+    }
+
     // MARK: Seed
 
     @MainActor
     static func seed(into context: ModelContext) {
+        if CommandLine.arguments.contains("-showTextTest") {
+            do { try seedShowText(in: context) }
+            catch { preconditionFailure("Could not create synthetic show") }
+            return
+        }
         let tw = Podcast(
             feedURL: featuredPodcastFeedURL,
             title: "Technically Working",

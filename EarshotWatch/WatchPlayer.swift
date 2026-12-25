@@ -1,6 +1,7 @@
 import AVFoundation
 import Accessibility
 import Foundation
+import SwiftData
 import Observation
 import MediaPlayer
 import WidgetKit
@@ -101,7 +102,12 @@ final class WatchPlayer {
     private(set) var routeDescription = "Route unavailable"
     private(set) var chapters: [Chapter] = []
 
-    var hasLoadedItem: Bool { player.currentItem != nil }
+    var hasLoadedItem: Bool {
+        #if DEBUG
+        if simulatedSeek != nil, episode != nil { return true }
+        #endif
+        return player.currentItem != nil
+    }
     var currentChapterIndex: Int? { chapters.activeChapterIndex(at: positionSeconds) }
 
     #if DEBUG
@@ -310,7 +316,7 @@ final class WatchPlayer {
         if isPlaying || isBuffering { pause() }
         else if let episode {
             await play(episode, at: WatchResumePosition.select(
-                hasLoadedItem: hasLoadedItem, cached: positionSeconds, persisted: episode.positionSeconds))
+                hasLoadedItem: hasLoadedItem && !needsInitialSeek, cached: positionSeconds, persisted: episode.positionSeconds))
         }
     }
 
@@ -450,11 +456,14 @@ final class WatchPlayer {
 
     private func savePosition() {
         guard !needsInitialSeek else { return }
+        // Check before staging. An earlier failed or structural mutation
+        // still needs the normal three collection reads on a successful retry.
+        let positionOnly = episode != nil && !library.context.hasChanges
         let previous = episode?.positionSeconds
         episode?.positionSeconds = positionSeconds
         episode?.updatedAt = .now
         if let episode { library.stageListeningPosition(episode, previousPosition: previous) }
-        library.persist()
+        library.persist(positionOnly: positionOnly)
     }
 
     func saveForLifecycle() { if isPlaying { savePosition() } }
@@ -515,6 +524,15 @@ final class WatchPlayer {
         center.changePlaybackPositionCommand.isEnabled = enabled
     }
 
+    func resumeFromRemoteCommand(_ episode: WatchEpisode) async {
+        let resume = needsInitialSeek ? episode.positionSeconds : positionSeconds
+        if let runtime = WatchRuntimeRegistry.runtime, runtime.player === self {
+            await runtime.playOnWatch(episode, at: resume)
+        } else {
+            await play(episode, at: resume)
+        }
+    }
+
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
@@ -531,9 +549,7 @@ final class WatchPlayer {
             guard let self else { return .commandFailed }
             Task { @MainActor [weak self] in
                 guard let self, let episode = self.episode else { return }
-                if let runtime = WatchRuntimeRegistry.runtime, runtime.player === self {
-                    await runtime.playOnWatch(episode, at: self.positionSeconds)
-                } else { await self.play(episode, at: self.positionSeconds) }
+                await self.resumeFromRemoteCommand(episode)
             }
             return .success
         }

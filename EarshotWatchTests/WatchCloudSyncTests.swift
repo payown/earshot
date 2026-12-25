@@ -456,3 +456,165 @@ extension WatchCloudSyncTests {
         }
     }
 }
+
+extension WatchCloudSyncTests {
+    func testPositionOnlySavesAvoidReloadAndStillPublish() async throws {
+        let library = try WatchLibrary(inMemory: true)
+        let item = makeEpisode()
+        library.context.insert(item)
+        try library.context.save()
+        library.reload()
+        var updates = 0
+        library.onLocalChange = { updates += 1 }
+        let player = WatchPlayer(library: library)
+        player.simulatedSeek = { _ in }
+        await player.play(item, announce: false)
+        let count = library.reloadCount
+        for value in [15, 30, 45, 60] {
+            await player.seek(to: Double(value))
+        }
+        XCTAssertEqual(library.reloadCount, count)
+        XCTAssertEqual(updates, 4)
+        let reader = ModelContext(library.context.container)
+        XCTAssertEqual(try reader.fetch(FetchDescriptor<WatchEpisode>()).first?.positionSeconds, 60)
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<WatchPendingSyncEvent>()), 1)
+        library.context.insert(WatchPodcast(feedURL: item.feedURL, title: "Extra"))
+        await player.seek(to: 75)
+        XCTAssertEqual(library.reloadCount, count + 1)
+        XCTAssertEqual(library.podcasts.first?.title, "Extra")
+    }
+
+    func testFailedPlayedDoesNotResetNextListeningPositionEvent() async throws {
+        let library = try WatchLibrary(inMemory: true)
+        let item = makeEpisode()
+        item.positionSeconds = 600
+        item.inboxDismissed = false
+        library.context.insert(item)
+        try library.context.save()
+        library.reload()
+        let player = WatchPlayer(library: library)
+        player.simulatedSeek = { _ in }
+        await player.play(item, announce: false)
+        library.beforePersist = { throw CocoaError(.fileWriteUnknown) }
+        library.markPlayed(item, played: true)
+        XCTAssertFalse(item.isPlayed)
+        XCTAssertFalse(item.inboxDismissed)
+        XCTAssertEqual(item.positionSeconds, 600)
+        XCTAssertNil(item.positionResetAt)
+        XCTAssertEqual(item.playedUpdatedAt, .distantPast)
+        XCTAssertFalse(library.context.hasChanges)
+        library.beforePersist = nil
+        await player.seek(to: 615)
+        let reader = ModelContext(library.container)
+        let events = try reader.fetch(FetchDescriptor<WatchPendingSyncEvent>())
+        XCTAssertEqual(events.count, 1)
+        let payload = try JSONDecoder().decode(WatchSyncPayload.self, from: XCTUnwrap(events.first).payload)
+        XCTAssertEqual(payload.position, 615)
+        XCTAssertNil(payload.positionResetAt)
+        XCTAssertFalse(payload.isPlayed)
+        XCTAssertFalse(payload.inboxDismissed)
+        XCTAssertEqual(payload.playedUpdatedAt, .distantPast)
+    }
+
+    func testAuditFailedEnqueueDoesNotSignalPeerSuccess() throws {
+        let library = try WatchLibrary(inMemory: true)
+        let item = makeEpisode()
+        library.context.insert(item)
+        try library.context.save()
+        library.reload()
+        var callbacks = 0
+        library.onQueueChange = { callbacks += 1 }
+        var spoken: [String] = []
+        library.onActionAnnouncement = { spoken.append($0) }
+        library.beforePersist = { throw CocoaError(.fileWriteUnknown) }
+        library.enqueue(item, next: true)
+        let reader = ModelContext(library.context.container)
+        XCTAssertNil(try reader.fetch(FetchDescriptor<WatchEpisode>()).first?.queuePosition)
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<WatchPendingSyncEvent>()), 0)
+        XCTAssertEqual(callbacks, 0)
+        let failure = "Could not save this change. Please try again."
+        XCTAssertEqual(spoken, [failure])
+        XCTAssertNil(item.queuePosition)
+        XCTAssertFalse(library.context.hasChanges)
+        library.markPlayed(item, played: true)
+        library.addBookmark(item)
+        XCTAssertFalse(item.isPlayed)
+        XCTAssertTrue(library.bookmarks.isEmpty)
+        library.finishPlayback(item, at: 77)
+        XCTAssertEqual(spoken, [failure, failure, failure])
+        let pending = WatchPodcast(feedURL: "https://example.test/pending", title: "Unrelated")
+        library.context.insert(pending)
+        library.enqueue(item, next: true)
+        XCTAssertTrue(library.context.hasChanges)
+        XCTAssertNil(item.queuePosition)
+        XCTAssertEqual(callbacks, 0)
+        library.beforePersist = nil
+        try library.context.save()
+        let check = ModelContext(library.container)
+        XCTAssertEqual(try check.fetchCount(FetchDescriptor<WatchPodcast>()), 1)
+        XCTAssertEqual(try check.fetchCount(FetchDescriptor<WatchPendingSyncEvent>()), 0)
+        XCTAssertEqual(try check.fetchCount(FetchDescriptor<WatchBookmark>()), 0)
+        library.enqueue(item, next: true)
+        XCTAssertEqual(callbacks, 1)
+        XCTAssertEqual(spoken, [failure, failure, failure, failure, "Added One to Play Next"])
+        XCTAssertEqual(try ModelContext(library.container).fetchCount(FetchDescriptor<WatchPendingSyncEvent>()), 1)
+        let event = try XCTUnwrap(library.context.fetch(FetchDescriptor<WatchPendingSyncEvent>()).first)
+        let payload = event.payload
+        let date = event.createdAt
+        let clock = item.queueMembershipUpdatedAt
+        library.beforePersist = { throw CocoaError(.fileWriteUnknown) }
+        library.removeFromQueue(item, announce: false)
+        XCTAssertEqual(item.queuePosition, 0)
+        XCTAssertEqual(item.queueMembershipUpdatedAt, clock)
+        XCTAssertEqual(event.payload, payload)
+        XCTAssertEqual(event.createdAt, date)
+        XCTAssertFalse(library.context.hasChanges)
+        XCTAssertEqual(callbacks, 1)
+        XCTAssertEqual(spoken.last, "Added One to Play Next")
+    }
+}
+
+extension WatchCloudSyncTests {
+    func testQueueRowValuesMatchOrderedSnapshot() throws {
+        let library = try WatchLibrary(inMemory: true)
+        let audit = ProcessInfo.processInfo.environment["EARSHOT_AUDIT"] == "1"
+        let size = audit ? 100 : 4
+        for i in 0..<size {
+            let row = WatchEpisode(feedURL: "https://example.test/feed", guid: "\(i)", title: "Episode",
+                                   podcastTitle: "Show", audioURL: "https://example.test/audio")
+            row.queuePosition = size - i
+            row.positionSeconds = i == 0 ? 15 : 0
+            library.context.insert(row)
+        }
+        try library.context.save()
+        library.reload()
+        for _ in 0..<(audit ? 3 : 1) {
+            var control: [String] = []
+            if audit {
+                // The original Queue row evaluated the sorted collection
+                // separately for the position and the number of episodes.
+                let start = ProcessInfo.processInfo.systemUptime
+                control = library.queue.map { episode in
+                    let state = episode.isPlayed ? "Played" : episode.positionSeconds > 0 ? "Partly played" : "Unplayed"
+                    guard let index = library.queue.firstIndex(where: { $0.identity == episode.identity }) else {
+                        return state
+                    }
+                    return "\(state), position \(index + 1) of \(library.queue.count)"
+                }
+                print("QUEUE_CONTROL_MS", (ProcessInfo.processInfo.systemUptime - start) * 1000)
+            }
+            let start = ProcessInfo.processInfo.systemUptime
+            let queue = library.queue
+            let values = queue.map { WatchPlayableEpisodeRow.spokenValue(for: $0, in: queue) }
+            if audit { print("QUEUE_ROWS_MS", (ProcessInfo.processInfo.systemUptime - start) * 1000) }
+            if audit { XCTAssertEqual(values, control) }
+            XCTAssertEqual(values.first, "Unplayed, position 1 of \(size)")
+            XCTAssertEqual(values.last, "Partly played, position \(size) of \(size)")
+        }
+        let last = try XCTUnwrap(library.queue.last)
+        library.moveQueue(last, offset: -1)
+        XCTAssertEqual(WatchPlayableEpisodeRow.spokenValue(for: last, in: library.queue),
+                       "Partly played, position \(size - 1) of \(size)")
+        XCTAssertEqual(WatchPlayableEpisodeRow.spokenValue(for: last, in: []), "Partly played")
+    }
+}

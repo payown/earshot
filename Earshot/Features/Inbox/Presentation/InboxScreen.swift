@@ -105,6 +105,7 @@ struct InboxScreen: View {
     @AccessibilityFocusState private var focusRefreshStatus: Bool
 #if DEBUG
     @State private var scopeTestEpisode: Episode?
+    @State private var didSeedFolderScope = false
 #endif
     // Tracked by SwiftUI, so toggling VoiceOver while the Inbox is on screen
     // re-renders the rows and attaches/removes the swipe actions immediately —
@@ -181,7 +182,11 @@ struct InboxScreen: View {
                     if selection.isSelecting && ScreenshotHarness.isSeeding &&
                         CommandLine.arguments.contains("-inboxSelectionRefreshTest") {
                         Button("Simulate Inbox update") {
-                            if let episode = visible.first(where: { selection.isSelected($0.persistentModelID) }) {
+                            if CommandLine.arguments.contains("-emptyInboxSelection") {
+                                for episode in visible { episode.inboxDismissed = true }
+                                try? context.save()
+                                NotificationCenter.default.post(name: .earshotInboxDidChange, object: nil)
+                            } else if let episode = visible.first(where: { selection.isSelected($0.persistentModelID) }) {
                                 InboxRepository(context: context).dismiss(episode)
                             }
                         }
@@ -399,9 +404,12 @@ struct InboxScreen: View {
         ))
         .onAppear {
 #if DEBUG
-            if ScreenshotHarness.isSeeding &&
+            // Switching back to All folders creates a new candidate view.
+            // Its onAppear must not override the choice made by the test.
+            if !didSeedFolderScope, ScreenshotHarness.isSeeding,
                 CommandLine.arguments.contains("-inboxSelectionFolderScopeTest"),
                 let folder = folders.first(where: { $0.name == "Scope test folder" }) {
+                didSeedFolderScope = true
                 selectedFolderID = folder.persistentModelID
             }
 #endif
@@ -433,10 +441,9 @@ struct InboxScreen: View {
             }
             // Select / Done toggles selection mode (#758). "Select" enters and
             // moves VoiceOver focus to the first row; "Done" exits and announces
-            // the change. Only offered when there's something to select; hidden
-            // while the inbox is empty just like Clear inbox. The batch actions
-            // themselves live in the bottom MultiSelectBar, not the toolbar.
-            if !inbox.isEmpty {
+            // the change. Keep the exit when a refresh empties the scope
+            // while the folder picker is disabled.
+            if selection.isSelecting || !inbox.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
                     if selection.isSelecting {
                         Button("Done") { exitSelection(announce: true) }
@@ -810,11 +817,20 @@ struct InboxScreen: View {
         let toMark = selectedEpisodes(in: visible)
         guard !toMark.isEmpty else { return }
         let repo = InboxRepository(context: context)
-        for episode in toMark {
-            repo.markPlayed(episode)
-        }
-        Announcer.announce("Marked \(EpisodeBatchLabel.episodePhrase(toMark.count)) as played", assertive: true)
+        Announcer.announce(Self.markSelectedPlayed(toMark, using: repo), assertive: true)
         exitSelection(announce: false)
+    }
+
+    static func markSelectedPlayed(_ episodes: [Episode], using repository: InboxRepository) -> String {
+        var saved = 0
+        for episode in episodes {
+            if repository.markPlayed(episode) { saved += 1 }
+        }
+        guard saved > 0 else { return "No episodes were marked as played. Please try again." }
+        let total = EpisodeBatchLabel.episodePhrase(episodes.count)
+        guard saved != episodes.count else { return "Marked \(total) as played" }
+        let failed = EpisodeBatchLabel.episodePhrase(episodes.count - saved)
+        return "Marked \(saved) of \(total) as played. \(failed) could not be saved."
     }
 
     private func clearInbox(_ episodes: [Episode]) {
