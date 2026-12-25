@@ -118,7 +118,7 @@ struct AddPodcastView: View {
             return
         }
         Task {
-            await OPMLFileImporter.stageFile(at: url, coordinator: opmlImportCoordinator)
+            await OPMLFileImporter.previewFile(at: url, coordinator: opmlImportCoordinator)
         }
     }
 }

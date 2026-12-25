@@ -1,15 +1,7 @@
 import Foundation
 import SwiftData
 
-/// Single home for "import an OPML file at a URL" — used by Settings' in-app
-/// document picker, the share-sheet / "Open in Earshot" path (`onOpenURL`), and
-/// (later) onboarding. Reads the file to a String under a security scope, runs it
-/// through ``OPMLImportService/importOPML(_:)``, and announces the outcome via
-/// ``Announcer`` so success and failure are both spoken to VoiceOver — there is no
-/// visual-only feedback path. Keep the read-to-String + scope + import + announce
-/// logic here only, so every entry point behaves identically. When the free-tier
-/// podcast cap (#635) trims the import, the announcement also reports how many
-/// feeds were skipped and why, with an upgrade mention.
+/// Shared preview and continuation entry points for pickers and Open In.
 @MainActor
 enum OPMLFileImporter {
     enum ContinuationResult: Equatable, Sendable {
@@ -19,22 +11,8 @@ enum OPMLFileImporter {
         case storageFailure
     }
 
-    /// Copies a picked or externally opened file into app-owned storage while its
-    /// security scope is active. Import execution is owned by `RootView`.
-    static func stageFile(at url: URL, coordinator: OPMLImportCoordinator) async {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url), String(data: data, encoding: .utf8) != nil else {
-            AppLog.data.error("OPML staging: couldn't read file at \(url.lastPathComponent, privacy: .public)")
-            await announceSettled("Couldn't read that OPML file")
-            return
-        }
-        do {
-            try await coordinator.requestStage(data, displayName: url.lastPathComponent)
-        } catch {
-            AppLog.data.error("OPML staging failed: \(error.localizedDescription, privacy: .public)")
-            await announceSettled("Couldn't save that OPML file for import")
-        }
+    static func previewFile(at url: URL, coordinator: OPMLImportCoordinator) async {
+        await coordinator.previewFile(at: url)
     }
 
     /// Verifies and imports the coordinator's app-owned document. Retryable stops

@@ -30,6 +30,23 @@ enum ScreenshotHarness {
         A quiet morning on the river begins with the call of a heron. Our hosts follow the old ferry route from the edge of the city to the mountain villages upstream. Along the way they meet a boat builder who repairs wooden hulls, a teacher whose students record the sound of the tides and a family that has kept a notebook of every spring flood for three generations. Listen for a conversation on the bridge, a letter from a former lighthouse keeper and the bells of the evening ferry. Each week brings a different voice from the river and a new chapter in the history of the valley, from the first boats that carried mail across the water to the last lights on the final crossing.
         """
 
+    static var isOPMLTest: Bool { isSeeding && CommandLine.arguments.contains("-opmlPreviewTest") }
+
+    @MainActor
+    static func openTestOPML(in runtime: AppRuntime) {
+        let url = URL.temporaryDirectory.appending(path: "Synthetic.opml")
+        let document = """
+        <opml><body><outline text="Reports">
+        <outline text="River News" xmlUrl="https://river.invalid/rss"/>
+        <outline text="Garden Hour" xmlUrl="https://garden.invalid/rss"/>
+        <outline text="City News" xmlUrl="https://city.invalid/rss"/>
+        <outline text="Duplicate" xmlUrl="https://CITY.invalid:443/rss"/>
+        </outline></body></opml>
+        """
+        try! Data(document.utf8).write(to: url, options: .atomic)
+        runtime.enqueueIncomingFile(url)
+    }
+
     static var isPreviewPagingTest: Bool {
         isSeeding && CommandLine.arguments.contains("-previewPagingTest")
     }
@@ -236,6 +253,15 @@ struct PreviewPagingCategoryFetcher: ApplePodcastCategoryFetching {
                 feedURL: "https://preview-paging.test/\(index)"
             )
         })
+    }
+}
+
+struct OPMLTestFeed: FeedFetching {
+    func fetch(_ urlString: String) async throws -> ParsedFeed {
+        let titles = ["river.invalid": "River News", "city.invalid": "City News", "garden.invalid": "Garden Hour"]
+        guard let host = URL(string: urlString)?.host, let title = titles[host] else { throw URLError(.badURL) }
+        return ParsedFeed(title: title, artworkURL: nil, description: nil, author: nil,
+                          websiteURL: nil, language: nil, category: nil, episodes: [])
     }
 }
 
