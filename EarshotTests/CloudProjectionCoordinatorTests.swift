@@ -481,6 +481,52 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         await coordinator.stop()
     }
 
+    func testPlayerSpeedProjectsWithoutSchedulingCatalogWork() async throws {
+        let app = try makeApplicationContainer()
+        let projection = try makeProjectionContainer()
+        let coordinator = await CloudProjectionCoordinator.makeForTesting(
+            applicationContainer: app, projectionContainer: projection, center: .default, deviceID: "phone"
+        )
+        let context = app.mainContext
+        let show = Podcast(feedURL: "https://example.invalid/speed", title: "Speed")
+        let episode = Episode(guid: "one", title: "One", audioURL: "https://example.invalid/one.mp3")
+        context.insert(show)
+        episode.podcast = show
+        context.insert(episode)
+        try context.save()
+        let player = PlayerService()
+        player.configure(context: context)
+        player.load(episode)
+        defer { player.stopAndUnload() }
+        try await coordinator.start(performInitialReconciliation: false)
+        defer { Task { await coordinator.stop() } }
+        try await coordinator.publishLocalSubscriptionGraphChange(feedURL: nil)
+        let starts = Mutex(0)
+        await coordinator.setScheduledReconciliationCheckpointForTesting {
+            starts.withLock { $0 += 1 }
+        }
+
+        player.setPodcastSpeedOverride(1.5, announce: false)
+        try await waitForProjectedSpeed(1.5, feedURL: show.feedURL, in: projection)
+        player.clearPodcastSpeedOverride()
+        try await waitForProjectedSpeed(nil, feedURL: show.feedURL, in: projection)
+        player.setPodcastSpeedOverride(1.75, announce: false)
+        try await waitForProjectedSpeed(1.75, feedURL: show.feedURL, in: projection)
+        player.setGlobalSpeed(1.25, announce: false)
+        try await waitForProjectedSpeed(nil, feedURL: show.feedURL, in: projection)
+        XCTAssertEqual(starts.withLock { $0 }, 0)
+
+        // A real subscription graph change still needs the full pass.
+        context.insert(Podcast(feedURL: "https://example.invalid/new", title: "New"))
+        try context.save()
+        NotificationCenter.default.post(name: .earshotSubscriptionsDidChange, object: nil)
+        for _ in 0..<100 where starts.withLock({ $0 }) == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(starts.withLock { $0 }, 1)
+        await coordinator.stop()
+    }
+
     func testInboxExclusionRoutesPublishOneFeedWithoutCatalogReconciliation() async throws {
         let app = try makeApplicationContainer()
         let projection = try makeProjectionContainer()
@@ -5451,14 +5497,14 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
     }
 
     private func waitForProjectedSpeed(
-        _ expectedSpeed: Double,
+        _ expectedSpeed: Double?,
         feedURL: String,
         in container: ModelContainer
     ) async throws {
         for _ in 0..<100 {
             let context = ModelContext(container)
             let rows = try context.fetch(FetchDescriptor<CloudPodcastProjection>())
-            if rows.first(where: { $0.feedURL == feedURL })?.speedOverride == expectedSpeed {
+            if let row = rows.first(where: { $0.feedURL == feedURL }), row.speedOverride == expectedSpeed {
                 return
             }
             try await Task.sleep(for: .milliseconds(10))

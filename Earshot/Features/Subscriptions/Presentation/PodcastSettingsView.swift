@@ -19,6 +19,7 @@ struct PodcastSettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(SettingsStore.self) private var settings
+    @Environment(PlayerService.self) private var player
 
     /// Bumped each time the notification toggle is switched ON — or the
     /// "Enable Notifications" button below is tapped, which just bumps this
@@ -678,8 +679,11 @@ struct PodcastSettingsView: View {
         Binding(
             get: { podcast.speedOverride },
             set: {
-                podcast.speedOverride = $0
-                persistPodcastProjectionChange()
+                do {
+                    try PodcastSettingsPersistence.setSpeed($0, for: podcast, in: modelContext, player: player)
+                } catch {
+                    AppLog.data.error("Failed to persist podcast speed: \(error.localizedDescription, privacy: .public)")
+                }
             }
         )
     }
@@ -859,11 +863,31 @@ enum PodcastSettingsPersistence {
         return true
     }
 
+    @MainActor
+    static func setSpeed(
+        _ speed: Double?, for podcast: Podcast, in context: ModelContext, player: PlayerService
+    ) throws {
+        let previous = podcast.speedOverride
+        guard previous != speed else { return }
+        podcast.speedOverride = speed
+        do {
+            try save(podcast, in: context)
+        } catch {
+            podcast.speedOverride = previous
+            throw error
+        }
+        player.podcastSpeedDidChange(podcast)
+    }
+
     static func save(
         _ podcast: Podcast, in context: ModelContext,
         center: NotificationCenter = .default
     ) throws {
         if context.hasChanges { try context.save() }
+        publishSavedSettings(for: podcast, center: center)
+    }
+
+    static func publishSavedSettings(for podcast: Podcast, center: NotificationCenter = .default) {
         center.post(
             name: .earshotSubscriptionsDidChange,
             object: podcast.feedURL,

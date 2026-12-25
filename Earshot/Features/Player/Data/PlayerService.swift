@@ -1644,6 +1644,9 @@ final class PlayerService {
 
         player.pause()
         player.replaceCurrentItem(with: nil)
+        // The detached item no longer needs its file. Release the playback
+        // lease so a committed download removal can succeed on the next retry.
+        currentPlaybackURL = nil
         // The per-item buffer KVO tokens would otherwise dangle on the
         // discarded item (mirrors observeCurrentItem's teardown). The
         // player-level timeControlStatus observation stays — it outlives items.
@@ -2000,6 +2003,23 @@ final class PlayerService {
         publishCurrentPlaybackHandoff()
     }
 
+    /// The settings editor and player share the main context. Only a saved
+    /// change to the loaded show can supersede its session handoff speed.
+    func podcastSpeedDidChange(_ podcast: Podcast) {
+        guard currentEpisode?.podcast === podcast else { return }
+        applyEditedSpeed()
+    }
+
+    private func applyEditedSpeed() {
+        effectiveRateRevision &+= 1
+        reapplyRate()
+        // applyRate publishes elapsed state only while playing. Keep the
+        // advertised resume speed current without creating a new session.
+        if !isPlaying && !cachedNowPlayingInfo.isEmpty {
+            updateNowPlayingElapsed()
+        }
+    }
+
     /// Sets the per-podcast speed override on the current episode's podcast and
     /// immediately re-applies the rate. No-op when nothing is loaded. Announces
     /// the change to VoiceOver unless `announce` is false — pass false from a
@@ -2011,14 +2031,9 @@ final class PlayerService {
         handoffRateOverride = nil
         podcast.speedOverride = clamped
         if saveContext() {
-            NotificationCenter.default.post(
-                name: .earshotSubscriptionsDidChange,
-                object: podcast.feedURL
-            )
+            PodcastSettingsPersistence.publishSavedSettings(for: podcast)
         }
-        effectiveRateRevision &+= 1
-        applyRate()
-        publishCurrentPlaybackHandoff()
+        applyEditedSpeed()
         if announce {
             Announcer.announce("Speed set to \(PlaybackLogic.spokenRate(clamped)) for this podcast")
         }
@@ -2031,14 +2046,9 @@ final class PlayerService {
         handoffRateOverride = nil
         podcast.speedOverride = nil
         if saveContext() {
-            NotificationCenter.default.post(
-                name: .earshotSubscriptionsDidChange,
-                object: podcast.feedURL
-            )
+            PodcastSettingsPersistence.publishSavedSettings(for: podcast)
         }
-        effectiveRateRevision &+= 1
-        applyRate()
-        publishCurrentPlaybackHandoff()
+        applyEditedSpeed()
         let global = settings?.double(SettingsKey.globalSpeed, default: SettingsDefault.globalSpeed)
             ?? SettingsDefault.globalSpeed
         Announcer.announce("Speed reset to global \(PlaybackLogic.spokenRate(global))")
@@ -2057,14 +2067,9 @@ final class PlayerService {
         }
         currentEpisode?.podcast?.speedOverride = nil
         if saveContext(), let podcastWithClearedOverride {
-            NotificationCenter.default.post(
-                name: .earshotSubscriptionsDidChange,
-                object: podcastWithClearedOverride.feedURL
-            )
+            PodcastSettingsPersistence.publishSavedSettings(for: podcastWithClearedOverride)
         }
-        effectiveRateRevision &+= 1
-        applyRate()
-        publishCurrentPlaybackHandoff()
+        applyEditedSpeed()
         if announce {
             Announcer.announce("Speed set to \(PlaybackLogic.spokenRate(clamped)) globally")
         }

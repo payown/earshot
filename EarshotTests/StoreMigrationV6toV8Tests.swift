@@ -1643,6 +1643,8 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             replacement.id
         )
 
+        try checkpointFixtureWrites(storeURL)
+        try checkpointFixtureWrites(localURL)
         let livePrimaryBeforeFailedRestore = try Data(contentsOf: storeURL)
         let liveLocalBeforeFailedRestore = try Data(contentsOf: localURL)
         MigrationBackupManager.injectedRestoreFailureAfterPrimaryInstall = true
@@ -1841,6 +1843,7 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             ))
             try container.mainContext.save()
         }
+        try checkpointFixtureWrites(storeURL)
         let before = try Data(contentsOf: storeURL)
 
         XCTAssertThrowsError(try StoreMigration.rejectStoresNewerThanApp(
@@ -1854,6 +1857,23 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
         }
         XCTAssertEqual(try storeMajorVersion(at: storeURL), 12)
         XCTAssertEqual(try Data(contentsOf: storeURL), before)
+    }
+
+    // A saved SwiftData row may still live in the WAL until the last
+    // connection closes. Finish the fixture writes before comparing bytes
+    // or simulating a fresh launch in the same process.
+    private func checkpointFixtureWrites(_ url: URL) throws {
+        var db: OpaquePointer?
+        let result = sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(result, SQLITE_OK)
+        let connection = try XCTUnwrap(db)
+        sqlite3_busy_timeout(connection, 5000)
+        XCTAssertEqual(sqlite3_exec(connection, "PRAGMA wal_checkpoint(TRUNCATE)", nil, nil, nil), SQLITE_OK)
+        let wal = URL(fileURLWithPath: url.path + "-wal")
+        if FileManager.default.fileExists(atPath: wal.path) {
+            XCTAssertEqual(try Data(contentsOf: wal).count, 0)
+        }
     }
 
     func testMetadataGateRejectsNewerV12LocalStoreWithoutMutation() throws {
@@ -1876,6 +1896,7 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             container.mainContext.insert(row)
             try container.mainContext.save()
         }
+        try checkpointFixtureWrites(localURL)
         let before = try Data(contentsOf: localURL)
 
         XCTAssertThrowsError(try StoreMigration.rejectStoresNewerThanApp(
@@ -2531,6 +2552,9 @@ final class StoreMigrationV6toV8Tests: XCTestCase {
             try container.mainContext.save()
         }
 
+        // Model a later launch after the writer has finished closing both stores.
+        try checkpointFixtureWrites(storeURL)
+        try checkpointFixtureWrites(StoreMigration.localStoreURL(for: storeURL))
         let reopened = try StoreMigration.openOrMigrate(at: storeURL)
         let key = SettingsKey.themeOverride
         let rows = try reopened.mainContext.fetch(FetchDescriptor<AppSetting>(

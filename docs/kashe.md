@@ -76,6 +76,11 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- Renata and the interviewer both wonder who takes the dog’s leash home (Chapter 141, build 360).
+
+- The ferry captain’s granddaughter counts dogs separately. Some swim back.
+  Kashe rewinds the interview again (Chapter 140, build 359).
+
 - The ferry captain’s granddaughter counts a passenger again on the return trip.
   Kashe gets to a minute and eleven seconds (Chapter 139, internal build 352).
 
@@ -4517,3 +4522,93 @@ She put the phone down and got her coat. Then she picked it up again.
 Renata sent back a single word.
 
 “Twenty-four.”
+
+---
+
+What to try first
+
+Earshot 1.3.2 (359)
+
+This build reduces repeated work during feed refresh and lets Earshot clean up downloaded audio after the player unloads it. Please retest these reports with VoiceOver.
+
+1. Start in Inbox. If you have a Refresh Inbox action, use it and tell us where you found it. Otherwise open Library and choose Refresh library. Let it finish. Repeat, switching immediately to Settings this time. Swipe forward and back. Compare with Settings while idle. If speech pauses, tell us the last control, how long it paused and whether focus kept moving.
+
+2. With spoken duration on, find the same unplayed episode in Library and Queue. Try Talking Scripture or Meridian Magazine if you follow them. Do you hear the length before the notes in both lists? Please include the episode and the exact words you heard.
+
+3. In Queue grouped by podcast, start one heading before two shows with the same name. Set the rotor to Headings. Swipe down twice, then immediately up once. Did you land on the first matching heading or skip both? Swipe right to identify the episode. Try again from farther down the list.
+
+4. With Keep finished episodes in Queue off and Delete downloads when done on, skip through the end of a downloaded episode. Does it leave Queue and does the download clear? Tell us which button or gesture you used and whether playback was paused.
+
+5. In Settings, Playback, check the new help for Chapter navigation buttons. With the buttons hidden, can you find both chapter actions on Episode artwork in Now Playing for an episode with chapters?
+
+Chapter 140 - The other column, build 359
+
+At a minute and twelve seconds the interviewer asked, “What’s that other column for?”
+
+“Dogs.”
+
+There was a pause.
+
+“Do they count twice too?”
+
+“Depends.”
+
+“On what?”
+
+“Sometimes they swim back.”
+
+Kashe pulled her coat off again.
+
+Renata called just as she was winding the episode back.
+
+“Where are you?”
+
+“Still at the house.”
+
+“I meant in the podcast.”
+
+“I know.”
+
+---
+
+What to try first
+
+Earshot 1.3.2 (360)
+
+Please try these with VoiceOver. If something goes wrong, tell us the show, episode and last control you used.
+
+1. While playing, change Playback speed in Podcast settings. The speed should change right away without losing your place. Pause, change it again and check that it stays paused. Resume and listen for the new speed.
+
+2. Turn off “Ask where to file newly followed podcasts.” Follow a show from Browse or Search. Did a folder picker appear, did playback change or did focus move away from the show?
+
+3. In Podcast settings, open Manage folders. Choose a parent and create a subfolder. Check the full path VoiceOver reads, then reopen the picker to check where it landed.
+
+4. Set one show to automatically download new episodes and another to stream. Turn off automatic Queue downloads for this check. After both publish, refresh Library and check Downloads before pressing Play. Which show started downloading?
+
+5. With Keep finished episodes in Queue off and Delete downloads when done on, play a downloaded episode near the credits. Use your custom two-finger swipe right for Skip Forward through the end. Does a Played row stay in Queue? Tell us what played next and whether the file cleared.
+
+6. Start in Inbox. Refresh from Library and immediately switch to Settings. Swipe forward and back. If speech or focus pauses, tell us where and for how long.
+
+Chapter 141 - The return trip, build 360
+
+“Play it for me,” Renata said.
+
+Kashe put the phone on speaker and backed up fifteen seconds.
+
+“Sometimes they swim back.”
+
+Renata laughed. “Well, now I want to know who takes the leash home.”
+
+Kashe stopped the episode.
+
+“What did you do that for?”
+
+“I was waiting for you to quit laughing.”
+
+From the speaker came the interviewer’s voice.
+
+“Who takes the leash home?”
+
+Kashe heard Renata draw a breath.
+
+“Don’t,” she said. “I’d like to get to the answer this time.”

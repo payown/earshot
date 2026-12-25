@@ -957,7 +957,8 @@ struct SubscriptionsView: View {
             Announcer.announce("Library refresh already in progress")
             return
         }
-        loadPodcasts()
+        // The shared finish notification already reloaded the Library before
+        // runUserInitiatedRefresh returned. A remounted view loads on appear.
         Announcer.announce(report.announcement)
     }
 
