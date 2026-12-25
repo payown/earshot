@@ -2955,6 +2955,9 @@ extension DownloadManagerTests {
             XCTAssertEqual(row.downloadStatus, .downloaded)
             XCTAssertEqual(row.downloadPath, name)
             XCTAssertFalse(saved.inboxDismissed)
+            if action == .clearInbox || action == .dismiss {
+                XCTAssertFalse(episode.inboxDismissed, "Rollback must restore the retained row for \(action)")
+            }
             XCTAssertFalse(saved.isPlayed)
             XCTAssertEqual(try reader.fetchCount(FetchDescriptor<QueueItem>()), queued ? 1 : 0)
             XCTAssertEqual(episode.downloadPath, name, "\(action)")

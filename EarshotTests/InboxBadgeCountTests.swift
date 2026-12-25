@@ -361,6 +361,39 @@ final class InboxBadgeCountTests: XCTestCase {
         XCTAssertEqual(inbox.map(\.guid), ["included-new"])
     }
 
+    func testFailedScopedClearRestoresRetainedRowsAndRetryPostsOnlyAfterCommit() throws {
+        let ctx = TestStore.freshContext()
+        AppSettingsStore(context: ctx).setBool(false, for: SettingsKey.deleteDownloadAfterPlayed)
+        let show = podcast(ctx, "Inside")
+        let rows = (0..<501).map { episode(ctx, "row-\($0)", podcast: show) }
+        let hidden = episode(ctx, "hidden", podcast: show)
+        hidden.inboxDismissed = true
+        let outside = episode(ctx, "outside", podcast: podcast(ctx, "Outside"))
+        try ctx.save()
+
+        let posted = Mutex(0)
+        let token = NotificationCenter.default.addObserver(
+            forName: .earshotInboxDidChange, object: nil, queue: nil
+        ) { _ in posted.withLock { $0 += 1 } }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let inbox = InboxRepository(context: ctx)
+        inbox.beforeSave = { throw CocoaError(.fileWriteUnknown) }
+        XCTAssertFalse(inbox.clearInbox(rows + [hidden]))
+        XCTAssertEqual(posted.withLock { $0 }, 0)
+        XCTAssertFalse(ctx.hasChanges)
+        XCTAssertEqual(InboxRepository.currentEpisodes(rows, in: ctx).count, rows.count)
+        XCTAssertTrue(hidden.inboxDismissed)
+        XCTAssertFalse(outside.inboxDismissed)
+
+        XCTAssertTrue(InboxRepository(context: ctx).clearInbox(rows))
+        XCTAssertEqual(posted.withLock { $0 }, 1)
+        XCTAssertTrue(rows.allSatisfy { $0.inboxDismissed && !$0.isPlayed })
+        XCTAssertFalse(outside.inboxDismissed)
+        let reader = ModelContext(ctx.container)
+        XCTAssertEqual(InboxRepository(context: reader).inboxEpisodes().map(\.guid), ["outside"])
+    }
+
     func testClearScopedInboxLeavesEpisodesOutsideScopeVisible() {
         let ctx = TestStore.freshContext()
         let inside = podcast(ctx, "Inside")
