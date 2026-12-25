@@ -783,6 +783,54 @@ final class SubscriptionRepositoryTests: XCTestCase {
         XCTAssertEqual(settings.effectiveAutoDownloadCount(forFeedURL: podcast.feedURL), 3)
     }
 
+    func testDownloadPolicyReadsOnlyTheCountsNeededByThisFeed() {
+        var reads: [String] = []
+        func read(_ name: String, _ value: Int) -> Int {
+            reads.append(name)
+            return value
+        }
+        for (policy, global, expected, keys) in [
+            (PodcastDownloadPolicy.streamOnDemand, 5, 0, []),
+            (.useGlobal, 0, 0, ["global"]),
+            (.useGlobal, 5, 5, ["global"]),
+            (.automaticallyDownload, 5, 5, ["global"]),
+            (.automaticallyDownload, 0, 3, ["global", "preferred"])
+        ] {
+            reads = []
+            XCTAssertEqual(policy.effectiveCount(
+                globalCount: read("global", global), preferredCount: read("preferred", 3)
+            ), expected)
+            XCTAssertEqual(reads, keys, "Unexpected settings work for \(policy) with global count \(global)")
+        }
+    }
+
+    func testMixedAutomaticOverridesStillHonorFreeLimitWhenGlobalStreams() async throws {
+        let ctx = TestStore.freshContext()
+        let settings = AppSettingsStore(context: ctx)
+        settings.setInt(0, for: SettingsKey.autoDownloadCount)
+        let downloads = FakeDownloader()
+        let repository = SubscriptionRepository(context: ctx, downloader: downloads, isEntitled: false)
+        var episodes: [Episode] = []
+        for i in 0..<12 {
+            let show = Podcast(feedURL: "https://x/\(i)", title: "Show \(i)",
+                               createdAt: Date(timeIntervalSince1970: Double(i + 1)))
+            ctx.insert(show)
+            let episode = Episode(guid: "g\(i)", title: "Ep", audioURL: "https://x/\(i).mp3", pubDate: d1)
+            ctx.insert(episode)
+            episode.podcast = show
+            episodes.append(episode)
+        }
+        try ctx.save()
+        let groups = episodes.map { [$0.persistentModelID] }
+        await repository.autoDownloadRecent(episodeIDsPerPodcast: groups)
+        XCTAssertTrue(downloads.downloaded.isEmpty)
+        for i in [1, 9, 10] {
+            settings.setPodcastDownloadPolicy(.automaticallyDownload, forFeedURL: "https://x/\(i)")
+        }
+        await repository.autoDownloadRecent(episodeIDsPerPodcast: groups)
+        XCTAssertEqual(downloads.downloaded.map(\.guid), ["g1", "g9"])
+    }
+
     func testDownloadPolicyInheritsConfiguredGlobalCountAndPersists() {
         let ctx = TestStore.freshContext()
         let settings = AppSettingsStore(context: ctx)

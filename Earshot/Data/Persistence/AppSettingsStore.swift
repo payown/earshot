@@ -343,12 +343,14 @@ enum PodcastDownloadPolicy: String, CaseIterable, Sendable {
     case streamOnDemand
     case automaticallyDownload
 
-    func effectiveCount(globalCount: Int, preferredCount: Int) -> Int {
+    // Each count can require a separate store lookup during a refresh.
+    func effectiveCount(globalCount: @autoclosure () -> Int, preferredCount: @autoclosure () -> Int) -> Int {
         switch self {
-        case .useGlobal: max(0, globalCount)
-        case .streamOnDemand: 0
+        case .useGlobal: return max(0, globalCount())
+        case .streamOnDemand: return 0
         case .automaticallyDownload:
-            globalCount > 0 ? globalCount : max(1, preferredCount)
+            let count = globalCount()
+            return count > 0 ? count : max(1, preferredCount())
         }
     }
 
@@ -536,10 +538,9 @@ final class AppSettingsStore {
     }
 
     func effectiveAutoDownloadCount(forFeedURL feedURL: String) -> Int {
-        let globalCount = int(SettingsKey.autoDownloadCount, default: SettingsDefault.autoDownloadCount)
-        let preferredCount = int(SettingsKey.preferredAutoDownloadCount, default: 3)
-        return podcastDownloadPolicy(forFeedURL: feedURL).effectiveCount(
-            globalCount: globalCount, preferredCount: preferredCount
+        podcastDownloadPolicy(forFeedURL: feedURL).effectiveCount(
+            globalCount: int(SettingsKey.autoDownloadCount, default: SettingsDefault.autoDownloadCount),
+            preferredCount: int(SettingsKey.preferredAutoDownloadCount, default: 3)
         )
     }
 

@@ -1139,12 +1139,16 @@ extension SubscriptionRepository {
         guard let downloader, !episodeIDsPerPodcast.isEmpty else { return }
         let settings = AppSettingsStore(context: context)
 
-        var readOnlyIDs: Set<PersistentIdentifier> = []
-        if let isEntitled, !isEntitled {
+        // Rank at most once per checkpoint, only when a feed actually opts in.
+        // The global preference alone cannot rule out a per-show override.
+        lazy var readOnlyIDs: Set<PersistentIdentifier> = {
+            guard let isEntitled, !isEntitled else { return [] }
             let allPodcasts = allPodcastsForCapCheck()
-            let grandfathered = AppSettingsStore(context: context).grandfatheredPodcastCount()
-            readOnlyIDs = PodcastCapPolicy.readOnlyPodcastIDs(in: allPodcasts, isEntitled: isEntitled, grandfatheredCount: grandfathered)
-        }
+            return PodcastCapPolicy.readOnlyPodcastIDs(
+                in: allPodcasts, isEntitled: isEntitled,
+                grandfatheredCount: settings.grandfatheredPodcastCount()
+            )
+        }()
 
         for episodeIDs in episodeIDsPerPodcast where !episodeIDs.isEmpty {
             // A stream-only show needs only one episode to identify its feed.
