@@ -21,9 +21,10 @@ LOGIC = ["QuickActionBuildersTests", "EpisodeTimeLogicTests", "AccessibilitySpee
 GROUPS = {
     "logic": LOGIC,
     "speech": ["EarshotSpeechTests/test" + name for name in (
-        "DurationOracle", "LibraryKnownDuration", "QueueKnownDuration", "EpisodeDetails",
+        "DurationOracle", "PairedDuration", "LibraryKnownDuration", "QueueKnownDuration", "EpisodeDetails",
         "DetailUnknownDuration", "DetailPlayedDuration", "DetailDurationDisabled",
-        "LibraryControls", "QueueControls", "LibraryDisabled", "QueueDisabled", "DuplicateHeadings")],
+        "LibraryControls", "QueueControls", "LibraryDisabled", "QueueDisabled", "DuplicateHeadings",
+        "DuplicateHeadingsImmediate", "DistinctHeadingsImmediate")],
     "screens": ["EarshotSurfaceTests/test" + name for name in (
         "Inbox", "Settings", "Player", "Downloads", "Library", "Discover", "EpisodePlayTargets", "SearchFieldsAtLargestText",
         "ListActionsAtLargestText", "EpisodeBadgeWrapping", "UpgradeContrastControl")],

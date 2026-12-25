@@ -1,3 +1,4 @@
+import notify
 import XCTest
 import UIKit
 
@@ -1878,6 +1879,45 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(show.waitForNonExistence(timeout: 10))
     }
 
+    func testSettingsVoiceOverDuringChangedFeedRefresh() throws {
+        guard #available(iOS 27.0, *) else {
+            throw XCTSkip("VoiceOver UI automation requires iOS 27")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshotSeed", "-screenshotScreen", "library",
+            "-heldRefreshUITest", "-changedFeedsUITest"
+        ]
+        app.launch()
+        let refresh = app.buttons["Refresh library"].firstMatch
+        XCTAssertTrue(refresh.waitForExistence(timeout: 20))
+        refresh.tap()
+        XCTAssertTrue(app.buttons["Refreshing library"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+
+        let voiceOver = XCUIDevice.shared.voiceOverService
+        try voiceOver.enable()
+        do {
+            defer { try? voiceOver.disable() }
+            var forward: [String] = []
+            for _ in 0..<5 { forward.append(try voiceOver.moveForward().utterance) }
+            XCTAssertEqual(try voiceOver.moveBackward().utterance, forward[3])
+            XCTAssertEqual(try voiceOver.moveBackward().utterance, forward[2])
+        }
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(app.buttons["Refreshing library"].exists)
+        XCTAssertTrue(refresh.waitForExistence(timeout: 60))
+        let show = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Our Perspective"
+        )).firstMatch
+        show.tap()
+        let arrival = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS %@", "Refresh arrival"
+        )).firstMatch
+        XCTAssertTrue(arrival.waitForExistence(timeout: 5))
+    }
+
     func testLargeLibraryPodcastActionsAndSettingsRemainReachableDuringHeldRefresh() {
         let app = XCUIApplication()
         app.launchArguments = [
@@ -3165,6 +3205,63 @@ final class EarshotSpeechTests: XCTestCase {
         ])
     }
 
+    func testPairedDuration() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
+        let vo = XCUIDevice.shared.voiceOverService
+        for (show, marker) in [("Talking Scripture", "Mountain"), ("Meridian Magazine", "Sunrise")] {
+            try await session("library", args: ["-speechMatrix", "-pairedSpeech", show]) { app in
+                let podcast = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", show)).firstMatch
+                guard podcast.waitForExistence(timeout: 20) else { return XCTFail("Missing show " + show) }
+                podcast.tap()
+                var values: [String] = []
+                for surface in ["Library", "Queue"] {
+                    let context = show + " " + surface
+                    if surface == "Queue" { app.tabBars.buttons["Queue"].tap() }
+                    let rows = app.buttons.matching(NSPredicate(
+                        format: "label CONTAINS %@ AND NOT label BEGINSWITH %@", "River journey", "Play "
+                    ))
+                    let row = rows.firstMatch
+                    guard row.waitForExistence(timeout: 10), row.isHittable else {
+                        return XCTFail("Missing episode on " + context)
+                    }
+                    try await activateSpeech(context)
+                    let ready = XCTNSPredicateExpectation(
+                        predicate: NSPredicate(format: "value CONTAINS %@", marker), object: row
+                    )
+                    let result = await XCTWaiter.fulfillment(of: [ready], timeout: 8)
+                    XCTAssertEqual(result, .completed, context)
+                    XCTAssertEqual(rows.count, 1, context)
+                    let value = try XCTUnwrap(row.value as? String)
+                    values.append(value)
+                    record(context, "button", row.label + " | " + value)
+                    row.tap()
+                    let deadline = ContinuousClock.now + .seconds(8)
+                    var speech = ""
+                    repeat {
+                        speech = try vo.currentSpeech().utterance
+                        if hasName(speech, "River journey") { break }
+                        try await Task.sleep(for: .milliseconds(120))
+                    } while ContinuousClock.now < deadline
+                    record(context, "focused", speech)
+                    XCTAssertTrue(hasName(speech, "River journey"), context)
+                    let next = try vo.moveForward().utterance
+                    record(context, "forward", next)
+                    XCTAssertTrue(hasName(next, "Forest trail") && next.contains(marker), context)
+                    XCTAssertFalse(next.localizedCaseInsensitiveContains("minute"), context)
+                    let back = try vo.moveBackward().utterance
+                    record(context, "backward", back)
+                    XCTAssertTrue(hasName(back, "River journey"), context)
+                    for text in [value, speech, back] {
+                        let start = try XCTUnwrap(text.range(of: marker), context + " " + text)
+                        XCTAssertTrue(hasDuration(String(text[..<start.lowerBound])), context + " " + text)
+                    }
+                    try vo.disable()
+                }
+                XCTAssertEqual(values[0], values[1], show)
+            }
+        }
+    }
+
     func testLibraryKnownDuration() async throws { try await checkKnown("episodeList") }
     func testQueueKnownDuration() async throws { try await checkKnown("queue") }
 
@@ -3279,18 +3376,42 @@ final class EarshotSpeechTests: XCTestCase {
     func testQueueDisabled() async throws { try await controls("queue", disabled: true) }
 
     func testDuplicateHeadings() async throws {
+        try await checkQueueHeadings(distinct: false, reverseImmediately: false)
+    }
+
+    func testDuplicateHeadingsImmediate() async throws {
+        try await checkQueueHeadings(distinct: false, reverseImmediately: true)
+    }
+
+    func testDistinctHeadingsImmediate() async throws {
+        try await checkQueueHeadings(distinct: true, reverseImmediately: true)
+    }
+
+    private func checkQueueHeadings(distinct: Bool, reverseImmediately: Bool) async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
-        try await session("queue", args: ["-speechMatrix"]) { app in
+        let second = distinct ? "Adventure" : "Disney"
+        let args = ["-speechMatrix", "-headingPair"] + (distinct ? ["-distinctHeadings"] : [])
+        try await session("queue", args: args) { app in
             let start = app.staticTexts["Double Tap, 1 episode"].firstMatch
             guard start.waitForExistence(timeout: 20) else { XCTFail("Setup: missing grouped Queue"); return }
             let headers = app.staticTexts.matching(identifier: "Disney, 2 episodes")
-            XCTAssertEqual(headers.count, 2)
+            XCTAssertEqual(headers.count, distinct ? 1 : 2)
+            let other = app.staticTexts.matching(identifier: "\(second), 2 episodes")
+            XCTAssertEqual(other.count, distinct ? 1 : 2)
+            let firstY = headers.element(boundBy: 0).frame.midY
+            let secondY = other.element(boundBy: distinct ? 0 : 1).frame.midY
+            record("grouped queue", "heading centers", "\(start.frame.midY), \(firstY), \(secondY)")
+            XCTAssertLessThan(start.frame.midY, firstY)
+            XCTAssertLessThan(firstY, secondY)
             try await activateSpeech("queue")
             start.tap()
             let first = try await findSpeech("queue", containing: "Double Tap", limit: 16)
             XCTAssertTrue(first.localizedCaseInsensitiveContains("heading"))
             let vo = XCUIDevice.shared.voiceOverService
-            let path = ["Opening", "Disney", "Harbor lights", "Twilight crossing", "Disney", "Morning ferry"]
+            // Sequential VoiceOver movement includes intervening episodes.
+            // XCUIVoiceOverService cannot select the system Headings rotor.
+            var path = ["Opening", "Disney", "Harbor lights", "Twilight crossing", second]
+            if !reverseImmediately { path.append("Morning ferry") }
             for reverse in [false, true] {
                 let expected = reverse ? Array((["Double Tap"] + Array(path.dropLast())).reversed()) : path
                 for title in expected {
@@ -3298,7 +3419,7 @@ final class EarshotSpeechTests: XCTestCase {
                     let speech = output.utterance
                     record("grouped queue", reverse ? "backward" : "forward", speech)
                     XCTAssertTrue(hasName(speech, title), "Expected \(title), heard \(speech)")
-                    let header = title == "Disney" || title == "Double Tap"
+                    let header = title == "Disney" || title == second || title == "Double Tap"
                     XCTAssertEqual(speech.localizedCaseInsensitiveContains("heading"), header)
                     if title == "Morning ferry" { XCTAssertTrue(hasDuration(speech)) }
                 }
@@ -4299,6 +4420,11 @@ final class NavigationPreviewUITests: XCTestCase {
         verifyTabs(["Queue", "Library", "Navigate"])
     }
 
+    private func revealFirstPosition() {
+        // Pulling down when the sheet is already at the top dismisses it.
+        if !app.staticTexts["position.inbox"].firstMatch.isHittable { app.swipeDown() }
+    }
+
     func testDragInEditorsKeepsNavigateSelected() {
         // Don't override the order via launch arguments. That higher priority
         // defaults domain masks changes while the editor is still presented.
@@ -4307,7 +4433,7 @@ final class NavigationPreviewUITests: XCTestCase {
         for editor in ["Manage Tabs", "Manage Navigate"] {
             tap(editor)
             tap(editor == "Manage Tabs" ? "Restore Default Tabs" : "Restore Navigate Order")
-            app.swipeDown()
+            revealFirstPosition()
             let handle = app.descendants(matching: .any)["handle.inbox"].firstMatch
             XCTAssertFalse(handle.exists)
             tap("Edit")
@@ -4396,19 +4522,333 @@ final class NavigationPreviewUITests: XCTestCase {
         verifyTabs(["Library", "Queue", "Inbox", "Navigate"])
     }
 
+    func testManageTabsSingleStops() throws {
+        try checkPinRows(settings: false)
+    }
+
+    func testSettingsSingleStopsInEdit() throws {
+        try checkPinRows(settings: true)
+    }
+
+    private func checkPinRows(settings: Bool) throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
+        let vo = XCUIDevice.shared.voiceOverService
+        let original = vo.isEnabled
+        if original { try vo.disable() }
+        defer { if original { try? vo.enable() } else { try? vo.disable() } }
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus"])
+        tabs["Navigate"].tap()
+        if settings { tap("Settings") }
+        tap("Manage Tabs")
+        tap("Restore Default Tabs")
+        app.swipeDown()
+        XCTAssertFalse(app.buttons["Unpin Library"].exists)
+        XCTAssertFalse(app.buttons["Pin Downloads"].firstMatch.isEnabled)
+        let full = app.staticTexts["available.downloads"].firstMatch
+        XCTAssertTrue((full.value as? String)?.contains("Unpin another tab first") == true)
+        tap("Unpin Queue")
+        XCTAssertTrue(app.buttons["Pin Queue"].firstMatch.isEnabled)
+        tap("Pin Queue")
+        tap("Unpin Queue")
+        if settings {
+            app.swipeDown()
+            tap("Edit")
+        }
+        try vo.enable()
+        let item = app.staticTexts["position.inbox"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+        let initial = try vo.currentSpeech().utterance
+        print("PIN first", initial)
+        XCTAssertTrue(initial.contains("Inbox") && initial.contains("Actions available"))
+        item.doubleTap()
+        XCTAssertTrue(item.exists, "Default activation must not unpin")
+        item.tap()
+        for name in ["Library", "Discover", "Other destinations", "Queue", "Downloads", "Settings", "Personal Audio"] {
+            let next = try vo.moveForward().utterance
+            print("PIN next", next)
+            XCTAssertTrue(next.contains(name), next)
+            if ["Queue", "Downloads", "Settings", "Personal Audio"].contains(name) {
+                XCTAssertTrue(next.contains("Actions available") && next.contains("Not pinned"), next)
+            }
+        }
+        XCTAssertFalse(app.buttons["Unpin Inbox"].exists)
+        XCTAssertFalse(app.buttons["Pin Queue"].exists)
+        XCTAssertFalse(app.buttons["Right.inbox"].exists)
+        try vo.disable()
+        if settings { tap("Finish Editing") }
+        tap("Restore Default Tabs")
+        tap("Done")
+        verifyTabs(standard)
+    }
+
     func testVoiceOverMove() async throws {
-        try await exerciseMoves(settings: false)
+        try await exerciseQueueActions(settings: false)
     }
 
     func testSettingsVoiceOverMoves() async throws {
-        try await exerciseMoves(settings: true)
+        try await exerciseQueueActions(settings: true)
+    }
+
+    private func exerciseQueueActions(settings: Bool) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
+        let vo = XCUIDevice.shared.voiceOverService
+        let original = vo.isEnabled
+        if original { try vo.disable() }
+        defer { if original { try? vo.enable() } else { try? vo.disable() } }
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus", "-exerciseQueueActions"])
+        tabs["Navigate"].tap()
+        if settings { tap("Settings") }
+        tap("Manage Tabs")
+        tap("Restore Default Tabs")
+        app.swipeDown()
+        if settings { tap("Edit") }
+        try vo.enable()
+        // A touch on Queue waits for UI idleness through the first action,
+        // sometimes missing that sample. Enter via the previous row instead.
+        let first = app.staticTexts["position.inbox"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        first.tap()
+        let next = try vo.moveForward().utterance
+        XCTAssertTrue(next.contains("Queue") && next.contains("Actions available"), next)
+        let done = app.buttons["Done"].firstMatch
+        for (order, phrase) in [
+            ("inbox,library,discover", "Not pinned"),
+            ("inbox,library,discover,queue", "4 of 4"),
+            ("inbox,library,queue,discover", "3 of 4"),
+            ("inbox,queue,library,discover", "2 of 4"),
+            ("inbox,library,queue,discover", "3 of 4"),
+            ("inbox,library,discover", "Not pinned")
+        ] {
+            let predicate = NSPredicate(format: "value BEGINSWITH %@", order + "|")
+            let ready = await fulfillmentResult(predicate, on: done)
+            let trace = (done.value as? String ?? "").components(separatedBy: "|")
+            let speech = try vo.currentSpeech().utterance
+            print("PIN result", trace, speech)
+            XCTAssertTrue(ready)
+            XCTAssertTrue(trace.dropFirst().allSatisfy { $0.contains(":text:Queue") })
+            let expectedLabel = phrase == "Not pinned" ? "Queue" : "Queue, " + phrase
+            XCTAssertTrue(trace.last?.hasSuffix(":text:" + expectedLabel) == true)
+            XCTAssertTrue(speech.contains("Queue") && speech.contains(phrase), speech)
+        }
+        try vo.disable()
+        if settings { tap("Finish Editing") }
+        tap("Restore Default Tabs")
+        tap("Done")
+        verifyTabs(standard)
+    }
+
+    func testTwoDestinationActions() async throws {
+        try await exercisePair(reverse: false)
+    }
+
+    func testReverseDestinationActions() async throws {
+        try await exercisePair(reverse: true)
+    }
+
+    func testRelativeDestinationDrops() async throws {
+        try await exercisePair(reverse: false, relative: true, cancel: true)
+    }
+
+    func testDirectRelativeDrops() async throws {
+        try await exercisePair(reverse: false, relative: true)
+    }
+
+    private func exercisePair(reverse: Bool, relative: Bool = false, cancel: Bool = false) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
+        let vo = XCUIDevice.shared.voiceOverService
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus", "-exercisePair"]
+            + (reverse ? ["-reversePair"] : []) + (relative ? ["-relativeDrops"] : []) + (cancel ? ["-cancelFirst"] : []))
+        tabs["Navigate"].tap()
+        tap("Manage Navigate")
+        tap("Restore Navigate Order")
+        revealFirstPosition()
+        tap("Edit")
+        tap(reverse ? "Move Up, Queue" : "Move Down, Queue")
+        tap("Finish Editing")
+        let inbox = app.staticTexts["position.inbox"].firstMatch
+        let library = app.staticTexts["position.library"].firstMatch
+        let queue = app.staticTexts["position.queue"].firstMatch
+        func checkOrder(_ rows: [XCUIElement]) {
+            for (first, second) in zip(rows, rows.dropFirst()) {
+                XCTAssertLessThan(first.frame.midY, second.frame.midY)
+            }
+        }
+        checkOrder(reverse ? [queue, inbox, library] : [inbox, library, queue])
+        try vo.enable()
+        defer { try? vo.disable() }
+        let startup = ContinuousClock.now + .seconds(35)
+        while (try? vo.currentSpeech().utterance.isEmpty) != false {
+            guard ContinuousClock.now < startup else {
+                XCTFail("No starting VoiceOver speech in Manage Navigate")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        let intro = app.staticTexts["Move destinations up or down without changing your bottom tabs."].firstMatch
+        intro.tap()
+        func hear(_ spoken: String, _ label: String) {
+            print("PAIR", label, spoken)
+            XCTAssertTrue(spoken.contains(label), spoken)
+        }
+        func position(_ label: String) async throws {
+            XCTAssertEqual(notify_post("media.payown.earshot.tests.destination"), 0)
+            let deadline = ContinuousClock.now + .seconds(10)
+            var last = ""
+            while ContinuousClock.now < deadline {
+                let speech = (try? vo.currentSpeech().utterance) ?? ""
+                if speech != last { print("PAIR speech", speech); last = speech }
+                if speech.contains(label) {
+                    print("PAIR moved", speech)
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("PAIR lost", app.buttons["Done"].firstMatch.value ?? "nil", try vo.moveForward().utterance)
+            XCTFail("Missing moved position " + label)
+        }
+        let sequence: [String]
+        let expected: [String]
+        if reverse {
+            hear(try vo.moveForward().utterance, "Queue, 1")
+            hear(try vo.moveForward().utterance, "Inbox, 2")
+            try await position("Inbox, 1")
+            hear(try vo.moveForward().utterance, "Queue, 2")
+            try await position("Queue, 3")
+            sequence = try [vo.moveBackward(), vo.moveBackward(), vo.moveForward(), vo.moveForward()].map(\.utterance)
+            expected = ["Library, 2", "Inbox, 1", "Library, 2", "Queue, 3"]
+        } else {
+            hear(try vo.moveForward().utterance, "Inbox, 1")
+            if cancel {
+                try await position("Picked up Inbox")
+                hear(try vo.moveForward().utterance, "Library, 2")
+                hear(try vo.moveBackward().utterance, "Inbox, 1")
+                try await position("Move cancelled")
+            }
+            hear(try vo.moveForward().utterance, "Library, 2")
+            hear(try vo.moveForward().utterance, "Queue, 3")
+            if relative {
+                try await position("Picked up Queue")
+                hear(try vo.moveBackward().utterance, "Library, 2")
+            }
+            try await position("Queue, 2")
+            hear(try vo.moveForward().utterance, "Library, 3")
+            hear(try vo.moveBackward().utterance, "Queue, 2")
+            hear(try vo.moveBackward().utterance, "Inbox, 1")
+            if relative {
+                try await position("Picked up Inbox")
+                hear(try vo.moveForward().utterance, "Queue, 2")
+            }
+            try await position("Inbox, 2")
+            // No snapshots or focus resets between the second move and the flick.
+            sequence = try [vo.moveForward(), vo.moveBackward(), vo.moveBackward(), vo.moveForward(), vo.moveForward()].map(\.utterance)
+            expected = ["Library, 3", "Inbox, 2", "Queue, 1", "Inbox, 2", "Library, 3"]
+        }
+        let trace = app.buttons["Done"].firstMatch.value as? String ?? ""
+        print("PAIR result", sequence, trace, queue.frame.midY, inbox.frame.midY, library.frame.midY)
+        for (speech, label) in zip(sequence, expected) {
+            hear(speech, label)
+        }
+        XCTAssertTrue(trace.hasPrefix(reverse ? "inbox,library,queue," : "queue,inbox,library,"))
+        checkOrder(reverse ? [inbox, library, queue] : [queue, inbox, library])
+        try vo.disable()
+        tap("Done")
+        app.terminate()
+        startPreview()
+        tabs["Navigate"].tap()
+        tap("Manage Navigate")
+        checkOrder(reverse ? [inbox, library, queue] : [queue, inbox, library])
+        tap("Restore Navigate Order")
+        tap("Done")
+    }
+
+    func testDestinationRotorTraversal() async throws {
+        try await exerciseDestinations(immediate: false, reverse: false)
+    }
+
+    func testDestinationImmediateTraversal() async throws {
+        try await exerciseDestinations(immediate: true, reverse: false)
+    }
+
+    func testDestinationReversalTraversal() async throws {
+        try await exerciseDestinations(immediate: false, reverse: true)
+    }
+
+    private func exerciseDestinations(immediate: Bool, reverse: Bool) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
+        let vo = XCUIDevice.shared.voiceOverService
+        var args = ["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus", "-exerciseDestinationActions"]
+        if reverse { args.append("-reverseDestination") }
+        launch(args)
+        tabs["Navigate"].tap()
+        tap("Manage Navigate")
+        tap("Restore Navigate Order")
+        revealFirstPosition()
+        tap("Edit")
+        tap("Move Down, Queue")
+        tap("Finish Editing")
+        let inbox = app.staticTexts["position.inbox"].firstMatch
+        let library = app.staticTexts["position.library"].firstMatch
+        let queue = app.staticTexts["position.queue"].firstMatch
+        XCTAssertLessThan(inbox.frame.midY, library.frame.midY)
+        XCTAssertLessThan(library.frame.midY, queue.frame.midY)
+        try vo.enable()
+        defer { try? vo.disable() }
+        let startup = ContinuousClock.now + .seconds(35)
+        while (try? vo.currentSpeech().utterance.isEmpty) != false {
+            guard ContinuousClock.now < startup else {
+                XCTFail("No starting VoiceOver speech in Manage Navigate")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        let intro = app.staticTexts["Move destinations up or down without changing your bottom tabs."].firstMatch
+        intro.tap()
+        let start = try vo.moveForward().utterance
+        print("VERTICAL initial", start)
+        XCTAssertTrue(start.contains("Inbox, 1 of 7"), start)
+        let done = app.buttons["Done"].firstMatch
+        if immediate || reverse {
+            for position in reverse ? [2, 3, 2, 3, 2] : [2] {
+                let deadline = ContinuousClock.now + .seconds(9)
+                while true {
+                    let current = (try? vo.currentSpeech().utterance) ?? ""
+                    if current.contains("Inbox, \(position) of 7") {
+                        print("VERTICAL position", current)
+                        break
+                    }
+                    guard ContinuousClock.now < deadline else {
+                        XCTFail("Expected Inbox at \(position), heard \(current)")
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(75))
+                }
+            }
+        }
+        if !immediate {
+            let match = NSPredicate(format: "value BEGINSWITH %@", "library,inbox,queue,")
+            let ready = await fulfillmentResult(match, on: done)
+            let focus = done.value as? String ?? ""
+            let current = try vo.currentSpeech().utterance
+            print("VERTICAL trace", focus, current)
+            XCTAssertTrue(ready)
+            XCTAssertTrue(focus.hasSuffix(":text:Inbox, 2 of 7"))
+            XCTAssertTrue(current.contains("Inbox, 2 of 7"), current)
+        }
+        // No snapshot, wait or refocus between hearing the position and the immediate flick.
+        let moves = try [vo.moveForward(), vo.moveBackward(), vo.moveBackward(), vo.moveForward()].map(\.utterance)
+        print("VERTICAL neighbors", moves, library.frame.midY, inbox.frame.midY, queue.frame.midY)
+        XCTAssertLessThan(library.frame.midY, inbox.frame.midY)
+        XCTAssertLessThan(inbox.frame.midY, queue.frame.midY)
+        for (spoken, expected) in zip(moves, ["Queue, 3", "Inbox, 2", "Library, 1", "Inbox, 2"]) {
+            XCTAssertTrue(spoken.contains(expected), spoken)
+        }
+        try vo.disable()
+        tap("Restore Navigate Order")
+        tap("Done")
     }
 
     func testNavigateVoiceOverMoves() async throws {
-        try await exerciseMoves(settings: false, vertical: true)
-    }
-
-    private func exerciseMoves(settings: Bool, vertical: Bool = false) async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
         let vo = XCUIDevice.shared.voiceOverService
         let original = vo.isEnabled
@@ -4418,17 +4858,11 @@ final class NavigationPreviewUITests: XCTestCase {
         }
         launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus"])
         tabs["Navigate"].tap()
-        if settings { tap("Settings") }
-        tap(vertical ? "Manage Navigate" : "Manage Tabs")
-        tap(vertical ? "Restore Navigate Order" : "Restore Default Tabs")
-        app.swipeDown()
-        if settings {
-            tap("Unpin Discover")
-            app.swipeDown()
-        }
+        tap("Manage Navigate")
+        tap("Restore Navigate Order")
+        revealFirstPosition()
         tap("Edit")
-        var pins = settings ? ["Inbox", "Queue", "Library"] : ["Inbox", "Queue", "Library", "Discover"]
-        if vertical { pins += ["Downloads", "Settings", "Personal Audio"] }
+        var pins = ["Inbox", "Queue", "Library", "Discover", "Downloads", "Settings", "Personal Audio"]
         try vo.enable()
         func speech(_ fragment: String) async throws -> String {
             let deadline = ContinuousClock.now + .seconds(7)
@@ -4453,7 +4887,7 @@ final class NavigationPreviewUITests: XCTestCase {
             XCTAssertTrue(button.waitForExistence(timeout: 5) && button.isHittable, control)
             if !keepFocus {
                 button.tap()
-                let spokenDirection = vertical ? (delta < 0 ? "Up" : "Down") : direction
+                let spokenDirection = delta < 0 ? "Up" : "Down"
                 _ = try await speech("Move \(spokenDirection), \(tab)")
             }
             button.doubleTap()
@@ -4480,19 +4914,12 @@ final class NavigationPreviewUITests: XCTestCase {
             XCTAssertEqual(button.exists, !edge)
         }
 
-        if settings {
-            try await move("Queue", -1)
-            try await move("Queue", 1)
-            try await move("Queue", 1, keepFocus: true)
-            try await move("Queue", -1)
-        } else {
-            try await move("Inbox", 1)
-            try await move("Inbox", 1, keepFocus: true)
-            try await move("Inbox", -1)
-            try await move("Inbox", -1, keepFocus: true)
-        }
+        try await move("Inbox", 1)
+        try await move("Inbox", 1, keepFocus: true)
+        try await move("Inbox", -1)
+        try await move("Inbox", -1, keepFocus: true)
         try vo.disable()
-        tap(vertical ? "Restore Navigate Order" : "Restore Default Tabs")
+        tap("Restore Navigate Order")
         tap("Done")
         verifyTabs(standard)
     }

@@ -612,6 +612,28 @@ final class QueueRepositoryTests: XCTestCase {
         XCTAssertEqual(groups[1].episodes.map(\.title), ["Ep b1"])
     }
 
+    func testSameTitleQueueHeadingsRetainDistinctPodcastIdentities() throws {
+        let context = TestStore.freshContext()
+        let shows = [
+            Podcast(feedURL: "https://fixture.invalid/before", title: "Double Tap"),
+            Podcast(feedURL: "https://public.invalid/show.xml", title: "Disney"),
+            Podcast(feedURL: "https://members.invalid/private/show.xml", title: "Disney")
+        ]
+        for show in shows { context.insert(show) }
+        let rows = [0, 1, 1, 2, 2].enumerated().map { index, show in
+            makeEpisode(context, "row-\(index)", podcast: shows[show])
+        }
+        try context.save()
+        let repository = QueueRepository(context: context)
+        rows.forEach(repository.add)
+        let groups = repository.groupedQueue()
+        XCTAssertEqual(groups.map(\.title), ["Double Tap", "Disney", "Disney"])
+        XCTAssertEqual(groups.map(\.id), shows.map { .podcast($0.persistentModelID) })
+        XCTAssertEqual(Set(groups.map(\.id)).count, 3)
+        XCTAssertEqual(groups.map { $0.episodes.map(\.guid) },
+                       [["row-0"], ["row-1", "row-2"], ["row-3", "row-4"]])
+    }
+
     func testOnlyFolderQueueGroupProducesPlaybackOrigin() {
         let folder = PodcastFolder(name: "News")
         let podcast = Podcast(feedURL: "https://x/a.xml", title: "A")

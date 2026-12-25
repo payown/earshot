@@ -1,5 +1,6 @@
 #if EARSHOT_NAVIGATION_PREVIEW
 import XCTest
+import UIKit
 @testable import Earshot
 
 final class NavigationPreviewTests: XCTestCase {
@@ -32,21 +33,37 @@ final class NavigationPreviewTests: XCTestCase {
         }
     }
 
+    func testPinActionCannotReverseOrBypassCapacity() {
+        var order = PreviewOrder()
+        XCTAssertTrue(order.isFull)
+        XCTAssertFalse(order.setPinned(true, tab: .downloads))
+        XCTAssertFalse(order.setPinned(false, tab: .library))
+        XCTAssertFalse(order.setPinned(false, tab: .navigate))
+        XCTAssertTrue(order.setPinned(false, tab: .queue))
+        XCTAssertFalse(order.setPinned(false, tab: .queue))
+        XCTAssertFalse(order.setPinned(true, tab: .navigate))
+        XCTAssertFalse(order.setPinned(true, tab: .inbox))
+        XCTAssertTrue(order.setPinned(true, tab: .downloads))
+        XCTAssertFalse(order.setPinned(true, tab: .downloads))
+        XCTAssertFalse(order.setPinned(true, tab: .queue))
+        XCTAssertEqual(order.tabs, [.inbox, .library, .discover, .downloads, .navigate])
+    }
+
     func testMoveAndPin() {
         var order = PreviewOrder()
         order.move(.inbox, by: -1)
         order.move(.discover, by: 1)
         order.move(.library, by: 2)
-        order.toggle(.settings)
-        order.toggle(.library)
-        order.toggle(.navigate)
+        order.setPinned(true, tab: .settings)
+        order.setPinned(false, tab: .library)
+        order.setPinned(true, tab: .navigate)
         XCTAssertEqual(order, PreviewOrder())
         order.move(.inbox, by: 1)
         XCTAssertEqual(order.pins, [.queue, .inbox, .library, .discover])
         order.move(.inbox, by: -1)
         XCTAssertEqual(order, PreviewOrder())
-        order.toggle(.queue)
-        order.toggle(.settings)
+        order.setPinned(false, tab: .queue)
+        order.setPinned(true, tab: .settings)
         XCTAssertEqual(order.tabs, [.inbox,.library,.discover,.settings,.navigate])
     }
 
@@ -76,6 +93,117 @@ final class NavigationPreviewTests: XCTestCase {
         XCTAssertEqual(PreviewOrder(order.encoded, destinations: true), order)
         XCTAssertEqual(PreviewOrder().pins, [.inbox, .queue, .library, .discover])
         XCTAssertFalse(PreviewOrder().pins.contains(.personalAudio))
+    }
+
+    func testDestinationNeighborsFollowRepeatedMovesAndRelaunch() throws {
+        var order = PreviewOrder("inbox,library,queue", destinations: true)
+        func check(_ delta: Int, _ before: PreviewTab?, _ after: PreviewTab?,
+                   file: StaticString = #filePath, line: UInt = #line) throws {
+            order.move(.inbox, by: delta)
+            let saved = PreviewOrder(order.encoded, destinations: true)
+            XCTAssertEqual(saved, order, file: file, line: line)
+            let index = try XCTUnwrap(saved.pins.firstIndex(of: .inbox))
+            XCTAssertEqual(index > 0 ? saved.pins[index - 1] : nil, before, file: file, line: line)
+            XCTAssertEqual(index + 1 < saved.pins.count ? saved.pins[index + 1] : nil, after, file: file, line: line)
+        }
+        try check(-1, nil, .library)
+        try check(1, .library, .queue)
+        try check(1, .queue, .discover)
+        try check(-1, .library, .queue)
+        try check(1, .queue, .discover)
+        order.move(.inbox, to: order.pins.count - 1)
+        try check(1, .personalAudio, nil)
+        try check(-1, .settings, .personalAudio)
+    }
+
+    @MainActor
+    func testNavigateStackKeepsLabelsAndActionsInCurrentOrder() throws {
+        let stack = PreviewDestinationRows.Stack()
+        stack.axis = .vertical
+        stack.frame = CGRect(x: 0, y: 0, width: 360, height: 640)
+        var calls = 0
+        func render(_ names: [PreviewTab]) throws -> [UILabel] {
+            stack.render(names) { _, _, _ in calls += 1; return names }
+            stack.layoutIfNeeded()
+            let rows = try XCTUnwrap(stack.accessibilityElements as? [UILabel])
+            XCTAssertEqual(rows.map(\.accessibilityIdentifier), names.map { "position." + $0.rawValue })
+            XCTAssertEqual(rows.compactMap(\.superview), stack.arrangedSubviews)
+            for (index, row) in rows.enumerated() {
+                let expected = (index == 0 ? [] : ["Move Up"]) + (index == rows.count - 1 ? [] : ["Move Down"]) + ["Pick Up"]
+                XCTAssertEqual(row.accessibilityCustomActions?.map(\.name) ?? [], expected)
+            }
+            return rows
+        }
+        let original = try render([.inbox, .library, .queue])
+        let old = try XCTUnwrap(original[2].accessibilityCustomActions?.first)
+        let first = try render([.inbox, .queue, .library])
+        XCTAssertTrue(first[1] === original[2])
+        XCTAssertEqual(old.actionHandler?(old), false)
+        let second = try render([.queue, .inbox, .library])
+        XCTAssertTrue(second[0] === original[2])
+        XCTAssertEqual(second.map(\.text), ["Queue, 1 of 3", "Inbox, 2 of 3", "Library, 3 of 3"])
+        XCTAssertEqual(calls, 0)
+        let down = try XCTUnwrap(second[0].accessibilityCustomActions?.first)
+        XCTAssertEqual(down.actionHandler?(down), true)
+        XCTAssertEqual(calls, 1)
+    }
+
+    @MainActor
+    func testScopedPickupAndInvalidation() throws {
+        let stack = PreviewDestinationRows.Stack()
+        let other = PreviewDestinationRows.Stack()
+        let initial: [PreviewTab] = [.inbox, .library, .queue]
+        var saved = initial
+        var commits = 0
+        stack.render(initial) { source, snapshot, index in
+            guard snapshot == saved else { return nil }
+            var order = PreviewOrder("inbox,library,queue")
+            order.move(source, to: index)
+            commits += 1
+            saved = order.pins
+            return saved
+        }
+        other.render([.queue, .library]) { _, _, _ in XCTFail("Wrong container"); return nil }
+        let rows = try XCTUnwrap(stack.accessibilityElements as? [UILabel])
+        func action(_ index: Int, _ name: String) throws -> UIAccessibilityCustomAction {
+            try XCTUnwrap(rows[index].accessibilityCustomActions?.first { $0.name == name })
+        }
+        func run(_ command: UIAccessibilityCustomAction, _ expected: Bool = true) {
+            XCTAssertEqual(command.actionHandler?(command), expected)
+        }
+        run(try action(1, "Pick Up"))
+        XCTAssertEqual(rows.map { $0.accessibilityCustomActions?.map(\.name) },
+                       [["Drop Before"], ["Cancel Move"], ["Drop After"]])
+        XCTAssertEqual((other.accessibilityElements?.first as? UILabel)?.accessibilityCustomActions?.map(\.name),
+                       ["Move Down", "Pick Up"])
+        let stale = try action(0, "Drop Before")
+        run(try action(1, "Cancel Move"))
+        run(try action(1, "Pick Up"))
+        run(stale, false)
+        let background = try action(2, "Drop After")
+        stack.abandon()
+        run(background, false)
+        XCTAssertEqual(saved, initial)
+        XCTAssertEqual(commits, 0)
+        run(try action(1, "Pick Up"))
+        run(try action(2, "Drop After"))
+        XCTAssertEqual(saved, [.inbox, .queue, .library])
+        XCTAssertEqual(commits, 1)
+        run(try action(1, "Pick Up"))
+        let left = try action(0, "Drop Before")
+        stack.invalidate()
+        run(left, false)
+        XCTAssertEqual(commits, 1)
+    }
+
+    func testRelativeMoveBoundaries() {
+        let members: [PreviewTab] = [.inbox, .library, .queue]
+        XCTAssertNil(PreviewMove(.queue, relativeTo: .queue, side: .after, in: members))
+        XCTAssertNil(PreviewMove(.settings, relativeTo: .queue, side: .after, in: members))
+        XCTAssertNil(PreviewMove(.queue, relativeTo: .settings, side: .before, in: members))
+        XCTAssertNil(PreviewMove(.queue, relativeTo: .library, side: .after, in: members))
+        XCTAssertEqual(PreviewMove(.queue, relativeTo: .inbox, side: .before, in: members)?.result,
+                       [.queue, .inbox, .library])
     }
 
     func testResolveAll() {

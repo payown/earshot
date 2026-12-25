@@ -865,7 +865,9 @@ extension SubscriptionRepository {
                             || !$0.outcome.inboxDismissedEpisodeIDs.isEmpty
                     }
                     .compactMap { progress -> (PersistentIdentifier, RefreshOutcome)? in
-                        guard let id = self.podcast(forFeedURL: progress.feedURL)?.persistentModelID else { return nil }
+                        // Resolve the exact saved show once, skipping concurrently deleted rows.
+                        let id = progress.podcastID
+                        guard self.podcast(forPersistentID: id) != nil else { return nil }
                         return (id, progress.outcome)
                     }
                 // A normal 304/unchanged checkpoint has no Podcast/Episode model
@@ -885,7 +887,8 @@ extension SubscriptionRepository {
                     }
                     self.mergeBackgroundWrites(
                         affectedPodcastIDs: fullRefaults,
-                        singleInsertions: singleInsertions
+                        singleInsertions: singleInsertions,
+                        checkpointOnly: true
                     )
                 }
                 self.publishInboxReentries(
@@ -1177,12 +1180,14 @@ extension SubscriptionRepository {
     /// network refresh it follows.
     private func mergeBackgroundWrites(
         affectedPodcastIDs: [PersistentIdentifier] = [],
-        singleInsertions: [(podcastID: PersistentIdentifier, episodeID: PersistentIdentifier)] = []
+        singleInsertions: [(podcastID: PersistentIdentifier, episodeID: PersistentIdentifier)] = [],
+        checkpointOnly: Bool = false
     ) {
-        // Re-register podcast rows so the Library @Query and any held Podcast
-        // reflect the background save. Cheap — a few hundred small rows, no
-        // episode graph.
-        _ = try? context.fetch(FetchDescriptor<Podcast>())
+        // Refresh checkpoints already fetched each affected show by ID.
+        // Imports and other writers retain the full reconciliation.
+        if !checkpointOnly {
+            _ = try? context.fetch(FetchDescriptor<Podcast>())
+        }
         // Re-fault ONLY the episodes of the podcasts this write actually touched,
         // one podcast at a time, instead of materializing the ENTIRE Episode table
         // at once. The old blanket `fetch(Episode)` was the #696 OOM: measured on

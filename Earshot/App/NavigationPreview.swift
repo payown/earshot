@@ -1,5 +1,8 @@
 #if EARSHOT_NAVIGATION_PREVIEW
 import SwiftUI
+#if DEBUG && targetEnvironment(simulator)
+import notify
+#endif
 
 /// Device-local experiment. Neither key participates in synced app settings.
 enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
@@ -40,6 +43,27 @@ enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
         case .personalAudio: "waveform"
         case .navigate: "square.grid.2x2"
         }
+    }
+}
+
+/// A proposal belongs to one ordered collection. Never transfer membership.
+struct PreviewMove {
+    enum Side { case before, after }
+    let item: PreviewTab
+    let index: Int
+    let result: [PreviewTab]
+
+    init?(_ item: PreviewTab, relativeTo target: PreviewTab, side: Side, in members: [PreviewTab]) {
+        guard item != target, let old = members.firstIndex(of: item) else { return nil }
+        var next = members
+        next.remove(at: old)
+        guard let anchor = next.firstIndex(of: target) else { return nil }
+        let index = side == .before ? anchor : anchor + 1
+        guard index != old else { return nil }
+        next.insert(item, at: index)
+        self.item = item
+        self.index = index
+        result = next
     }
 }
 
@@ -87,14 +111,28 @@ struct PreviewOrder: Equatable {
     mutating func move(_ tab: PreviewTab, to target: Int) {
         guard let index = pins.firstIndex(of: tab), pins.indices.contains(target),
               index != target else { return }
-        pins.remove(at: index)
-        pins.insert(tab, at: target)
+        guard let move = PreviewMove(tab, relativeTo: pins[target],
+                                     side: index < target ? .after : .before, in: pins) else { return }
+        pins = move.result
     }
 
-    mutating func toggle(_ tab: PreviewTab) {
-        guard tab != .library, tab != .navigate else { return }
-        if pins.contains(tab) { pins.removeAll { $0 == tab } }
-        else if pins.count < Self.capacity { pins.append(tab) }
+    var isFull: Bool { pins.count >= Self.capacity }
+
+    func canUnpin(_ tab: PreviewTab) -> Bool {
+        tab != .library && tab != .navigate && pins.contains(tab)
+    }
+
+    // A delayed action must never toggle the destination back the other way.
+    @discardableResult
+    mutating func setPinned(_ pinned: Bool, tab: PreviewTab) -> Bool {
+        if pinned {
+            guard !isFull, available.contains(tab) else { return false }
+            pins.append(tab)
+        } else {
+            guard canUnpin(tab) else { return false }
+            pins.removeAll { $0 == tab }
+        }
+        return true
     }
 }
 
@@ -127,6 +165,162 @@ enum PreviewFocus: Hashable {
     }
 }
 
+/// One ordered accessibility container for the non-Edit rows. Edit mode
+/// uses the existing SwiftUI controls, including the drag and keyboard paths.
+struct PreviewDestinationRows: UIViewRepresentable {
+    let pins: [PreviewTab]
+    let move: (PreviewTab, [PreviewTab], Int) -> [PreviewTab]?
+
+    func makeUIView(context: Context) -> Stack {
+        let stack = Stack()
+        NotificationCenter.default.addObserver(stack, selector: #selector(Stack.abandon),
+                                               name: UIApplication.didEnterBackgroundNotification, object: nil)
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.isAccessibilityElement = false
+        stack.accessibilityContainerType = .semanticGroup
+        return stack
+    }
+
+    static func dismantleUIView(_ stack: Stack, coordinator: ()) {
+        NotificationCenter.default.removeObserver(stack)
+        stack.invalidate()
+    }
+
+    func updateUIView(_ stack: Stack, context: Context) {
+        stack.render(pins, move: move)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Stack, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        return uiView.systemLayoutSizeFitting(
+            CGSize(width: width, height: 0),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+        )
+    }
+
+    final class Stack: UIStackView {
+        private var order: [PreviewTab] = []
+        private var rows: [PreviewTab: UILabel] = [:]
+        private var apply: ((PreviewTab, [PreviewTab], Int) -> [PreviewTab]?)?
+
+        private var held: PreviewTab?
+        private var revision = 0
+
+        func invalidate() {
+            revision += 1
+            held = nil
+            apply = nil
+        }
+
+        @objc func abandon() {
+            guard held != nil else { return }
+            held = nil
+            configureActions()
+        }
+
+        private func configureActions() {
+            revision += 1
+            let token = revision
+            for (index, tab) in order.enumerated() {
+                var actions: [UIAccessibilityCustomAction] = []
+                func add(_ name: String, _ body: @escaping (Stack) -> Bool) {
+                    actions.append(UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                        guard let self, self.revision == token else { return false }
+                        return body(self)
+                    })
+                }
+                if let source = held {
+                    for side in [PreviewMove.Side.before, .after] {
+                        guard let proposal = PreviewMove(source, relativeTo: tab, side: side, in: order) else { continue }
+                        let name = side == .before ? String(localized: "Drop Before") : String(localized: "Drop After")
+                        add(name) { $0.finish(proposal.item, at: proposal.index) }
+                    }
+                    // Keep cancellation on the picked row. A focus jump from
+                    // another row can leave VoiceOver on the wrong destination.
+                    if source == tab {
+                        add(String(localized: "Cancel Move")) { stack in
+                            stack.abandon()
+                            Announcer.announce(String(localized: "Move cancelled"))
+                            return true
+                        }
+                    }
+                } else {
+                    if index > 0 {
+                        add(String(localized: "Move Up")) { $0.finish(tab, at: index - 1) }
+                    }
+                    if index + 1 < order.count {
+                        add(String(localized: "Move Down")) { $0.finish(tab, at: index + 1) }
+                    }
+                    if order.count > 1 {
+                        add(String(localized: "Pick Up")) { stack in
+                            stack.held = tab
+                            stack.configureActions()
+                            Announcer.announce(String(localized: "Picked up \(tab.title). Choose Drop Before or Drop After on a destination. Return to \(tab.title) to cancel."))
+                            return true
+                        }
+                    }
+                }
+                rows[tab]?.accessibilityCustomActions = actions
+            }
+        }
+
+        private func finish(_ tab: PreviewTab, at index: Int) -> Bool {
+            guard let apply, let next = apply(tab, order, index) else {
+                abandon()
+                return false
+            }
+            render(next, move: apply)
+            layoutIfNeeded()
+            UIAccessibility.post(notification: .layoutChanged, argument: rows[tab])
+            return true
+        }
+
+        func render(_ pins: [PreviewTab], move: @escaping (PreviewTab, [PreviewTab], Int) -> [PreviewTab]?) {
+            apply = move
+            guard order != pins else { return }
+            held = nil
+            order = pins
+            for (index, tab) in pins.enumerated() {
+                let label = rows[tab] ?? makeLabel()
+                rows[tab] = label
+                if let card = label.superview, arrangedSubviews[index] !== card {
+                    removeArrangedSubview(card)
+                    insertArrangedSubview(card, at: index)
+                    insertSubview(card, at: index)
+                }
+                label.text = String(localized: "\(tab.title), \(index + 1) of \(pins.count)")
+                label.accessibilityIdentifier = "position.\(tab.rawValue)"
+            }
+            configureActions()
+            accessibilityElements = pins.compactMap { rows[$0] }
+            setNeedsLayout()
+        }
+
+        private func makeLabel() -> UILabel {
+            let card = UIView()
+            card.backgroundColor = .systemBackground
+            card.layer.cornerRadius = 14
+            let label = UILabel()
+            label.numberOfLines = 0
+            label.font = .preferredFont(forTextStyle: .headline)
+            label.adjustsFontForContentSizeCategory = true
+            label.isAccessibilityElement = true
+            label.translatesAutoresizingMaskIntoConstraints = false
+            card.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+                label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+                label.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
+                label.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16)
+            ])
+            addArrangedSubview(card)
+            return label
+        }
+
+    }
+}
+
 struct PreviewTabEditor: View {
     private let destinations: Bool
     @AppStorage private var stored: String
@@ -136,6 +330,7 @@ struct PreviewTabEditor: View {
         _stored = AppStorage(wrappedValue: "", destinations ? PreviewOrder.destinationsKey : PreviewOrder.orderKey)
     }
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @AccessibilityFocusState private var focused: PreviewFocus?
     @State private var pendingFocus: PreviewFocus?
     #if DEBUG
@@ -148,16 +343,40 @@ struct PreviewTabEditor: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(destinations ? "Destinations" : "Pinned tabs").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    if destinations {
-                        Text("Move destinations up or down without changing your bottom tabs.")
-                    } else {
-                        Text("Pin up to four tabs. Library stays pinned. Navigate is always last and includes every destination.")
+            ScrollViewReader { scroll in
+                editor
+                    .onChange(of: stored) { _, _ in
+                        if let pendingFocus {
+                            if case .pin(let tab) = pendingFocus { scroll.scrollTo(tab) }
+                            if case .position(let tab) = pendingFocus { scroll.scrollTo(tab) }
+                            focused = pendingFocus
+                        }
+                        pendingFocus = nil
+                        if let feedback { Announcer.announce(feedback) }
+                        feedback = nil
                     }
+            }
+        }
+    }
+
+    private var editor: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(destinations ? "Destinations" : "Pinned tabs").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                if destinations {
+                    Text("Move destinations up or down without changing your bottom tabs.")
+                } else {
+                    Text("Pin up to four tabs. Library stays pinned. Navigate is always last and includes every destination.")
+                }
+                if destinations && !editingOrder {
+                    PreviewDestinationRows(pins: order.pins) { tab, snapshot, destination in
+                        guard !editingOrder, order.pins == snapshot else { return nil }
+                        return commitMove(tab, to: destination, from: .position(tab))
+                    }
+                } else {
                     ForEach(order.pins) { tab in
                         editorRow(tab)
+                            .id(tab)
                             .padding()
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(.background, in: RoundedRectangle(cornerRadius: 14))
@@ -169,69 +388,144 @@ struct PreviewTabEditor: View {
                                 return true
                             }, isTargeted: { _ in })
                     }
-                    if !destinations {
-                        Text("Other destinations").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        ForEach(order.available) { tab in
-                            Button("Pin \(tab.title)") { toggle(tab) }
-                                .disabled(order.pins.count >= PreviewOrder.capacity)
-                                .accessibilityFocused($focused, equals: .pin(tab))
-                                .frame(minHeight: 44)
-                        }
-                    }
-                    Button(destinations ? "Restore Navigate Order" : "Restore Default Tabs") {
-                        pendingFocus = nil
-                        stored = PreviewOrder(destinations: destinations).encoded
-                        Announcer.announce(destinations ? "Navigate order restored" : "Default tabs restored")
-                    }
-                    .frame(minHeight: 44)
                 }
-                .padding()
+                if !destinations {
+                    Text("Other destinations").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    ForEach(order.available) { tab in
+                        availableRow(tab).id(tab)
+                    }
+                }
+                Button(destinations ? "Restore Navigate Order" : "Restore Default Tabs") {
+                    pendingFocus = nil
+                    stored = PreviewOrder(destinations: destinations).encoded
+                    Announcer.announce(destinations ? "Navigate order restored" : "Default tabs restored")
+                }
+                .frame(minHeight: 44)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle(destinations ? "Manage Navigate" : "Manage Tabs")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(editingOrder ? "Finish Editing" : "Edit") {
-                        dragSession = UUID().uuidString
-                        editingOrder.toggle()
-                    }
+            .padding()
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle(destinations ? "Manage Navigate" : "Manage Tabs")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(editingOrder ? "Finish Editing" : "Edit") {
+                    dragSession = UUID().uuidString
+                    editingOrder.toggle()
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    #if DEBUG
-                    if ProcessInfo.processInfo.arguments.contains("-traceTabFocus") {
-                        Button("Done") { dismiss() }.accessibilityValue(focusTrace)
-                    } else {
-                        Button("Done") { dismiss() }
-                    }
-                    #else
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-traceTabFocus") {
+                    Button("Done") { dismiss() }.accessibilityValue(focusTrace)
+                } else {
                     Button("Done") { dismiss() }
-                    #endif
                 }
+                #else
+                Button("Done") { dismiss() }
+                #endif
             }
-            #if DEBUG
-            .task(id: stored) {
-                guard ProcessInfo.processInfo.arguments.contains("-traceTabFocus") else { return }
-                var trace = [stored]
-                for ms in [0, 100, 400, 1100] {
-                    do { try await Task.sleep(for: .milliseconds(ms)) } catch { return }
-                    let item = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject
-                    // SwiftUI's focus objects can omit UIAccessibilityIdentification.
-                    // Record the object, role and unique control label separately from speech.
-                    let role = item?.accessibilityTraits.contains(.button) == true ? "button" : "text"
-                    let identity = item.map { String(describing: ObjectIdentifier($0)) } ?? "none"
-                    trace.append(identity + ":" + role + ":" + (item?.accessibilityLabel ?? "nil"))
+        }
+        #if DEBUG
+        #if targetEnvironment(simulator)
+        .task {
+            let args = ProcessInfo.processInfo.arguments
+            guard args.contains("-uiTestScreenshotSeed"), args.contains("-traceTabFocus") else { return }
+            if destinations && args.contains("-exercisePair") {
+                await exercisePair(reverse: args.contains("-reversePair"))
+            } else if destinations && args.contains("-exerciseDestinationActions") {
+                let moves = args.contains("-reverseDestination")
+                    ? ["Move Down", "Move Down", "Move Up", "Move Down", "Move Up"] : ["Move Down"]
+                await exerciseActions(on: "Inbox", names: moves)
+            } else if !destinations && args.contains("-exerciseQueueActions") {
+                await exerciseActions(on: "Queue", names: ["Unpin", "Pin", "Move Left", "Move Left", "Move Right", "Unpin"])
+            }
+        }
+        #endif
+        .task(id: stored) {
+            guard ProcessInfo.processInfo.arguments.contains("-traceTabFocus") else { return }
+            var trace = [stored]
+            for ms in [0, 100, 400, 1100] {
+                do { try await Task.sleep(for: .milliseconds(ms)) } catch { return }
+                let item = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject
+                // SwiftUI's focus objects can omit UIAccessibilityIdentification.
+                // Record the object, role and unique control label separately from speech.
+                let role = item?.accessibilityTraits.contains(.button) == true ? "button" : "text"
+                let identity = item.map { String(describing: ObjectIdentifier($0)) } ?? "none"
+                trace.append(identity + ":" + role + ":" + (item?.accessibilityLabel ?? "nil"))
+            }
+            focusTrace = trace.joined(separator: "|")
+        }
+        #endif
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    // The test process signals only after the preceding spoken swipe returns.
+    // Do not fire on an intermediate focus change during the previous move.
+    private func exercisePair(reverse: Bool) async {
+        var token: Int32 = 0
+        guard notify_register_check("media.payown.earshot.tests.destination", &token) == 0 else { return }
+        defer { notify_cancel(token) }
+        var changed: Int32 = 0
+        notify_check(token, &changed)
+        let steps = ProcessInfo.processInfo.arguments.contains("-relativeDrops")
+            ? [("Inbox", "Pick Up"), ("Inbox", "Cancel Move"), ("Queue", "Pick Up"),
+               ("Library", "Drop Before"), ("Inbox", "Pick Up"), ("Queue", "Drop After")]
+            : [(reverse ? "Inbox" : "Queue", "Move Up"), (reverse ? "Queue" : "Inbox", "Move Down")]
+        let skip = ProcessInfo.processInfo.arguments.contains("-relativeDrops") && !ProcessInfo.processInfo.arguments.contains("-cancelFirst")
+        for (title, name) in steps.dropFirst(skip ? 2 : 0) {
+            while !Task.isCancelled {
+                guard notify_check(token, &changed) == 0 else { return }
+                if changed != 0 { break }
+                do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            }
+            guard !Task.isCancelled,
+                  let item = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject,
+                  item.accessibilityLabel?.components(separatedBy: ",").first == title,
+                  let action = item.accessibilityCustomActions?.first(where: { $0.name == name }),
+                  action.actionHandler?(action) == true else { return }
+        }
+    }
+
+    // XCUIVoiceOverService can navigate but cannot select rotor actions. On
+    // seeded simulator runs only, invoke the actual focused element's public
+    // handlers. Stop on lost focus instead of moving it from the test.
+    private func exerciseActions(on title: String, names: [String]) async {
+        for name in names {
+            let deadline = ContinuousClock.now + .seconds(45)
+            while !Task.isCancelled {
+                guard ContinuousClock.now < deadline else { return }
+                if let item = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject,
+                   item.accessibilityLabel?.components(separatedBy: ",").first == title,
+                   let action = item.accessibilityCustomActions?.first(where: { $0.name == name }),
+                   let invoke = action.actionHandler {
+                    guard invoke(action) else { return }
+                    // Allow the existing focus samples and speech to complete.
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    break
                 }
-                focusTrace = trace.joined(separator: "|")
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             }
-            #endif
-            .onChange(of: stored) { _, _ in
-                // Resolve the target against the committed layout. The same
-                // directional button can stay focused across consecutive edits.
-                if let pendingFocus { focused = pendingFocus }
-                pendingFocus = nil
-                if let feedback { Announcer.announce(feedback) }
-                feedback = nil
-            }
+        }
+    }
+    #endif
+
+    private func availableRow(_ tab: PreviewTab) -> some View {
+        HStack {
+            Text(tab.title)
+                .accessibilityIdentifier("available.\(tab.rawValue)")
+                .accessibilityValue(order.isFull ? "Not pinned. Tabs full. Unpin another tab first." : "Not pinned")
+                .accessibilityFocused($focused, equals: .pin(tab))
+                .accessibilityActions {
+                    if !order.isFull {
+                        Button("Pin") { setPinned(true, tab: tab) }
+                    }
+                }
+            Spacer()
+            Button("Pin") { setPinned(true, tab: tab) }
+                .accessibilityLabel("Pin \(tab.title)")
+                .disabled(order.isFull)
+                .frame(minHeight: 44)
+                .accessibilityHidden(voiceOver)
         }
     }
 
@@ -250,6 +544,9 @@ struct PreviewTabEditor: View {
                         if index + 1 < order.pins.count {
                             Button(destinations ? "Move Down" : "Move Right") { move(tab, 1, from: .position(tab)) }
                         }
+                        if !destinations && order.canUnpin(tab) {
+                            Button("Unpin") { setPinned(false, tab: tab) }
+                        }
                     }
                 if editingOrder {
                     Image(systemName: "line.3.horizontal")
@@ -258,12 +555,14 @@ struct PreviewTabEditor: View {
                         .draggable(dragID(tab))
                         .accessibilityLabel("Drag \(tab.title)")
                         .accessibilityIdentifier("handle.\(tab.rawValue)")
+                        .accessibilityHidden(voiceOver)
                     if index > 0 {
                         Button(destinations ? "Move Up" : "Move Left") { move(tab, -1, from: .left(tab)) }
                             .accessibilityLabel(destinations ? "Move Up, \(tab.title)" : "Move Left, \(tab.title)")
                             .accessibilityIdentifier("Left.\(tab.rawValue)")
                             .accessibilityFocused($focused, equals: .left(tab))
                             .frame(minHeight: 44)
+                            .accessibilityHidden(voiceOver && !destinations)
                     }
                     if index + 1 < order.pins.count {
                         Button(destinations ? "Move Down" : "Move Right") { move(tab, 1, from: .right(tab)) }
@@ -271,11 +570,13 @@ struct PreviewTabEditor: View {
                             .accessibilityIdentifier("Right.\(tab.rawValue)")
                             .accessibilityFocused($focused, equals: .right(tab))
                             .frame(minHeight: 44)
+                            .accessibilityHidden(voiceOver && !destinations)
                     }
                 }
-                if !destinations && tab != .library {
-                    Button("Unpin \(tab.title)") { toggle(tab) }
+                if !destinations && order.canUnpin(tab) {
+                    Button("Unpin \(tab.title)") { setPinned(false, tab: tab) }
                         .frame(minHeight: 44)
+                        .accessibilityHidden(voiceOver)
                 }
             }
             .buttonStyle(.borderless)
@@ -289,10 +590,16 @@ struct PreviewTabEditor: View {
 
     private func dragID(_ tab: PreviewTab) -> String { dragSession + tab.rawValue }
 
-    private func commitMove(_ tab: PreviewTab, to destination: Int, from origin: PreviewFocus) {
+    @discardableResult
+    private func commitMove(_ tab: PreviewTab, to destination: Int, from origin: PreviewFocus) -> [PreviewTab]? {
         var next = order
         next.move(tab, to: destination)
-        guard next != order, let index = next.pins.firstIndex(of: tab) else { return }
+        guard next != order, let index = next.pins.firstIndex(of: tab) else { return nil }
+        // The ordered container restores its own focus after layout.
+        if destinations && !editingOrder {
+            stored = next.encoded
+            return next.pins
+        }
         let target = origin.resolved(in: next.pins)
         pendingFocus = target
         // The position label itself speaks the result when focus moves there.
@@ -300,15 +607,18 @@ struct PreviewTabEditor: View {
             feedback = String(localized: "\(tab.title), position \(index + 1) of \(next.pins.count)")
         }
         stored = next.encoded
+        return next.pins
     }
 
-    private func toggle(_ tab: PreviewTab) {
+    private func setPinned(_ pinned: Bool, tab: PreviewTab) {
+        guard !destinations else { return }
         var next = order
-        next.toggle(tab)
-        guard next != order else { return }
-        let pinned = next.pins.contains(tab)
+        guard next.setPinned(pinned, tab: tab) else {
+            focused = next.pins.contains(tab) ? .position(tab) : .pin(tab)
+            return
+        }
+        // The newly focused row speaks the new state. No second announcement.
         pendingFocus = pinned ? .position(tab) : .pin(tab)
-        if !pinned { feedback = String(localized: "\(tab.title) unpinned. Available in Navigate.") }
         stored = next.encoded
     }
 }

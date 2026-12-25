@@ -271,9 +271,10 @@ actor FeedRefreshActor {
     /// this shorter ceiling applies only to bulk import prefetches.
     private static let subscribeFetchTimeout: Duration = .seconds(15)
 
-    /// The per-podcast result of one refresh pass, identified by feed URL so the
-    /// main actor can resolve it back without an `@Model` crossing the boundary.
+    /// The main actor uses the saved ID for reconciliation and the feed URL
+    /// for notifications. No `@Model` crosses the boundary.
     struct RefreshProgress: Sendable {
+        let podcastID: PersistentIdentifier
         let feedURL: String
         let podcastTitle: String
         let notificationEnabled: Bool
@@ -586,6 +587,7 @@ actor FeedRefreshActor {
                                 in: modelContext
                             )
                             let progress = RefreshProgress(
+                                podcastID: podcast.persistentModelID,
                                 feedURL: url,
                                 podcastTitle: title,
                                 notificationEnabled: podcast.notificationEnabled ?? false,
@@ -661,6 +663,7 @@ actor FeedRefreshActor {
                             "refresh=\(correlationID, privacy: .public) feed=\(feedID, privacy: .public) candidates=\(repairGUIDs.count) markBefore=\(Self.epoch(markBefore)) markAfter=\(Self.epoch(podcast.lastSeenPubDate)) intended=\(applyOutcome.insertedCount)"
                         )
                         resultByInputIndex[inputIndex] = RefreshProgress(
+                            podcastID: podcast.persistentModelID,
                             feedURL: url,
                             podcastTitle: title,
                             notificationEnabled: podcast.notificationEnabled ?? false,
