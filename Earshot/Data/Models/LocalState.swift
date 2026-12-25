@@ -16,6 +16,14 @@ final class LocalRuntimeState: @unchecked Sendable {
             episodes[String(describing: id)] = (status, path, downloadAttemptID)
         }
     }
+    /// Publish only after the feed save and never replace a newer live transfer.
+    func commitMediaCorrection(_ id: PersistentIdentifier, from previous: String?, to replacement: String) {
+        lock.withLock {
+            let key = String(describing: id)
+            guard episodes[key] == nil || episodes[key]?.2 == previous else { return }
+            episodes[key] = (.none, nil, replacement)
+        }
+    }
     func removeEpisode(_ id: PersistentIdentifier) {
         _ = lock.withLock { episodes.removeValue(forKey: String(describing: id)) }
     }

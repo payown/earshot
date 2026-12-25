@@ -22,7 +22,19 @@ struct PodcastDescriptionPresentation: Identifiable {
 /// remain separate accessibility elements so VoiceOver users can move through a
 /// long description without listening to one uninterruptible announcement.
 struct PodcastDescriptionView: View {
-    let presentation: PodcastDescriptionPresentation
+    private let title: String
+    private let sourceParagraphs: [String]
+
+    init(presentation: PodcastDescriptionPresentation) {
+        title = presentation.title
+        sourceParagraphs = EpisodeSummary.paragraphs(presentation.descriptionHTML)
+    }
+
+    // Show detail has already stripped markup and decoded entities.
+    init(title: String, plainText: String) {
+        self.title = title
+        sourceParagraphs = [plainText]
+    }
 
     @Environment(\.dismiss) private var dismiss
 
@@ -35,7 +47,7 @@ struct PodcastDescriptionView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.md) {
-                    Text(presentation.title)
+                    Text(title)
                         .font(.title2)
                         .accessibilityAddTraits(.isHeader)
 
@@ -60,15 +72,48 @@ struct PodcastDescriptionView: View {
     }
 
     private var paragraphs: [Paragraph] {
-        let paragraphs = EpisodeSummary.paragraphs(presentation.descriptionHTML)
-        let visible = paragraphs.isEmpty
+        let visible = sourceParagraphs.isEmpty
             ? ["No description is available for this podcast."]
-            : paragraphs
+            : sourceParagraphs
         // The presentation is immutable for the sheet's lifetime. Combining the
         // fixed position with text gives duplicate paragraphs distinct, stable
         // identities without relying on ForEach indices or mutable model fields.
         return visible.enumerated().map { index, text in
             Paragraph(id: "\(index):\(text)", text: text)
+        }
+    }
+}
+
+/// A description taller than the viewport can strand VoiceOver on the list's
+/// scroll indicator. Keep the full spoken text in one stop and give the
+/// unabridged visual text its own scroll view at accessibility sizes.
+struct ShowDetailDescription: View {
+    let title: String
+    let text: String
+
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var showingDescription = false
+
+    static func needsPreview(_ text: String, at size: DynamicTypeSize) -> Bool {
+        size.isAccessibilitySize && !text.dropFirst(80).isEmpty
+    }
+
+    var body: some View {
+        if Self.needsPreview(text, at: size) {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                Text(text)
+                    .font(.body)
+                    .lineLimit(3)
+                    .accessibilityLabel(Text(verbatim: text))
+                Button("Read full description") { showingDescription = true }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
+            }
+            .sheet(isPresented: $showingDescription) {
+                PodcastDescriptionView(title: title, plainText: text)
+            }
+        } else {
+            Text(text).font(.body)
         }
     }
 }

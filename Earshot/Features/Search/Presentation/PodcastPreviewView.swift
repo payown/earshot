@@ -98,8 +98,7 @@ struct PodcastPreviewView: View {
             case let .loaded(description, episodes):
                 if let description {
                     Section("About") {
-                        Text(description)
-                            .font(.body)
+                        ShowDetailDescription(title: result.title, text: description)
                             .foregroundStyle(AppColor.primaryText)
                     }
                 }

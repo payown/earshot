@@ -662,6 +662,14 @@ extension EarshotWatchTests {
         XCTAssertEqual(try stored().positionSeconds, 600)
         XCTAssertNil(try stored().positionResetAt)
         XCTAssertEqual(player.positionSeconds, 600)
+        episode.positionSeconds = 900
+        try library.context.save()
+        player.simulatedSeek = { [weak player] in
+            XCTAssertEqual($0, 900)
+            player?.pause(announce: false)
+        }
+        await player.toggle()
+        await player.resumeFromRemoteCommand(episode)
         player.simulatedSeek = { XCTAssertEqual($0, 0) }
         await player.seek(to: 0)
         XCTAssertEqual(try stored().positionSeconds, 0)

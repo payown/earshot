@@ -409,3 +409,36 @@ private actor InboxSnapshotCancellationGate {
         continuation = nil
     }
 }
+
+extension InboxBadgeCountTests {
+    func testAuditSelectionAnnouncementRequiresCommit() throws {
+        for allFail in [false, true] {
+            let context = TestStore.freshContext()
+            context.autosaveEnabled = false
+            let show = podcast(context, "Selection")
+            let items = (1...3).map { episode(context, "item-\($0)", podcast: show) }
+            try context.save()
+            let repository = InboxRepository(context: context)
+            var attempts = 0
+            repository.beforeSave = {
+                attempts += 1
+                if allFail || attempts == 2 { throw CocoaError(.fileWriteUnknown) }
+            }
+            show.title = "Unrelated edit"
+            let message = InboxScreen.markSelectedPlayed(items, using: repository)
+            let reader = ModelContext(context.container)
+            let rows = try reader.fetch(FetchDescriptor<Episode>())
+            XCTAssertEqual(rows.count, 3)
+            XCTAssertEqual(rows.filter { $0.isPlayed && $0.inboxDismissed }.count, allFail ? 0 : 2)
+            XCTAssertFalse(try XCTUnwrap(rows.first { $0.guid == "item-2" }).isPlayed)
+            XCTAssertEqual(try reader.fetch(FetchDescriptor<Podcast>()).first?.title, "Unrelated edit")
+            XCTAssertEqual(message, allFail ? "No episodes were marked as played. Please try again."
+                : "Marked 2 of 3 episodes as played. 1 episode could not be saved.")
+            repository.beforeSave = nil
+            XCTAssertFalse(items[1].isPlayed)
+            XCTAssertFalse(items[1].inboxDismissed)
+            let retry = InboxScreen.markSelectedPlayed(items.filter { !$0.isPlayed }, using: repository)
+            XCTAssertEqual(retry, allFail ? "Marked 3 episodes as played" : "Marked 1 episode as played")
+        }
+    }
+}

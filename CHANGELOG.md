@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Done stays available if an Inbox selection becomes empty. Mark Played reports how many selected episodes were saved. Failed Watch actions no longer announce success or signal a Queue change.
+- Pausing Apple Watch during the initial seek keeps the saved listening position. Retrying honors a newer saved position, and seeking to zero still works.
+- Refreshing a single show now requests replacement audio when a publisher corrects a downloaded episode. The handoff checks transfer ownership and shared files.
+- Library gives the heading, Personal Audio count and long authors more room at large text sizes. Folder and Watch Queue rows reuse counts and ordering while preserving spoken values.
 - On Apple Watch, an older Queue entry with a newer order change can no longer put a removed episode back in the Queue. Watch sync and Inbox counts also do less work on larger libraries.
 - Alphabetical Library sorting reuses each podcast name during the sort. Switching between episodes that share cover art reuses an in-progress artwork request.
 - Listening Places consistently excludes an episode identifier shared with a device-only show, preventing repeated removal and reappearance in the shared file.

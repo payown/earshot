@@ -1056,8 +1056,7 @@ struct EpisodeListView: View {
             }
             let cleanedDescription = EpisodeSummary.plainText(podcast.podcastDescription)
             if !cleanedDescription.isEmpty {
-                Text(cleanedDescription)
-                    .font(.body)
+                ShowDetailDescription(title: podcast.displayName, text: cleanedDescription)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
                     .padding(.top, Spacing.xs)
