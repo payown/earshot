@@ -160,7 +160,7 @@ final class DownloadManagerTests: XCTestCase {
             CorrectedEpisodeMedia(
                 episodeID: episode.persistentModelID,
                 restoreDownloadIntent: false,
-                staleDownloadPath: staleName
+                staleDownloadPath: staleName, source: episode.audioURL, attemptID: nil
             )
         ])
 
@@ -2795,4 +2795,54 @@ private final class CleanupHoldingURLProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {}
     override func stopLoading() {}
+}
+
+extension DownloadManagerTests {
+    func testSingleShowCorrectionRestoresOnlyOwnedMedia() async throws {
+        struct Correction: FeedFetching {
+            func fetch(_ urlString: String) async throws -> ParsedFeed {
+                ParsedFeed(title: "Show", episodes: [
+                    ParsedEpisode(guid: "one", title: "One", audioURL: "https://example.test/new.mp3",
+                                  pubDate: Date(timeIntervalSince1970: 100))
+                ])
+            }
+        }
+        let context = TestStore.freshContext()
+        let item = Episode(guid: "one", title: "One", audioURL: "https://example.test/old.mp3",
+                           pubDate: Date(timeIntervalSince1970: 100), positionSeconds: 42)
+        let other = Episode(guid: "two", title: "Two", audioURL: item.audioURL)
+        let name = "shared-\(UUID()).mp3"
+        let file = try plantDownloadFile(named: name)
+        for row in [item, other] { row.downloadPath = name; row.downloadStatus = .downloaded }
+        try persistLocalDownloadState(for: [item, other], in: context)
+        let show = try XCTUnwrap(item.podcast)
+        show.lastSeenPubDate = item.pubDate
+        context.insert(QueueItem(episode: item, position: 0))
+        context.insert(ListeningSession(episode: item, podcast: show, durationSeconds: 42, date: .now))
+        try context.save()
+        var transfers: [URL] = []
+        let manager = DownloadManager { url, _ in transfers.append(url) }
+        manager.configureForTesting(context: context, isOnWifi: true)
+        let repo = SubscriptionRepository(context: context, feed: Correction(), downloader: manager)
+        let stopped = Task { @MainActor in try await repo.refresh(show, reconcileEpisodeModels: false) }
+        stopped.cancel()
+        do { _ = try await stopped.value; XCTFail("Cancelled refresh applied") }
+        catch is CancellationError {}
+        XCTAssertTrue(transfers.isEmpty)
+        let result = try await repo.refresh(show, reconcileEpisodeModels: false)
+        let repair = try XCTUnwrap(result.correctedMedia.first)
+        XCTAssertEqual(transfers.map(\.absoluteString), ["https://example.test/new.mp3"])
+        let cancelled = Task { @MainActor in await manager.replaceCorrectedMedia([repair]) }
+        cancelled.cancel()
+        await cancelled.value
+        let newer = item.downloadAttemptID
+        XCTAssertNotNil(newer)
+        await manager.replaceCorrectedMedia([repair])
+        XCTAssertEqual(item.downloadAttemptID, newer)
+        XCTAssertEqual(transfers.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        let reader = ModelContext(context.container)
+        XCTAssertEqual(QueueRepository(context: reader).queue().first?.positionSeconds, 42)
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<ListeningSession>()), 1)
+    }
 }

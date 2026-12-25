@@ -260,6 +260,25 @@ final class WatchLibrary {
                                             by: { WatchEpisode.key(feedURL: $0.feedURL, guid: $0.guid) }) {
             guard let keeper = group.first(where: { $0.identity == identity }) ??
                     group.max(by: { $0.updatedAt < $1.updatedAt }) else { continue }
+            if group.count > 1 {
+                // An undated queued row outranks a never-queued row but loses
+                // to an explicit removal. Leave its stored clock undated so
+                // the bootstrap below still stages its membership.
+                func membershipDate(_ item: WatchEpisode) -> Date {
+                    item.queuePosition != nil && item.queueMembershipUpdatedAt == .distantPast
+                        ? WatchQueueResolution.legacyMembershipDate : item.queueMembershipUpdatedAt
+                }
+                let membership = group.reduce(keeper) {
+                    membershipDate($1) > membershipDate($0) ? $1 : $0
+                }
+                let newestOrder = group.reduce(membership) {
+                    $1.queuePosition != nil && $1.queueOrderUpdatedAt > $0.queueOrderUpdatedAt ? $1 : $0
+                }
+                let winner = membership.queuePosition == nil ? membership : newestOrder
+                keeper.queuePosition = winner.queuePosition
+                keeper.queueMembershipUpdatedAt = membership.queueMembershipUpdatedAt
+                keeper.queueOrderUpdatedAt = winner.queueOrderUpdatedAt
+            }
             for episode in group {
                 for bookmark in bookmarks where bookmark.episodeIdentity == episode.identity {
                     bookmark.episodeIdentity = identity
@@ -280,14 +299,6 @@ final class WatchLibrary {
                 if episode.inboxDismissedUpdatedAt > keeper.inboxDismissedUpdatedAt {
                     keeper.inboxDismissed = episode.inboxDismissed
                     keeper.inboxDismissedUpdatedAt = episode.inboxDismissedUpdatedAt
-                }
-                if episode.queueMembershipUpdatedAt > keeper.queueMembershipUpdatedAt {
-                    keeper.queuePosition = episode.queuePosition
-                    keeper.queueMembershipUpdatedAt = episode.queueMembershipUpdatedAt
-                }
-                if episode.queueOrderUpdatedAt > keeper.queueOrderUpdatedAt {
-                    keeper.queuePosition = episode.queuePosition
-                    keeper.queueOrderUpdatedAt = episode.queueOrderUpdatedAt
                 }
                 if keeper.downloadFilename == nil { keeper.downloadFilename = episode.downloadFilename }
                 keeper.updatedAt = max(keeper.updatedAt, episode.updatedAt)
@@ -574,8 +585,9 @@ final class WatchLibrary {
     }
 
     var inbox: [WatchEpisode] {
-        episodes.filter { episode in
-            !episode.isPlayed && !episode.inboxDismissed && podcasts.contains { $0.feedURL == episode.feedURL }
+        let followed = Set(podcasts.map(\.feedURL))
+        return episodes.filter { episode in
+            !episode.isPlayed && !episode.inboxDismissed && followed.contains(episode.feedURL)
         }
     }
 

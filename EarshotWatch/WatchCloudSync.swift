@@ -201,8 +201,13 @@ final class WatchCloudSync {
             guard contribution.isQueued, let title = contribution.podcastTitle, !title.isEmpty else { return nil }
             return (WatchEpisode.key(feedURL: contribution.feedURL, guid: contribution.guid), title)
         }, uniquingKeysWith: { first, _ in first })
+        // Rebuild after pullQueue, which can add new episode shells. The first
+        // local match still outranks paired metadata, including for URL aliases.
+        let localTitles = Dictionary(library.podcasts.map {
+            (FeedURLIdentity.canonical($0.feedURL), $0.title)
+        }, uniquingKeysWith: { first, _ in first })
         for episode in library.episodes {
-            let title = library.podcasts.first { FeedURLIdentity.matches($0.feedURL, episode.feedURL) }?.title
+            let title = localTitles[FeedURLIdentity.canonical(episode.feedURL)]
                 ?? titles[episode.identity]
             if let title, episode.podcastTitle != title {
                 episode.podcastTitle = title
@@ -338,8 +343,12 @@ final class WatchCloudSync {
         let rows = try context.fetch(FetchDescriptor<CloudPodcastProjection>())
         let latest = Dictionary(grouping: rows, by: { FeedURLIdentity.canonical($0.feedURL) })
             .compactMapValues { $0.max { $0.modifiedAt < $1.modifiedAt } }
+        let locals = Dictionary(library.podcasts.map {
+            (FeedURLIdentity.canonical($0.feedURL), $0)
+        }, uniquingKeysWith: { first, _ in first })
+        var liveTitles: [String: String] = [:]
         for (feed, row) in latest {
-            let local = library.podcasts.first { FeedURLIdentity.matches($0.feedURL, feed) }
+            let local = locals[feed]
             if let deleted = row.deletedAt {
                 if let local, deleted >= local.modifiedAt {
                     library.context.delete(local)
@@ -363,10 +372,13 @@ final class WatchCloudSync {
                 podcast.modifiedAt = row.modifiedAt
                 library.context.insert(podcast)
             }
-            if row.deletedAt == nil {
-                for episode in library.episodes where FeedURLIdentity.matches(episode.feedURL, feed)
-                    && episode.podcastTitle != row.title {
-                    episode.podcastTitle = row.title
+            if row.deletedAt == nil { liveTitles[feed] = row.title }
+        }
+        if !liveTitles.isEmpty {
+            for episode in library.episodes {
+                if let title = liveTitles[FeedURLIdentity.canonical(episode.feedURL)],
+                   episode.podcastTitle != title {
+                    episode.podcastTitle = title
                 }
             }
         }
@@ -442,7 +454,9 @@ final class WatchCloudSync {
                 episode.queuePosition = membership.isQueued ? order.position : nil
                 episode.queueMembershipUpdatedAt = membershipDate
                 episode.queueOrderUpdatedAt = order.modifiedAt
-            } else if membership.isQueued, order.modifiedAt > episode.queueOrderUpdatedAt {
+            } else if episode.queuePosition != nil, membership.isQueued,
+                      order.modifiedAt > episode.queueOrderUpdatedAt {
+                // A newer order can move an existing member, never revive a removal.
                 if episode.queueOrderUpdatedAt != .distantPast,
                    episode.queuePosition != order.position, order.sourceDeviceID != deviceID {
                     recordConflict("Queue order changed on another device: \(episode.title).")
@@ -529,6 +543,11 @@ final class WatchCloudSync {
 #if DEBUG
     func episodeContributionCountForTesting() throws -> Int {
         try context.fetchCount(FetchDescriptor<CloudEpisodeStateProjection>())
+    }
+
+    func insertForTesting(_ row: CloudPodcastProjection) throws {
+        context.insert(row)
+        try context.save()
     }
 
     func insertForTesting(_ row: CloudQueueItemProjection) throws {

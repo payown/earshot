@@ -8,6 +8,8 @@ private final class MetadataGate<Value: Sendable> {
     private var requests: [CheckedContinuation<Value, Never>] = []
     private var startWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
 
+    var requestCount: Int { requests.count }
+
     func load() async -> Value {
         await withCheckedContinuation { continuation in
             requests.append(continuation)
@@ -132,6 +134,39 @@ final class PlayerAsyncMetadataTests: XCTestCase {
         XCTAssertFalse(player.isLoadingChapters)
         XCTAssertEqual(player.loadedChapterSnapshot, podcast)
         player.stopAndUnload()
+    }
+
+    func testSharedArtworkRequestsCoalesceAndRetryAfterFailure() async throws {
+        let gate = MetadataGate<Data?>()
+        let player = PlayerService(chapterLoader: { _, _, _, _ in [] }, artworkLoader: { _ in
+            guard let data = await gate.load() else { return nil }
+            return UIImage(data: data)
+        })
+        defer { player.stopAndUnload() }
+        let url = "https://example.test/cover.png"
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(
+            forResource: "PersonalAudioChapters", withExtension: "m4a"
+        ))
+        func loadVisit(_ index: Int) {
+            let item = episode("visit-\(index)", artwork: url)
+            item.audioURL = source.absoluteString
+            player.load(item)
+        }
+        loadVisit(0)
+        await gate.waitForRequests(1)
+        for index in 1..<20 { loadVisit(index) }
+        await settle()
+        let started = gate.requestCount
+        XCTAssertEqual(started, 1)
+        for index in 0..<started { gate.complete(index, with: nil) }
+        await settle()
+        loadVisit(20)
+        await settle()
+        XCTAssertEqual(gate.requestCount, started + 1)
+        let blue = image(.blue)
+        for index in started..<gate.requestCount { gate.complete(index, with: blue.pngData()) }
+        await settle()
+        XCTAssertEqual(currentArtwork().flatMap(pixel), pixel(blue))
     }
 
     func testArtworkResultsCannotReplaceNewerArtworkOrReappearAfterStop() async {

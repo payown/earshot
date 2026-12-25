@@ -3008,3 +3008,65 @@ private actor LegacyConfirmationProbe {
         return try await transport.confirmsDeviceFile(bookmarkData: bookmark, deviceID: deviceID, expected: contents)
     }
 }
+
+extension ListeningPlacesServiceTests {
+    func testDeviceOnlyCollisionStaysExcludedAcrossRepeatedSnapshots() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let shared = Podcast(feedURL: "https://example.invalid/public", title: "Public")
+        let hidden = Podcast(feedURL: "https://example.invalid/private", title: "Private")
+        let publicEpisode = Episode(guid: "collision", title: "Shared",
+                                    audioURL: "https://example.invalid/shared.mp3", positionSeconds: 45)
+        let localEpisode = Episode(guid: "collision", title: "Local",
+                                   audioURL: "https://example.invalid/local.mp3")
+        let unique = Episode(guid: "distinct", title: "Distinct",
+                             audioURL: "https://example.invalid/distinct.mp3", positionSeconds: 30)
+        context.insert(shared)
+        context.insert(hidden)
+        for item in [publicEpisode, localEpisode, unique] {
+            item.podcast = item === localEpisode ? hidden : shared
+            context.insert(item)
+        }
+        try context.save()
+        for item in [publicEpisode, unique] {
+            try ListeningPlacesEventJournal.stageLocalMutation(
+                of: item, in: context, deviceID: "1234abcd", now: Date(timeIntervalSince1970: 100)
+            )
+        }
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(for: shared.feedURL, in: context)
+        try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(for: hidden.feedURL, in: context)
+        try ListeningPlacesFeedPrivacy.stageDeviceOnly(feedURL: hidden.feedURL, in: context)
+        try context.save()
+        let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: container)
+        let allowedID = ListeningPlacesFormat.episodeID(guid: unique.guid, enclosureURL: unique.audioURL)
+        var previous: ListeningPlacesPreparedSnapshot?
+        let legacy = ListeningPlaceRecord.episode(
+            guid: publicEpisode.guid, enclosureURL: publicEpisode.audioURL, positionSeconds: 45,
+            durationSeconds: 600, played: false, updatedAt: Date(timeIntervalSince1970: 101)
+        )
+        for pass in 1...5 {
+            var prior = previous?.records ?? []
+            if pass == 4 { prior.append(legacy) }
+            let output = try await loader.prepare(
+                pendingZeroSnapshots: [], includeLabels: true,
+                previousRecords: prior, previousSignatures: previous?.signatures ?? [:],
+                previousUpdatedAtByID: previous?.updatedAtByID ?? [:], deviceID: "1234abcd",
+                appVersion: "earshot/test", requirePublicApproval: true,
+                now: Date(timeIntervalSince1970: Double(100 + pass))
+            )
+            XCTAssertEqual(output.records.map(\.id), [allowedID], "Pass \(pass)")
+            XCTAssertEqual(Set(output.signatures.keys), [allowedID])
+            XCTAssertEqual(Set(output.updatedAtByID.keys), [allowedID])
+            if pass == 1 || pass == 4 {
+                let bytes = try XCTUnwrap(output.data)
+                let decoded = try await loader.restore(data: bytes)
+                XCTAssertEqual(decoded.records.map(\.id), [allowedID])
+            } else {
+                XCTAssertNil(output.data, "An unchanged snapshot should not rewrite the file")
+            }
+            previous = output
+        }
+        XCTAssertEqual(publicEpisode.positionSeconds, 45)
+        XCTAssertEqual(localEpisode.positionSeconds, 0)
+    }
+}

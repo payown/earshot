@@ -853,53 +853,46 @@ final class DownloadManager {
         }
     }
 
-    /// Finishes a feed-driven media correction after the background refresh
-    /// save is visible on the main context. Cancellation is identity-scoped: a
-    /// repaired show never disturbs unrelated background downloads. A second
-    /// file/state reset closes the narrow window where a legacy task (which has
-    /// no source fingerprint) completed between the actor save and this call.
+    /// The feed actor has already committed the reset. Never adopt an
+    /// attempt started while the repair was travelling to the main actor.
     func replaceCorrectedMedia(_ repairs: [CorrectedEpisodeMedia]) async {
         guard let context, !repairs.isEmpty else { return }
-        let episodes = repairs.compactMap { repair -> (Episode, CorrectedEpisodeMedia)? in
-            let episodeID = repair.episodeID
-            var descriptor = FetchDescriptor<Episode>(
-                predicate: #Predicate { $0.persistentModelID == episodeID }
-            )
+        func owned(_ repair: CorrectedEpisodeMedia) -> (Episode, AttemptOwner)? {
+            let expected = repair.replacementID ?? repair.attemptID
+            let id = repair.episodeID
+            var descriptor = FetchDescriptor<Episode>(predicate: #Predicate { $0.persistentModelID == id })
             descriptor.fetchLimit = 1
-            guard let episode = (try? context.fetch(descriptor))?.first else { return nil }
-            return (episode, repair)
+            let reader = ModelContext(context.container)
+            guard self.context === context, let stored = try? reader.fetch(descriptor).first,
+                  stored.audioURL == repair.source,
+                  let key = LocalStateStore.key(for: stored),
+                  let rows = try? LocalStateStore.episodeRowsThrowing(for: key, in: reader),
+                  !rows.isEmpty || expected == nil,
+                  rows.allSatisfy({ $0.downloadStatus == .none && $0.downloadPath == nil &&
+                       $0.downloadAttemptID == expected }),
+                  let item = try? context.fetch(descriptor).first,
+                  item.audioURL == stored.audioURL, LocalStateStore.key(for: item) == key,
+                  item.downloadAttemptID == expected else { return nil }
+            let identity = DownloadTaskKey.key(feedURL: item.podcast?.feedURL, guid: item.guid)
+            return (item, AttemptOwner(identityKey: identity, attemptID: repair.attemptID))
         }
-        guard !episodes.isEmpty else { return }
-
-        let owners = Set(episodes.map { episode, _ in
-            AttemptOwner(
-                identityKey: DownloadTaskKey.key(feedURL: episode.podcast?.feedURL, guid: episode.guid),
-                attemptID: episode.downloadAttemptID
-            )
-        })
+        let owners = Set(repairs.compactMap { owned($0)?.1 })
         await Self.cancelTasks(matching: owners)
-        for (episode, repair) in episodes {
-            let identityKey = DownloadTaskKey.key(
-                feedURL: episode.podcast?.feedURL, guid: episode.guid
-            )
-            let attemptID = episode.downloadAttemptID
-            guard owners.contains(AttemptOwner(identityKey: identityKey, attemptID: attemptID)) else {
-                continue
-            }
-            Self.resolveWaiters(for: identityKey, attemptID: attemptID, success: false)
-            try? DownloadPaths.removeIfUnshared(storedValue: repair.staleDownloadPath, for: episode, in: context)
-            try? DownloadPaths.removeIfUnshared(storedValue: episode.downloadPath, for: episode, in: context)
+        // Once the correction has committed, finish its handoff even if the
+        // refresh caller was cancelled. A new owner still supersedes it.
+        for repair in repairs {
+            guard let (episode, owner) = owned(repair), owners.contains(owner) else { continue }
+            Self.resolveWaiters(for: owner.identityKey, attemptID: owner.attemptID, success: false)
+            // Check all durable owners, including this episode. A later
+            // successful transfer must never lose its newly committed file.
+            try? DownloadPaths.removeIfUnshared(storedValue: repair.staleDownloadPath,
+                                                excluding: [], in: ModelContext(context.container))
             episode.downloadPath = nil
-            episode.downloadAttemptID = nil
-            ActiveDownload.setDownloadStatus(.none, on: episode, in: context)
+            episode.downloadStatus = .none
+            if repair.restoreDownloadIntent {
+                await download(episode, announceWaiting: false)
+            }
         }
-        save()
-        for (episode, repair) in episodes where repair.restoreDownloadIntent {
-            await download(episode, announceWaiting: false)
-        }
-        AppLog.networking.notice(
-            "Replaced corrected media for \(episodes.count) episode(s)"
-        )
     }
 
     /// Counts completed and active downloads and measures the allocated bytes in

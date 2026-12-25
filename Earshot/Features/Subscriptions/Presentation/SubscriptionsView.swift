@@ -90,6 +90,7 @@ struct SubscriptionsView: View {
     @State private var personalAudioCount = 0
     @State private var unplayedCounts: [PersistentIdentifier: Int] = [:]
     @State private var countRevision = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isRefreshing = false
     @State private var sharedRefreshInProgress = false
     @State private var sharingPodcast: Podcast?
@@ -129,7 +130,7 @@ struct SubscriptionsView: View {
     private var sortedPodcasts: [Podcast] {
         switch settings.librarySortOrder {
         case .alphabetical:
-            return podcasts.sorted { LibrarySort.titlesInOrder($0.displayName, $1.displayName) }
+            return LibrarySort.alphabetical(podcasts) { $0.displayName }
         case .lastPublished:
             // Sort by the stored `lastSeenPubDate` (maintained on each refresh as
             // the newest episode's pubDate) — NOT by faulting each podcast's
@@ -173,11 +174,15 @@ struct SubscriptionsView: View {
                 NavigationLink {
                     PersonalAudioLibraryScreen()
                 } label: {
-                    HStack {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading))
+                        : AnyLayout(HStackLayout())
+                    layout {
                         Label("Personal Audio", systemImage: "waveform")
-                        Spacer()
+                            .fixedSize(horizontal: false, vertical: true)
                         if personalAudioCount > 0 {
-                            Text(personalAudioCount.formatted()).foregroundStyle(.secondary)
+                            if !typeSize.isAccessibilitySize { Spacer() }
+                            Text(personalAudioCount.formatted()).foregroundStyle(.primary)
                         }
                     }
                     .contentShape(Rectangle())
@@ -220,6 +225,10 @@ struct SubscriptionsView: View {
                 ToolbarItem(placement: .principal) {
                     Text("Library")
                         .font(.headline)
+                        .lineLimit(1)
+                        .fontWidth(typeSize.isAccessibilitySize ? .compressed : .standard)
+                        .allowsTightening(true)
+                        .minimumScaleFactor(0.55)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($focusLaunchHeading)
                 }
@@ -664,16 +673,13 @@ struct SubscriptionsView: View {
                 if let count = unplayedCounts[podcast.persistentModelID] {
                     Text(PodcastRowSpeech.unplayedDescription(count))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                 }
                 if let author = podcast.author, !author.isEmpty {
                     Text(author)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        // Cosmetic truncation only (the author is in the row's
-                        // accessibility label); two lines so large Dynamic Type
-                        // isn't clipped to one.
-                        .lineLimit(2)
+                        .foregroundStyle(.primary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 }
                 if isReadOnly {
                     HStack(spacing: Spacing.xs) {

@@ -121,19 +121,10 @@ actor ListeningPlacesSnapshotLoader {
         // episode/history store or a peer file. A private match wins over a
         // public match if two local episodes share the same record identity.
         let priorIDs = Set(previousRecords.map(\.id))
-        let shareable = try attributablePriorRecordIDs(
-            matching: priorIDs, excludedPodcastIDs: excludedPodcastIDs
-        )
-        let excludedRecordIDs = priorIDs.subtracting(shareable)
-        for id in excludedRecordIDs {
-            signatures.removeValue(forKey: id)
-            updatedAtByID.removeValue(forKey: id)
-        }
         // Preserve attributable historical records until a known local state
         // replaces them. A reset made while sharing was off has unknown event
         // time and must not be fabricated at export time.
         for record in previousRecords where record.deleted != true {
-            guard !excludedRecordIDs.contains(record.id) else { continue }
             if record.feed != nil || (!includeLabels && record.label != nil) {
                 let updatedAt = record.updatedAt
                 let label = includeLabels ? record.label : nil
@@ -174,10 +165,7 @@ actor ListeningPlacesSnapshotLoader {
                 try Task.checkCancellation()
                 processedEpisodeIDs.insert(episode.persistentModelID)
                 guard let podcast = episode.podcast,
-                      !excludedPodcastIDs.contains(podcast.persistentModelID),
-                      !excludedRecordIDs.contains(ListeningPlacesFormat.episodeID(
-                        guid: episode.guid, enclosureURL: episode.audioURL
-                      )) else { continue }
+                      !excludedPodcastIDs.contains(podcast.persistentModelID) else { continue }
                 addRecord(
                     for: episode,
                     deviceID: deviceID,
@@ -203,10 +191,7 @@ actor ListeningPlacesSnapshotLoader {
                 $0.podcast.map { FeedURLIdentity.canonical($0.feedURL) } == snapshot.feedURL
             }), processedEpisodeIDs.insert(episode.persistentModelID).inserted,
                   let podcast = episode.podcast,
-                  !excludedPodcastIDs.contains(podcast.persistentModelID),
-                  !excludedRecordIDs.contains(ListeningPlacesFormat.episodeID(
-                    guid: episode.guid, enclosureURL: episode.audioURL
-                  )) else { continue }
+                  !excludedPodcastIDs.contains(podcast.persistentModelID) else { continue }
             inspectedCount += 1
             addRecord(
                 for: episode,
@@ -220,6 +205,20 @@ actor ListeningPlacesSnapshotLoader {
             )
         }
 
+        // Check the union once, before capping or encoding. A GUID can be
+        // shared by public and device-only episodes. Checking prior IDs alone
+        // lets a newly generated collision reappear on every other export.
+        if !priorIDs.isEmpty || (!excludedPodcastIDs.isEmpty && !recordsByID.isEmpty) {
+            let candidates = excludedPodcastIDs.isEmpty ? priorIDs : priorIDs.union(recordsByID.keys)
+            let shareable = try attributableRecordIDs(
+                matching: candidates, excludedPodcastIDs: excludedPodcastIDs
+            )
+            for id in candidates.subtracting(shareable) {
+                recordsByID.removeValue(forKey: id)
+                signatures.removeValue(forKey: id)
+                updatedAtByID.removeValue(forKey: id)
+            }
+        }
         let records = ListeningPlacesFormat.normalizedRecords(Array(recordsByID.values))
         let data = records == previousRecords ? nil : try ListeningPlacesFormat.encodedDeviceFile(
             deviceID: deviceID,
@@ -257,10 +256,10 @@ actor ListeningPlacesSnapshotLoader {
         return excluded
     }
 
-    private func attributablePriorRecordIDs(
-        matching priorIDs: Set<String>, excludedPodcastIDs: Set<PersistentIdentifier>
+    private func attributableRecordIDs(
+        matching candidateIDs: Set<String>, excludedPodcastIDs: Set<PersistentIdentifier>
     ) throws -> Set<String> {
-        guard !priorIDs.isEmpty else { return [] }
+        guard !candidateIDs.isEmpty else { return [] }
         var shareable = Set<String>()
         var privateMatches = Set<String>()
         var offset = 0
@@ -276,7 +275,7 @@ actor ListeningPlacesSnapshotLoader {
                 let id = ListeningPlacesFormat.episodeID(
                     guid: episode.guid, enclosureURL: episode.audioURL
                 )
-                guard priorIDs.contains(id), let podcast = episode.podcast else { continue }
+                guard candidateIDs.contains(id), let podcast = episode.podcast else { continue }
                 if excludedPodcastIDs.contains(podcast.persistentModelID) {
                     privateMatches.insert(id)
                 } else {
