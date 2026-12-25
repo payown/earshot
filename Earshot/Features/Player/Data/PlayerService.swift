@@ -220,6 +220,28 @@ final class PlayerService {
     /// retain the saved place until actual listening reaches it again.
     @ObservationIgnored private var automaticResumeRewind: AutomaticResumeRewind?
     @ObservationIgnored private var rewindOnFirstRestoredResumeID: PersistentIdentifier?
+
+    /// A projection notification can concern only another show or folder. Until
+    /// the first resume, distinguish that from an imported seek (even one back
+    /// to the same second). Keep values only, never another context's model.
+    private struct RecoveryBaseline: Equatable {
+        let seconds: Int
+        let played: Bool
+        let playedAt: Date?
+        let place: ListeningPlacesLocalPlace
+
+        @MainActor
+        init?(_ episode: Episode, in context: ModelContext) {
+            guard let place = try? ListeningPlacesEventJournal.read(for: episode, in: context) else {
+                return nil
+            }
+            seconds = episode.positionSeconds
+            played = episode.isPlayed
+            playedAt = episode.playedAt
+            self.place = place
+        }
+    }
+    @ObservationIgnored private var recoveryBaseline: RecoveryBaseline?
     /// A seek or a new player item begins a fresh outro observation. Only a
     /// subsequent clock crossing can trigger early completion.
     @ObservationIgnored private weak var outroObservedItem: AVPlayerItem?
@@ -688,6 +710,7 @@ final class PlayerService {
     /// including the #574 pre-delete release — routes through here; a mirror left
     /// stale would show "Now Playing" on a cleared or deleted episode's row.
     private func setCurrentEpisode(_ episode: Episode?) {
+        recoveryBaseline = nil
         if currentEpisode !== episode {
             invalidatePendingUserSeek()
             effectiveRateRevision &+= 1
@@ -1405,6 +1428,9 @@ final class PlayerService {
             player.seek(to: CMTime(seconds: Double(resume), preferredTimescale: 1))
         }
         currentPositionSeconds = Double(resume)
+        if savedPosition > episode.positionSeconds, let context {
+            recoveryBaseline = RecoveryBaseline(episode, in: context)
+        }
         rewindOnFirstRestoredResumeID = savedPosition > 0
             ? episode.persistentModelID : nil
         resetOutroObservation(to: Double(resume))
@@ -1502,6 +1528,7 @@ final class PlayerService {
         if let episode = currentEpisode,
            rewindOnFirstRestoredResumeID == episode.persistentModelID {
             rewindOnFirstRestoredResumeID = nil
+            recoveryBaseline = nil
             let saved = Int(max(0, currentPositionSeconds))
             let start = PlaybackLogic.startAfterOptionalResumeRewind(
                 savedPosition: saved, rewindSeconds: resumeRewindSeconds,
@@ -2901,7 +2928,9 @@ final class PlayerService {
     }
 
     private func handleTick(currentSeconds: Double) {
-        guard currentSeconds.isFinite else { return }
+        // The periodic observer outlives the item. A queued sample must not
+        // repopulate the unloaded clock or rebuild Now Playing after teardown.
+        guard hasLoadedContent, currentSeconds.isFinite else { return }
         // AVPlayer can deliver a periodic callback carrying the pre-seek time
         // while its asynchronous seek is still settling. Publishing that sample
         // makes the scrubber, VoiceOver value, persistence, and CloudKit handoff
@@ -3313,6 +3342,7 @@ final class PlayerService {
         // local seek, including an explicit Mark Unplayed zero reset. Without
         // this, resume would retry that stale zero after accepting the peer.
         invalidatePendingUserSeek()
+        recoveryBaseline = nil
         let position = snapshot.positionSeconds
         let wasRewind = position < episode.positionSeconds
         automaticResumeRewind = nil
@@ -4176,6 +4206,13 @@ final class PlayerService {
         guard let persistedEpisode = try? persistedContext.fetch(descriptor).first else {
             unloadWithoutPersisting()
             return
+        }
+        if let baseline = recoveryBaseline {
+            if rewindOnFirstRestoredResumeID == episodeID,
+               baseline == RecoveryBaseline(persistedEpisode, in: persistedContext) {
+                return
+            }
+            recoveryBaseline = nil
         }
         let target = PlaybackLogic.projectedPlaybackPosition(
             current: currentPositionSeconds,
