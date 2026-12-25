@@ -91,3 +91,26 @@ A disposable control alternated normal and active-task-only global Inbox returns
 3. In Library, activate Refresh library. Switch immediately to Inbox, then to interior Settings rows. Sweep in both directions through completion and for five more seconds. Repeat with pull-to-refresh and with a due launch while Library has never been opened. Do a separate run through Discover → Browse categories → Fiction → Top Fiction shows and move beyond 25 results.
 4. Record swipe, focus change, first audible response, inline status ending, haptics and completion speech separately. On an instrumented build align these with final save, actor return, activity finish and announcement post. Repeat once with speech already busy. Do not infer audio timing from a posted announcement or an XCUI utterance.
 5. Repeat with changed and unchanged feeds, failed-feed recovery with no additions, Queue opt-in, stream override and Wi-Fi-only downloads. Verify exactly-once arrivals, ordering, counts and warning removal. Keep paused playback paused with its position intact. Separately compare speed flick and picker while idle. Record the speed value change and audible readback independently.
+
+## Follow-up for the 361 Inbox change
+
+The initial audit above used the refresh fixes alone. The subsequent Inbox change is based on c01db6f3. The shared lifecycle modifier remembers the requested scope only while the view is visible and active. Leaving cancels its work and clears the request. Returning from a push loads the same scope again, covering notifications missed while away. Changes to folder or opt-in mode replace the request. Later Inbox and Queue posts still supersede pending work. Folder changes invalidate scoped lists. Store predicates, main-context resolution, selection and accessibility modifiers are unchanged.
+
+A regular task removed one query but started later in the trace. The initial warm median rose from 412 to 573 ms while another build ran. An alternating comparison yielded 449 versus 483 ms. The final version starts the task immediately on iOS 26 and later, handing the query to the existing concurrent loader. The regular task fallback compiled but was not timed on iOS 18.
+
+### Idle entry measurements
+
+The final disposable binary switched between c01db6f3 and the candidate in old, new, new, old launch order. Each launch seeded a fresh 2,880-episode disk fixture and made five Settings → Inbox visits. Each of the ten old entries resolved all IDs twice. All ten candidate entries resolved them once. Every visit assigned 2,880 results once. No folder, badge or notification reload was recorded in those intervals. Times below are medians in milliseconds from tab selection to assignment and maximum probe interval during the first 2.2 seconds. Simulator overhead and competing loads vary. The first populated visit had a longer scheduling gap even though assignment came earlier.
+
+| Visits per version | Old assignment | New assignment | Old gap | New gap |
+| --- | ---: | ---: | ---: | ---: |
+| First populated, 2 | 694.4 | 650.1 | 332.3 | 351.4 |
+| Warm, 8 | 431.4 | 341.1 | 280.1 | 261.6 |
+
+### Regression checks
+
+Run `python3 scripts/accessibility/run.py inbox` to stage the counters and controlled mutations only in a disposable copy. This covers cold and warm tabs, opt-in changes in global and folder Inbox, detail return with and without dismissal, an insertion without notification while a pushed folder show was open, and changed feeds during Inbox use.
+
+With simulator VoiceOver, the unchanged and changed sheet tests retained and removed the original row respectively, with the remaining episode reachable. In separate app-side traces the first labeled Select focus event was 1.50 and 1.54 seconds after invoking Done respectively. The runner sampled Select at 1.89 and 1.90 seconds. Its next forward command returned the Inbox heading with three and two episodes respectively. These are focus notifications and runner samples, not audible onset or a measurement of the original swipe delay. The test changed membership through the repository in a staged sheet. The folder push saved a new episode without broadcasting. It appeared when returning.
+
+On the final implementation 153 selected unit tests passed, plus two manual routing tests. All twelve selected UI cases passed across runs. The first changed-feed check incorrectly expected every arrival in Inbox. The fixture auto-queues one show. The corrected test verified 3,150 Inbox rows (2,863 existing and 287 arrivals), the remaining arrival in Queue and the same count on re-entry. The app did not change for the rerun. Both global and folder opt-in round trips passed. A separate earlier simulator encountered a VoiceOver moveForward automation error in Settings. The primary simulator passed the Settings traversal during changed feeds.

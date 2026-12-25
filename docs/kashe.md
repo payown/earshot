@@ -76,6 +76,9 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- The ferry captain hangs the leash by the wheel. Sometimes the dog comes
+  back for another ride (Chapter 142, build 361).
+
 - Renata and the interviewer both wonder who takes the dog’s leash home (Chapter 141, build 360).
 
 - The ferry captain’s granddaughter counts dogs separately. Some swim back.
@@ -4612,3 +4615,51 @@ From the speaker came the interviewer’s voice.
 Kashe heard Renata draw a breath.
 
 “Don’t,” she said. “I’d like to get to the answer this time.”
+
+---
+
+What to try first
+
+Earshot 1.3.2 (361)
+
+Please try these with VoiceOver.
+
+1. With no refresh running, switch from Settings to Inbox. Try it again a few times. Does the first visit feel different? If speech pauses, tell us whether focus moved and how long it took to hear the next label.
+
+2. Open an episode’s details and choose Done. What does VoiceOver say first? Check the next swipe. Repeat in a folder. If an episode arrives or leaves while you’re away, check the rows and count when you return.
+
+3. Choose Refresh library. Switch right away to Inbox and then Settings. Swipe both ways as the refresh finishes and for five seconds afterward. Try a pull in Library too. Tell us when you felt a pause, the last control you heard and whether you heard the completion announcement before or after it.
+
+4. In Now Playing, flick up or down on Playback speed. Try it while playing and paused. Did the speed change before VoiceOver read it? Check that you kept your place and that paused audio stayed paused.
+
+Chapter 142 - The hook, build 361
+
+“Granddad hangs it on a hook by the wheel,” the girl said. “The dog comes down in the morning and gets it.”
+
+Kashe waited.
+
+“So he brings it home himself?” the interviewer asked.
+
+“About half the time.”
+
+“What happens the other half?”
+
+“He gets on the boat.”
+
+Renata made a little noise.
+
+“Go ahead,” Kashe said, pausing the interview. “What?”
+
+“I was going to ask if she puts him in the other column again.”
+
+Kashe reached for her coat.
+
+“Are you going to play the rest?”
+
+“I’ve got to go to work.”
+
+“Send me the link.”
+
+“I sent it to you Tuesday.”
+
+“I know. I’m the one who sent it to you Monday.”

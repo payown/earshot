@@ -2108,3 +2108,17 @@ private actor TestNotificationCenter: @preconcurrency NotificationScheduling {
     func addedRequestCount() -> Int { addedRequests.count }
     func addedRequestSummaries() -> [String] { addedRequests.map(\.content.title) }
 }
+
+extension SubscriptionRepositoryTests {
+    func testOnlyRefreshOwnerSkipsTheQueueObserverSweep() {
+        let foreground = DownloadManager()
+        let background = DownloadManager()
+        let owned = Notification.autoQueueChange(sweepOwner: foreground)
+        XCTAssertEqual(owned.name, .earshotQueueDidChange)
+        XCTAssertNil(owned.object)
+        XCTAssertTrue(owned.hasScheduledSweep(for: foreground))
+        XCTAssertFalse(owned.hasScheduledSweep(for: background))
+        XCTAssertFalse(Notification.autoQueueChange(sweepOwner: nil).hasScheduledSweep(for: foreground))
+        XCTAssertFalse(Notification(name: .earshotQueueDidChange).hasScheduledSweep(for: foreground))
+    }
+}

@@ -1,0 +1,36 @@
+
+extension DirectoryPodcastDescriptionServiceTests {
+    @MainActor
+    func testChartWorkByPage() async {
+        let shows = (0..<288).map { Podcast(feedURL: "https://fixture.invalid/\($0)", title: "Show") }
+        let cache = DirectoryLibraryCache()
+        let urls = (0..<100).map { "https://fixture.invalid/\($0 * 5)" }
+        let stub = DirectoryDescriptionFeedStub(
+            descriptions: Dictionary(uniqueKeysWithValues: urls.map { ($0, "Description") })
+        )
+        let service = DirectoryPodcastDescriptionService(feed: stub)
+        var published = [String: String]()
+        for n in [25, 50, 75, 100] {
+            let page = Array(urls.prefix(n))
+            let start = ProcessInfo.processInfo.systemUptime
+            let index = cache.index(for: shows)
+            let followed = page.compactMap { index.podcast(forFeedURL: $0) }
+            let indexed = ProcessInfo.processInfo.systemUptime
+            let top = await service.descriptions(for: Array(page.prefix(4)))
+            let partial = DirectoryPodcastDescriptionSnapshot.merging(
+                existing: published, incoming: top, visibleFeedURLs: page
+            )
+            let full = await service.descriptions(for: page)
+            published = DirectoryPodcastDescriptionSnapshot.merging(
+                existing: partial, incoming: full, visibleFeedURLs: page
+            )
+            let end = ProcessInfo.processInfo.systemUptime
+            let counts = await stub.requestCounts
+            print("CHART", n, followed.count, counts.values.reduce(0,+), (indexed-start)*1000, (end-indexed)*1000)
+            XCTAssertEqual(counts.count, n)
+            XCTAssertTrue(counts.values.allSatisfy { $0 == 1 })
+            XCTAssertEqual(published.count, n)
+            XCTAssertEqual(followed.count, min(n, 58))
+        }
+    }
+}

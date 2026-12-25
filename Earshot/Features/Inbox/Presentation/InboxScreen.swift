@@ -130,7 +130,7 @@ struct InboxScreen: View {
                     isActive: isActive,
                     excludedEpisodeIDs: unfollowedEpisodeIDs
                 ) { candidates in
-                    inboxContent(candidates: candidates)
+                    inboxContent(inbox: candidates)
                 }
             } else {
                 AllInboxCandidates(
@@ -138,25 +138,16 @@ struct InboxScreen: View {
                     isActive: isActive,
                     excludedEpisodeIDs: unfollowedEpisodeIDs
                 ) { candidates in
-                    inboxContent(candidates: candidates)
+                    inboxContent(inbox: candidates)
                 }
             }
         }
     }
 
-    private func inboxContent(candidates: [Episode]) -> some View {
-        // Compute the inbox once per body so the list, empty-state check, title,
-        // count, and Clear dialog all read a single value instead of re-running
-        // the filter (formerly a re-fetch) several times per render.
-        // EpisodeStatus is stored as a Codable enum and is not translated by
-        // SwiftData predicates. This bounded scalar check is safe; the expensive
-        // Podcast relationship rules have already run in SQLite.
-        // An event-driven snapshot can briefly retain an Episode that refresh
-        // identity repair or CloudKit projection has deleted. Check SwiftData's
-        // backing-data state before touching any persisted property; a stale
-        // `status` getter traps rather than throwing (TestFlight build 210).
-        let inbox = InboxRepository.liveEpisodes(candidates, in: context)
-            .filter { $0.status == .newEpisode }
+    // Both snapshot views synchronously call currentEpisodes immediately
+    // before this builder. That is the deletion, status and dismissal guard.
+    // Keep action-time validation separate because selection can outlive a render.
+    private func inboxContent(inbox: [Episode]) -> some View {
         // What the list actually shows: the inbox narrowed by the search field
         // (#457). With no search active this IS `inbox` (same array, no copy).
         let visible = EpisodeSearchFilter.filter(inbox, query: searchText)
@@ -399,7 +390,7 @@ struct InboxScreen: View {
             }
         }
         .modifier(CandidateSnapshotSyncModifier(
-            candidates: candidates,
+            candidates: inbox,
             snapshot: $currentCandidateSnapshot
         ))
         .onAppear {
@@ -1069,6 +1060,72 @@ private struct CandidateSnapshotSyncModifier: ViewModifier {
     }
 }
 
+/// One request per visible, active scope. A tab switch can deliver both a
+/// scope change and an appearance. A navigation pop must still fetch again
+/// even when the scope is unchanged and a notification was missed while away.
+private struct InboxSnapshotLifecycle<Scope: Equatable>: ViewModifier {
+    let scope: Scope?
+    var observesFolders = false
+    let reload: @MainActor () async -> Void
+
+    @State private var visible = false
+    @State private var requested: Scope?
+    @State private var task: Task<Void, Never>?
+    @State private var scheduled: Scope?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                visible = true
+                activate(scope)
+            }
+            .onChange(of: scope) { _, newScope in
+                if visible { activate(newScope) }
+            }
+            .onDisappear {
+                visible = false
+                activate(nil)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .earshotInboxDidChange)
+                .receive(on: DispatchQueue.main)) { _ in scheduleReload() }
+            .onReceive(NotificationCenter.default.publisher(for: .earshotQueueDidChange)
+                .receive(on: DispatchQueue.main)) { _ in scheduleReload() }
+            .onReceive(NotificationCenter.default.publisher(for: .earshotFoldersDidChange)
+                .receive(on: DispatchQueue.main)) { _ in
+                    if observesFolders { scheduleReload() }
+                }
+    }
+
+    private func activate(_ next: Scope?) {
+        guard requested != next else { return }
+        requested = next
+        scheduled = nil
+        task?.cancel()
+        guard next != nil else { return }
+        // Keep the early start of the original view task. Both loaders hop
+        // off main before querying, while the tab is still being presented.
+        if #available(iOS 26, *) {
+            task = Task.immediate { await reload() }
+        } else {
+            task = Task { await reload() }
+        }
+    }
+
+    // Coalesce paired Inbox/Queue posts in one turn. A later mutation must
+    // supersede even an in-flight request for the very same scope.
+    private func scheduleReload() {
+        guard let scope, requested == scope, scheduled != scope else { return }
+        scheduled = scope
+        DispatchQueue.main.async {
+            guard scheduled == scope else { return }
+            scheduled = nil
+            guard requested == scope else { return }
+            task?.cancel()
+            task = Task { await reload() }
+        }
+    }
+}
+
 /// Global Inbox candidates stay in their selected store-queryable mode. Keeping
 /// this fetch in a conditional child means SwiftUI tears it down while a folder
 /// filter is active instead of continuing to materialize the global candidate
@@ -1083,9 +1140,7 @@ private struct AllInboxCandidates<Content: View>: View {
     let excludedEpisodeIDs: Set<PersistentIdentifier>
     let content: ([Episode]) -> Content
     @State private var candidates: [Episode]?
-    @State private var reloadScheduled = false
     @State private var reloadGeneration = 0
-    @State private var reloadTask: Task<Void, Never>?
 
     init(
         optInOnly: Bool,
@@ -1111,50 +1166,11 @@ private struct AllInboxCandidates<Content: View>: View {
                     .accessibilityLabel("Loading inbox")
             }
         }
-        .task(id: isActive ? (optInOnly ? 2 : 1) : 0) {
-            if isActive { await reload() }
-        }
-        // A pushed destination can mutate Inbox membership while this snapshot
-        // is covered and not receiving notifications. Refresh when navigation
-        // reveals it again so newly added candidates and policy changes also
-        // catch up, while `currentEpisodes` removes stale rows immediately.
-        .onAppear {
-            if isActive, candidates != nil { startReload() }
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: .earshotInboxDidChange)
-                .receive(on: DispatchQueue.main)
-        ) { _ in
-            if isActive { scheduleReload() }
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: .earshotQueueDidChange)
-                .receive(on: DispatchQueue.main)
-        ) { _ in
-            if isActive { scheduleReload() }
-        }
-        .onDisappear { reloadTask?.cancel() }
-    }
-
-    /// Inbox and Queue notifications commonly describe the same durable
-    /// mutation. Collapse notifications delivered in one main-run-loop turn so
-    /// the relationship query runs once without delaying later independent
-    /// changes.
-    private func scheduleReload() {
-        guard !reloadScheduled else { return }
-        reloadScheduled = true
-        DispatchQueue.main.async {
-            reloadScheduled = false
-            startReload()
-        }
-    }
-
-    private func startReload() {
-        reloadTask?.cancel()
-        reloadTask = Task { await reload() }
+        .modifier(InboxSnapshotLifecycle(scope: isActive ? optInOnly : nil, reload: reload))
     }
 
     private func reload() async {
+        guard !Task.isCancelled else { return }
         let interval = PerformanceSignposts.signposter.beginInterval("InboxReload")
         reloadGeneration += 1
         let generation = reloadGeneration
@@ -1203,9 +1219,7 @@ struct FolderScopedInboxCandidates<Content: View>: View {
 
     @State private var candidates: [Episode] = []
     @State private var loaded = false
-    @State private var reloadScheduled = false
     @State private var reloadGeneration = 0
-    @State private var reloadTask: Task<Void, Never>?
 
     init(
         folder: PodcastFolder,
@@ -1238,50 +1252,11 @@ struct FolderScopedInboxCandidates<Content: View>: View {
                     .accessibilityLabel("Loading folder inbox")
             }
         }
-        .task(id: scopeSignature + ["active:\(isActive)"]) {
-            if isActive { await reload() }
-        }
-        // Returning from a podcast detail doesn't change `scopeSignature`, so
-        // `.task(id:)` alone may retain the pre-navigation candidate snapshot.
-        .onAppear {
-            if isActive, loaded { startReload() }
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: .earshotInboxDidChange)
-                .receive(on: DispatchQueue.main)
-        ) { _ in
-            if isActive { scheduleReload() }
-        }
-        .onDisappear { reloadTask?.cancel() }
-        .onReceive(
-            NotificationCenter.default.publisher(for: .earshotQueueDidChange)
-                .receive(on: DispatchQueue.main)
-        ) { _ in
-            if isActive { scheduleReload() }
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: .earshotFoldersDidChange)
-                .receive(on: DispatchQueue.main)
-        ) { _ in
-            if isActive { scheduleReload() }
-        }
-    }
-
-    private func scheduleReload() {
-        guard !reloadScheduled else { return }
-        reloadScheduled = true
-        DispatchQueue.main.async {
-            reloadScheduled = false
-            startReload()
-        }
-    }
-
-    private func startReload() {
-        reloadTask?.cancel()
-        reloadTask = Task { await reload() }
+        .modifier(InboxSnapshotLifecycle(scope: isActive ? scopeSignature : nil, observesFolders: true, reload: reload))
     }
 
     private func reload() async {
+        guard !Task.isCancelled else { return }
         let interval = PerformanceSignposts.signposter.beginInterval("InboxReload")
         reloadGeneration += 1
         let generation = reloadGeneration

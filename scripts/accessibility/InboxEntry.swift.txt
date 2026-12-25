@@ -1,0 +1,137 @@
+
+extension EarshotUITests {
+    func testInboxEntryOnce() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "queue", "-checkInboxEntry"]
+        app.launch()
+        let inbox = app.tabBars.buttons["Inbox"]
+        XCTAssertTrue(inbox.waitForExistence(timeout: 20))
+        for _ in 0..<3 {
+            inbox.tap()
+            XCTAssertTrue(app.buttons.matching(NSPredicate(
+                format: "label BEGINSWITH %@", "#169 – Apple's Price Hikes"
+            )).firstMatch.waitForExistence(timeout: 10))
+            app.tabBars.buttons["Queue"].tap()
+            XCTAssertTrue(app.tabBars.buttons["Queue"].isSelected)
+        }
+    }
+
+    func testGlobalInboxOptIn() { optInReturn(folder: false) }
+    func testFolderInboxOptIn() { optInReturn(folder: true) }
+
+    private func optInReturn(folder: Bool) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "queue"]
+        if folder { app.launchArguments.append("-inboxSelectionFolderScopeTest") }
+        app.launch()
+        let inbox = app.tabBars.buttons["Inbox"]
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "#169")).firstMatch
+        let toggle = app.switches["Opt-in podcasts only"].firstMatch
+        let empty = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@", folder ? "No new episodes" : "Inbox is empty"
+        )).firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 20))
+        inbox.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        for enabled in [true, false] {
+            app.tabBars.buttons["Settings"].tap()
+            if !toggle.waitForExistence(timeout: 1) {
+                let links = app.buttons.matching(NSPredicate(format: "label == %@", "Inbox"))
+                let link = links.allElementsBoundByIndex.first { $0.frame.minY < inbox.frame.minY && $0.isHittable }
+                XCTAssertNotNil(link)
+                link?.tap()
+            }
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            XCTAssertEqual(toggle.value as? String, enabled ? "1" : "0")
+            inbox.tap()
+            XCTAssertTrue((enabled ? empty : row).waitForExistence(timeout: 10))
+            XCTAssertFalse((enabled ? row : empty).exists)
+        }
+    }
+
+    func testInboxDuringChangedRefresh() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+                               "-heldRefreshUITest", "-changedFeedsUITest"]
+        app.launch()
+        let refresh = app.buttons["Refresh library"].firstMatch
+        XCTAssertTrue(refresh.waitForExistence(timeout: 20))
+        refresh.tap()
+        XCTAssertTrue(app.buttons["Refreshing library"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Inbox"].tap()
+        // 2,863 existing rows plus 287 arrivals. Technically Working routes directly to Queue.
+        let finalHeading = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "Inbox, 3150 episodes")
+        ).firstMatch
+        XCTAssertTrue(finalHeading.waitForExistence(timeout: 75), app.debugDescription)
+        let arrival = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Refresh arrival"))
+        XCTAssertTrue(arrival.firstMatch.isHittable)
+        app.tabBars.buttons["Queue"].tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@", "Refresh arrival", "Technically Working"
+        )).firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        app.tabBars.buttons["Inbox"].tap()
+        XCTAssertTrue(finalHeading.waitForExistence(timeout: 10))
+    }
+
+    func testInboxDetailReturn() throws { try detailReturn(changed: false) }
+    func testInboxChangedDetailReturn() throws { try detailReturn(changed: true) }
+
+    private func detailReturn(changed: Bool) throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "queue"]
+        if changed { app.launchArguments.append("-changeInboxBehindSheet") }
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Inbox"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["Inbox"].tap()
+        func row(_ name: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        }
+        let first = row("#169 – Apple's Price Hikes")
+        let second = row("#167 – We're Going to Atlanta")
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        first.tap()
+        let done = app.navigationBars["Episode details"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        let voice = XCUIDevice.shared.voiceOverService
+        try voice.enable()
+        defer { try? voice.disable() }
+        done.tap()
+        if done.exists { done.doubleTap() }
+        XCTAssertTrue(done.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(first.exists, !changed)
+        XCTAssertTrue(second.isHittable)
+        print("Inbox return changed=\(changed) current", (try? voice.currentSpeech().utterance) ?? "silent")
+        for _ in 0..<14 {
+            let next = try voice.moveForward().utterance
+            print("Inbox return changed=\(changed) next", next)
+            if next.contains("#167") { return }
+        }
+        XCTFail("Expected a reachable surviving Inbox row")
+    }
+
+    func testFolderInboxReturnAfterSilentInsert() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+                               "-folderRunTest", "-changeInboxBehindPush"]
+        app.launch()
+        let folders = app.buttons["Folders"].firstMatch
+        XCTAssertTrue(folders.waitForExistence(timeout: 15))
+        folders.tap()
+        let folder = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Folder path: Backlog test")).firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 8))
+        folder.tap()
+        let show = app.buttons["Folder test show"].firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 10))
+        let arrival = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Silent arrival")).firstMatch
+        XCTAssertFalse(arrival.exists)
+        show.tap()
+        let bar = app.navigationBars["Folder test show"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        bar.buttons.firstMatch.tap()
+        XCTAssertTrue(show.waitForExistence(timeout: 8))
+        XCTAssertTrue(arrival.waitForExistence(timeout: 8))
+    }
+}

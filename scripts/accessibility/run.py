@@ -20,6 +20,9 @@ PlayerOptionsAndTouchTargetsAtLargestText InboxVoiceOverHasOneStopPerEpisode
 LOGIC = ["QuickActionBuildersTests", "EpisodeTimeLogicTests", "AccessibilitySpeechTests", "EpisodeRowLabelTests"]
 GROUPS = {
     "logic": LOGIC,
+    "inbox": ["EarshotUITests/test" + name for name in (
+        "InboxEntryOnce", "GlobalInboxOptIn", "FolderInboxOptIn", "InboxDuringChangedRefresh",
+        "InboxDetailReturn", "InboxChangedDetailReturn", "FolderInboxReturnAfterSilentInsert")],
     "refresh": ["EarshotUITests/testSettingsVoiceOverDuringChangedFeedRefresh"],
     "speech": ["EarshotSpeechTests/test" + name for name in (
         "DurationOracle", "PairedDuration", "LibraryKnownDuration", "QueueKnownDuration", "EpisodeDetails",
@@ -58,6 +61,43 @@ def stage(dst):
     if not code.startswith("#if DEBUG") or code.count(marker) != 1:
         raise RuntimeError("Check the DEBUG seed entry point before staging test data")
     fixture.write_text(code.replace(marker, marker + (HERE / "SpeechFixture.swift.txt").read_text()))
+
+
+def check_inbox_entry(src):
+    """Inject counters and controlled membership changes only in the disposable copy."""
+    def insert(name, anchor, extra):
+        path, = (src / "Earshot").rglob(name + ".swift")
+        code = path.read_text()
+        if code.count(anchor) != 1:
+            raise RuntimeError(f"Review Inbox probe in {name}")
+        path.write_text(code.replace(anchor, extra + "\n" + anchor))
+
+    insert("RootView", "                let oldTab = currentTab", """
+                if CommandLine.arguments.contains("-checkInboxEntry") {
+                    if currentTab == .inbox && newTab == .queue {
+                        precondition(inboxEntryLoads == 1, "Expected one global Inbox query per entry")
+                    }
+                    if newTab == .inbox { inboxEntryLoads = 0 }
+                }""")
+    insert("InboxScreen", "            let snapshot = try await InboxSnapshotLoader.all(", """
+            if CommandLine.arguments.contains("-checkInboxEntry") { inboxEntryLoads += 1 }""")
+    path = src / "Earshot/Features/Inbox/Presentation/InboxScreen.swift"
+    path.write_text(path.read_text() + "\n@MainActor var inboxEntryLoads = 0\n")
+    insert("EpisodeDetailPane", '            .accessibilityIdentifier("episode.detail")', """
+            .onAppear {
+                if CommandLine.arguments.contains("-changeInboxBehindSheet") {
+                    InboxRepository(context: context).dismiss(episode)
+                }
+            }""")
+    insert("EpisodeListView", "            isEpisodeListVisible = true", """
+            if CommandLine.arguments.contains("-changeInboxBehindPush") {
+                let item = Episode(guid: "silent", title: "Silent arrival", audioURL: "https://example.invalid/a")
+                item.podcast = podcast
+                context.insert(item)
+                try! context.save()
+            }""")
+    tests = src / "EarshotUITests/EarshotUITests.swift"
+    tests.write_text(tests.read_text() + (HERE / "InboxEntry.swift.txt").read_text())
 
 
 def check_library_reload(src):
@@ -114,6 +154,8 @@ def run():
     with tempfile.TemporaryDirectory(prefix="EarshotAX-build-") as tmp:
         src = Path(tmp) / "source"
         stage(src)
+        if args.group in ("inbox", "all"):
+            check_inbox_entry(src)
         if args.group in ("refresh", "all"):
             check_library_reload(src)
         sim = output("xcrun", "simctl", "create", out.name, args.model, args.runtime)
