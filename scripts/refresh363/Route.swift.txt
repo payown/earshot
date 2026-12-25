@@ -1,0 +1,37 @@
+
+extension EarshotUITests {
+    func testRefresh363Lifecycle() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "settings",
+            "-previewPagingTest", "-high", "-heldRefreshUITest", "-changedFeedsUITest"]
+        app.launch()
+        let library = app.tabBars.buttons["Library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 150))
+        library.tap()
+        let ready = app.buttons["Refresh library"].firstMatch
+        XCTAssertTrue(ready.waitForExistence(timeout: 20))
+        sleep(3)
+        func sample(_ label: String, _ count: Int) {
+            for _ in 0..<count {
+                let start = ProcessInfo.processInfo.systemUptime
+                let elements = app.descendants(matching: .any).allElementsBoundByIndex.count
+                let end = ProcessInfo.processInfo.systemUptime
+                print("TREE363", label, start * 1000, elements, (end - start) * 1000)
+                XCTAssertGreaterThan(elements, 0)
+                sleep(1)
+            }
+        }
+        sample("idle", 6)
+        ready.tap()
+        XCTAssertTrue(app.buttons["Refreshing library"].firstMatch.waitForExistence(timeout: 10))
+        sample("busy", 16)
+        XCTAssertTrue(ready.waitForExistence(timeout: 120))
+        sample("after", 16)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 8))
+        sleep(3)
+        app.activate()
+        XCTAssertTrue(ready.waitForExistence(timeout: 15))
+        sample("returned", 12)
+    }
+}
