@@ -22,9 +22,13 @@ GROUPS = {
     "logic": LOGIC,
     "speech": ["EarshotSpeechTests/test" + name for name in (
         "DurationOracle", "LibraryKnownDuration", "QueueKnownDuration", "EpisodeDetails",
+        "DetailUnknownDuration", "DetailPlayedDuration", "DetailDurationDisabled",
         "LibraryControls", "QueueControls", "LibraryDisabled", "QueueDisabled", "DuplicateHeadings")],
     "screens": ["EarshotSurfaceTests/test" + name for name in (
-        "Inbox", "Settings", "Player", "Downloads", "Library", "Discover")],
+        "Inbox", "Settings", "Player", "Downloads", "Library", "Discover", "EpisodePlayTargets", "SearchFieldsAtLargestText",
+        "ListActionsAtLargestText", "EpisodeBadgeWrapping", "UpgradeContrastControl")],
+    "rendering": ["EarshotSurfaceTests/test" + name for name in (
+        "RenderedIntermediate", "RenderedAccessibility", "RenderedLargest", "VisibleGeometry")],
     "audit": ["EarshotSurfaceTests/testAudit" + name for name in (
         "Inbox", "Library", "EpisodeList", "Queue", "Downloads", "Settings", "Player")],
     "journeys": ["EarshotUITests/test" + name for name in JOURNEYS],

@@ -435,6 +435,9 @@ struct InboxScreen: View {
             ToolbarItem(placement: .principal) {
                 Text(InboxLogic.inboxTitle(count: inbox.count))
                     .font(.headline)
+                    .dynamicTypeSize(dynamicTypeSize)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                     .accessibilityLabel(InboxLogic.inboxTitleAccessibilityLabel(count: inbox.count))
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($focusLaunchHeading)

@@ -12,7 +12,7 @@ import SwiftUI
 /// accessibility tree to avoid a second stop on the row.
 ///
 /// Uses semantic styles only (Dynamic Type `.caption`, `Color.accentColor` /
-/// `Color.secondary`), so it scales and respects the user's theme.
+/// `Color.primary`), so it scales and respects the user's theme.
 struct DownloadStateBadge: View {
     let status: DownloadStatus
 
@@ -22,10 +22,10 @@ struct DownloadStateBadge: View {
             .labelStyle(.titleAndIcon)
             .font(.caption)
             // Downloaded reads as "ready / local" with the accent colour;
-            // in-progress and streaming stay secondary so a full library isn't a
+            // in-progress and streaming use the primary label so a full library isn't a
             // wall of accent. The icon and text carry the state regardless of
             // colour, so colour is never the only signal.
-            .foregroundStyle(status == .downloaded ? Color.accentColor : Color.secondary)
+            .foregroundStyle(status == .downloaded ? Color.accentColor : Color.primary)
             .accessibilityHidden(true)
     }
 }

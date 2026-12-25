@@ -14,6 +14,7 @@ enum ListDetailLayoutPolicy {
 struct EpisodeDetailPane: View {
     let episode: Episode
     let onPlay: (() -> Void)?
+    @Environment(SettingsStore.self) private var settings
     @Environment(PlayerService.self) private var player
     @Environment(\.modelContext) private var context
 
@@ -40,6 +41,20 @@ struct EpisodeDetailPane: View {
                     if let date = episode.pubDate {
                         Text(date, style: .date)
                             .foregroundStyle(.secondary)
+                    }
+                    if let duration = EpisodeTimeLogic.visibleText(
+                        positionSeconds: episode.positionSeconds,
+                        durationSeconds: episode.durationSeconds,
+                        isPlayed: episode.isPlayed
+                    ) {
+                        Text(duration)
+                            .accessibilityIdentifier("episode.detail.duration")
+                            .accessibilityLabel(EpisodeTimeLogic.spokenText(
+                                positionSeconds: episode.positionSeconds,
+                                durationSeconds: episode.durationSeconds,
+                                isPlayed: episode.isPlayed
+                            ) ?? duration)
+                            .accessibilityHidden(!settings.spokenEpisodeDuration)
                     }
                     Button {
                         guard PersistentModelLifetime.episodeExists(episode.persistentModelID, in: context) else { return }

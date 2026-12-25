@@ -76,6 +76,9 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- The ferry captain’s granddaughter counts a passenger again on the return trip.
+  Kashe gets to a minute and eleven seconds (Chapter 139, internal build 352).
+
 - The ferry captain’s granddaughter keeps a count on a clipboard. She
   counts her granddad too. Kashe pauses after 58 seconds (Chapter 138,
   build 351).
@@ -4460,3 +4463,57 @@ Kashe checked.
 “Fifty-eight seconds.”
 
 “Are you feeling all right?”
+
+---
+
+What to try first
+
+Earshot 1.3.2 (352), internal testing
+
+1. In Queue, group by podcast. With VoiceOver’s Headings rotor, move forward through two shows with the same name, then backward. Does it stop on both each way?
+
+2. Filter Queue and select an episode. Open Discover, browse Top Fiction, load more and open the first new show. Go Back twice. Did you land on that show in the results, then on Discover in Queue? Check your filter, selection and scroll position.
+
+3. At larger text sizes, open a show in Library. Can you read the full title below the toolbar? Scroll slowly through episodes and Settings. Check the text near the top and bottom bars in light and dark mode.
+
+4. With spoken duration on, listen to the same unplayed episode with a known length in Library, Queue and episode details. Try the Play button separately. What does VoiceOver actually say?
+
+Please include your iOS version, text size and the screen you were on if something goes wrong.
+
+Thanks to Colby for suggesting direct access to Discover. You can open it from Inbox, Queue, Library and Downloads.
+
+We improved contrast and how episode text wraps. The automated audit still reports 39 occurrences across light and dark mode. Some labels looked complete at the sizes we tried. I want to know what happens on your phone.
+
+Chapter 139 - The return trip, build 352
+
+Kashe went back two seconds.
+
+She’d heard something just before the clip snapped. A second voice, farther from the microphone.
+
+“Do I count again?”
+
+The little girl said, “Did you get off?”
+
+“Yes.”
+
+“Did you get back on?”
+
+“Yes.”
+
+“Well, there you go.”
+
+Kashe sent Renata a message.
+
+“She’s counting trips.”
+
+“Have you made it past a minute yet?”
+
+Kashe checked. A minute and eleven seconds.
+
+She put the phone down and got her coat. Then she picked it up again.
+
+“Does it count if I listened to part of it twice?”
+
+Renata sent back a single word.
+
+“Twenty-four.”

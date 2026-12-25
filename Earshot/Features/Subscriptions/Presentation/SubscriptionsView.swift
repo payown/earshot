@@ -179,8 +179,15 @@ struct SubscriptionsView: View {
                         ? AnyLayout(VStackLayout(alignment: .leading))
                         : AnyLayout(HStackLayout())
                     layout {
-                        Label("Personal Audio", systemImage: "waveform")
-                            .fixedSize(horizontal: false, vertical: true)
+                        Label {
+                            Text("Personal Audio")
+                                .font(.body)
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "waveform")
+                        }
+                        .dynamicTypeSize(typeSize)
                         if personalAudioCount > 0 {
                             if !typeSize.isAccessibilitySize { Spacer() }
                             Text(personalAudioCount.formatted()).foregroundStyle(.primary)
@@ -224,10 +231,12 @@ struct SubscriptionsView: View {
                 ToolbarItem(placement: .principal) {
                     Text("Library")
                         .font(.headline)
+                        .dynamicTypeSize(typeSize)
                         .lineLimit(1)
                         .fontWidth(typeSize.isAccessibilitySize ? .compressed : .standard)
                         .allowsTightening(true)
                         .minimumScaleFactor(0.55)
+                        .frame(width: typeSize.isAccessibilitySize ? 68 : nil, height: 44)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($focusLaunchHeading)
                 }
