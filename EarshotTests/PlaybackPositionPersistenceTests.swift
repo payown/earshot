@@ -69,6 +69,35 @@ final class PlaybackPositionPersistenceTests: XCTestCase {
                        "restore must resume at the fresher live position, not the stale durable 10")
     }
 
+    func testRecoveredTickYieldsToChangedPositionOrNewSameSecondReset() throws {
+        for target in [80, 600, 720] {
+            let ctx = TestStore.freshContext()
+            let player = PlayerService()
+            player.configure(context: ctx)
+            defer { player.stopAndUnload() }
+            let episode = makeEpisode(ctx)
+            episode.positionSeconds = 600
+            try ctx.save()
+            setLive(episode, 675)
+            AppSettingsStore(context: ctx).setRawValue(episode.guid, for: SettingsKey.lastPlayingEpisodeID)
+            player.load(episode)
+            XCTAssertEqual(player.currentPositionSeconds, 675)
+
+            let writer = ModelContext(ctx.container)
+            let imported = try XCTUnwrap(writer.model(for: episode.persistentModelID) as? Episode)
+            imported.positionSeconds = target
+            if target == 600 {
+                try ListeningPlacesEventJournal.stageLocalMutation(
+                    of: imported, in: writer, deviceID: "fixture", isReset: true, force: true
+                )
+            }
+            try writer.save()
+            player.refreshProjectedPlaybackPosition()
+            XCTAssertEqual(player.currentPositionSeconds, Double(target))
+            XCTAssertEqual(UserDefaults.standard.integer(forKey: PlayerService.LivePositionKey.seconds), target)
+        }
+    }
+
     func test_restore_legacyLastPlayingIDStillUsesLivePosition() {
         let ctx = TestStore.freshContext()
         let player = PlayerService()
