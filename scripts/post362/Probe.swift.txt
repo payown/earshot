@@ -1,0 +1,88 @@
+
+private struct MatrixFeed: FeedFetching {
+    let phase: Int
+    func fetch(_ urlString: String) async throws -> ParsedFeed { throw URLError(.unsupportedURL) }
+
+    func refresh(_ request: FeedRefreshRequest) async throws -> FeedRefreshFetchResult {
+        let i = Int(request.urlString.split(separator: "/").last!)!
+        if phase == 0 { return .notModified(validators: nil) }
+        if phase == 3 {
+            if i % 4 == 0 { throw URLError(.timedOut) }
+            if i % 4 == 1 { try await Task.sleep(for: .milliseconds(60)) }
+            return .notModified(validators: nil)
+        }
+        let old = phase == 1
+        let entry = ParsedEpisode(guid: old ? "\(i)-0" : "arrival-\(i)",
+                                  title: old ? "Audio \(i) 0" : "Arrival",
+                                  audioURL: "https://fixture.invalid/audio/\(i)/\(old ? 0 : 201).mp3",
+                                  description: String(repeating: "A", count: 384),
+                                  pubDate: Date(timeIntervalSince1970: old ? 1700000000 : 1700000100))
+        return .modified(ParsedFeed(title: String(format: "Show %03d", i), episodes: [entry]), validators: nil)
+    }
+}
+
+extension SubscriptionRepositoryTests {
+    func testPost362Matrix() async throws {
+        let container = Audit.container()
+        let context = container.mainContext
+        Audit.seed(context, high: true, startProbe: false)
+        let clock = ContinuousClock()
+        for iteration in 0..<4 {
+            let start = clock.now
+            let snapshot = try await InboxSnapshotLoader.all(modelContainer: container, optInOnly: false)
+            print("QUERY", iteration, snapshot.ids.count, start.duration(to: clock.now))
+            XCTAssertEqual(snapshot.ids.count, 2880)
+            for batch in (iteration.isMultiple(of: 2) ? [false, true] : [true, false]) {
+                let fresh = ModelContext(container)
+                var keep = [Episode]()
+                for visit in 1...2 {
+                    let begin = clock.now
+                    let rows = try await (batch ? batchResolve(snapshot.ids, in: fresh)
+                                         : resolveInboxEpisodes(snapshot.ids, in: fresh, reusing: keep))
+                    print("RESOLVE", iteration, batch, visit, begin.duration(to: clock.now))
+                    XCTAssertEqual(rows.map(\.persistentModelID), snapshot.ids)
+                    if visit == 2 { XCTAssertTrue(rows.first === keep.first) }
+                    keep = rows
+                }
+            }
+        }
+        for (phase, trigger) in [FeedRefreshTrigger.coldLaunch, .manualPullToRefresh,
+                                 .manualToolbar, .backgroundTask, .foreground].enumerated() {
+            let repo = makeManualLibraryRefreshRepository(context: context, feed: MatrixFeed(phase: phase % 4))
+            let counts = OSAllocatedUnfairLock(initialState: [Int](repeating: 0, count: 3))
+            let center = NotificationCenter.default
+            let names = [ModelContext.didSave, .earshotInboxDidChange, .earshotQueueDidChange]
+            let tokens = names.enumerated().map { i, name in
+                center.addObserver(forName: name, object: nil, queue: nil) { _ in counts.withLock { $0[i] += 1 } }
+            }
+            defer { tokens.forEach(center.removeObserver) }
+            var checkpoints = 0
+            let start = clock.now
+            let report = await repo.refreshAllReport(trigger: trigger, onDurableCheckpoint: { _ in checkpoints += 1 })
+            print("MATRIX", trigger, start.duration(to: clock.now), report.attempted, report.failed,
+                  report.durableInsertions, checkpoints, counts.withLock { $0 })
+            XCTAssertEqual(report.attempted, 288)
+            XCTAssertEqual(report.failed, phase == 3 ? 72 : 0)
+            XCTAssertEqual(report.durableInsertions, phase == 2 ? 288 : 0)
+        }
+    }
+
+    private func batchResolve(_ ids: [PersistentIdentifier], in context: ModelContext) async throws -> [Episode] {
+        var result = [Episode]()
+        for i in stride(from: 0, to: ids.count, by: 100) {
+            try Task.checkCancellation()
+            let slice = Array(ids[i..<min(i + 100, ids.count)])
+            let rows = try context.fetch(FetchDescriptor<Episode>(predicate: #Predicate { slice.contains($0.persistentModelID) }))
+            let keyed = Dictionary(uniqueKeysWithValues: rows.map { ($0.persistentModelID, $0) })
+            for id in slice {
+                if let row = keyed[id], !row.isDeleted, row.modelContext == context {
+                    _ = row.status
+                    _ = row.podcast?.isCatalogOnly
+                    result.append(row)
+                }
+            }
+            await Task.yield()
+        }
+        return result
+    }
+}

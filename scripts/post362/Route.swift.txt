@@ -1,0 +1,56 @@
+
+extension EarshotUITests {
+    func testPost362Routes() {
+        for phase in ["-idle", "-changedFeedsUITest", "-slow"] {
+            let busy = phase != "-idle"
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "settings",
+                                   "-previewPagingTest", "-high", "-heldRefreshUITest",
+                                   phase]
+            if phase == "-slow" { app.launchArguments.insert("-changedFeedsUITest", at: 1) }
+            app.launch()
+            let tabs = app.tabBars.buttons
+            XCTAssertTrue(tabs["Library"].waitForExistence(timeout: 150))
+            tabs["Library"].tap()
+            let refresh = app.buttons["Refresh library"].firstMatch
+            XCTAssertTrue(refresh.waitForExistence(timeout: 20))
+            sleep(2)
+            if busy {
+                refresh.tap()
+                XCTAssertTrue(app.buttons["Refreshing library"].firstMatch.waitForExistence(timeout: 10))
+            }
+            for visit in 1...2 {
+                tabs["Settings"].tap()
+                sleep(1)
+                let start = ProcessInfo.processInfo.systemUptime
+                tabs["Inbox"].tap()
+                let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Audio ' OR label CONTAINS 'Refresh arrival'")).firstMatch
+                XCTAssertTrue(row.waitForExistence(timeout: 20))
+                XCTAssertTrue(row.isHittable)
+                print("UIINBOX", busy, visit, ProcessInfo.processInfo.systemUptime - start)
+                sleep(2)
+            }
+            app.buttons["Discover podcasts"].firstMatch.tap()
+            app.buttons["Browse categories"].firstMatch.tap()
+            app.buttons["Fiction"].firstMatch.tap()
+            let chart = ProcessInfo.processInfo.systemUptime
+            app.buttons["Top Fiction shows"].firstMatch.tap()
+            let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Fixture show 0'")).firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 15))
+            XCTAssertTrue(first.isHittable)
+            print("UIFIRST", busy, ProcessInfo.processInfo.systemUptime - chart)
+            let more = app.buttons["Load 25 more results"].firstMatch
+            for n in [25, 50, 75] {
+                for _ in 0..<15 where !more.isHittable { app.swipeUp() }
+                XCTAssertTrue(more.isHittable)
+                let start = ProcessInfo.processInfo.systemUptime
+                more.tap()
+                print("UIPAGE", busy, n, ProcessInfo.processInfo.systemUptime - start)
+            }
+            let end = app.staticTexts["All available results loaded"].firstMatch
+            for _ in 0..<15 where !end.exists { app.swipeUp() }
+            XCTAssertTrue(end.exists)
+            app.terminate()
+        }
+    }
+}
