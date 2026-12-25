@@ -913,9 +913,10 @@ final class FolderRepository {
     /// Settings → Data wires to "Export podcasts (OPML)". New in folders phase 3.
     func opmlExportString() -> String {
         var visited = Set<PersistentIdentifier>()
-        let roots = childFolders(of: nil).map { node(for: $0, visited: &visited) }
+        let repairs = (try? FeedRepair.all(in: context)) ?? [:]
+        let roots = childFolders(of: nil).map { node(for: $0, visited: &visited, repairs: repairs) }
         let unfiled = unfiledPodcasts().map {
-            OPMLDocument.OPMLFeed(title: $0.title, feedURL: $0.feedURL)
+            OPMLDocument.OPMLFeed(title: $0.title, feedURL: repairs[FeedRepair.key($0.feedURL)]?.destination ?? $0.feedURL)
         }
         return OPMLDocument.export(folders: roots, unfiled: unfiled)
     }
@@ -926,15 +927,16 @@ final class FolderRepository {
     /// terminates (mirrors ``FolderLogic/flattenSubtree(_:)``'s identity guard).
     private func node(
         for folder: PodcastFolder,
-        visited: inout Set<PersistentIdentifier>
+        visited: inout Set<PersistentIdentifier>,
+        repairs: [String: FeedRepair]
     ) -> OPMLDocument.OPMLFolderNode {
         guard visited.insert(folder.persistentModelID).inserted else {
             return OPMLDocument.OPMLFolderNode(name: folder.name, feeds: [], children: [])
         }
         let feeds = podcasts(in: folder).map {
-            OPMLDocument.OPMLFeed(title: $0.title, feedURL: $0.feedURL)
+            OPMLDocument.OPMLFeed(title: $0.title, feedURL: repairs[FeedRepair.key($0.feedURL)]?.destination ?? $0.feedURL)
         }
-        let children = childFolders(of: folder).map { node(for: $0, visited: &visited) }
+        let children = childFolders(of: folder).map { node(for: $0, visited: &visited, repairs: repairs) }
         return OPMLDocument.OPMLFolderNode(name: folder.name, feeds: feeds, children: children)
     }
 

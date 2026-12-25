@@ -201,7 +201,8 @@ struct OPMLImportPreviewView: View {
             .task {
                 let descriptor = FetchDescriptor<Podcast>(predicate: PodcastQuery.followed)
                 if let shows = try? context.fetch(descriptor) {
-                    followed = Set(shows.map { FeedURLIdentity.canonical($0.feedURL) })
+                    let aliases = (try? FeedRepair.movedAddresses(in: context)) ?? [:]
+                    followed = Set(shows.map { FeedURLIdentity.canonical($0.feedURL) }).union(aliases.keys)
                 }
             }
         }

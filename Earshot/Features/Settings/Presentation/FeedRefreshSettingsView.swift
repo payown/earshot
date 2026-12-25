@@ -120,6 +120,11 @@ struct FeedRefreshSettingsView: View {
                             .id("feedRetryStatus")
                     }
                 }
+                Section {
+                    FeedRepairsLink(route: .settings)
+                } header: { Text("Feed repair") } footer: {
+                    Text("Off by default. When enabled, Earshot can search Apple Podcasts by show title and check the publisher website for unavailable public feeds, at most once every 30 days per show. Manual review is always available. Updating an address requires your approval.")
+                }
                 Section("Latest refresh") {
                     Text(summary(snapshot))
                         .accessibilityLabel(summary(snapshot))

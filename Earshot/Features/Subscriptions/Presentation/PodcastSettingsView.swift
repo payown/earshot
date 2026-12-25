@@ -171,6 +171,7 @@ struct PodcastSettingsView: View {
                     episodeFiltersSection
                     foldersSection
                     notificationsSection
+                    if podcast.isFollowed { Section { FeedRepairsLink(route: .single(podcast)) } }
                     if podcast.isFollowed {
                         Section {
                             Button("Unfollow", role: .destructive) {

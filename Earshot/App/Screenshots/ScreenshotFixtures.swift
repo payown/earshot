@@ -51,6 +51,15 @@ enum ScreenshotFixtures {
         let settings = AppSettingsStore(context: context)
         settings.setBool(true, for: SettingsKey.onboardingComplete)
         settings.setLaunchScreen(.library)
+        if CommandLine.arguments.contains("-repairTest") {
+            let next = Podcast(feedURL: "https://waves.invalid/feed", title: "Wave Report", refreshedAt: .now)
+            context.insert(next)
+            var queued = FeedRepair()
+            queued.failed(410, new: true)
+            queued.needsSearch = false
+            try queued.stage(show.feedURL, in: context)
+            try queued.stage(next.feedURL, in: context)
+        }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("story.wav")
         if CommandLine.arguments.contains("-showTextMini") {
             let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
