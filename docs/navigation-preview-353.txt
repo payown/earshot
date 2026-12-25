@@ -1,0 +1,28 @@
+Earshot Navigation Preview
+Local iPhone build 353, version 1.3.2
+
+Open Earshot Navigation Preview. Regular Earshot is separate. Check your existing lab shows, queue, tab choices and preview switch before you change anything. Use public test feeds only. Do not import your main library. If the preview is off, choose Settings, Navigation Preview. Navigate stays last. If it shows a previously opened destination, use Back to reach the list of destinations first. Manage Tabs is available in Navigate and in Settings.
+
+Priority 1. Try to break focus.
+
+1. Note your current order. For a repeatable starting point, choose Navigate, Manage Tabs, Restore Default Tabs. This changes the preview layout. The expected tabs are Inbox, Queue, Library, Discover and Navigate. Only the first four can move.
+2. Go to Navigate, Settings, Manage Tabs. Find Queue, 2 of 4. Double-tap Move Left, Queue. Expect Queue, 1 of 4 once. Without touching another row, check where the cursor is. Expect Queue's position. The next swipe should reach Move Right, Queue. Move Left should be absent. A repeated activation must never unpin Queue.
+3. Activate Move Right, Queue. Listen for position 2 of 4. Without locating the button again, double-tap to reach 3 of 4. Repeat to reach 4 of 4. Expect focus on Queue's position and no Move Right. Go back toward the left. Try quick repeats, then wait two seconds between moves. Check that the cursor and speech refer to the same tab.
+4. On a position label, use the Actions rotor. Select Move Left or Move Right and double-tap. Check which actions are available at each end. Verify one move per activation and one new position. Try Inbox and Library. Also try the separate visible buttons. A wrong name, silence, duplicate position, an unexpected unpin or a jump to another control is a failure.
+5. Repeat from Navigate, Manage Tabs without opening Settings. Try with only Library and Queue pinned and again with three pins. Check the last available direction and the first move back in both layouts.
+
+Priority 2. Test navigation and persistence.
+
+6. At capacity, check Navigate is still available and no More tab appears. Unpin Discover, pin Personal Audio, then open it. Use only the lab’s local items. It should open without starting audio or importing anything. Unpin it and add Discover again. Check hidden Downloads and Settings remain reachable in Navigate. Hiding a destination must not change its contents.
+7. Choose Navigate, Manage Navigate. Move Queue up or down. Test its row actions, its visible buttons and both edges. Choose Done. The Navigate list should change while the bottom tabs stay put. Relaunch and check both saved orders. Restore Navigate Order and Restore Default Tabs separately.
+8. Unpin Discover. Open Navigate, Discover. Go Back after closing active search if needed. Check focus returns to Discover. Repeat with Settings. Neither should pin itself. On the Settings row try the Manage Tabs action. Double-tapping the row normally should still open Settings.
+
+Priority 3. Test search and audio together.
+
+9. Play a lab episode. Open Navigate, Search Podcasts. Also try Search Podcasts from the Discover row’s Actions menu. Check the search field and keyboard. Normal Discover should open the regular browsing screen. Search for a different public show, open it and go Back. Check the same query, result and focus. Switch tabs temporarily and return. Browse Top Fiction, load more, open an added show and go Back. Check the same result. Check Add by RSS URL and cancel.
+10. For issue 1136, keep the first episode playing. Search for an unfollowed show. Open the show, go Back, then Follow it without leaving the results. Listen for confirmation. Touch-explore the same row and double-tap immediately. The show should open and the original episode should continue. Only explicit Play should change audio. Try reordering while audio plays and verify that Inbox and Queue badges move with their tabs.
+11. Turn Navigation Preview off in Settings. Expect the original five tabs and uninterrupted audio. Turn it back on to check the saved preview order. Restore your preferred layout.
+
+Optional. Repeat with larger text, a refresh in progress, or a download running. Check the heading rotor, VoiceOver speech interruptions, and whether Back returns to the right result. Report the starting order, selected control or rotor action, what was spoken, where focus actually went and whether the next double-tap acted on that same tab.
+
+Outside this build. No new actions on native tab buttons, customizable action order, bulk operations, Now Playing tab, personal show, folder or episode pins, Favorites tab or individual Listening Places shortcuts. The regular mini-player remains available.

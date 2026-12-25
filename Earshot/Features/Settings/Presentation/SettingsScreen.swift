@@ -135,6 +135,10 @@ struct SettingsScreen: View {
                 }
                 .accessibilityHint("Choose what VoiceOver speaks in episode and podcast lists")
 
+                #if EARSHOT_NAVIGATION_PREVIEW
+                NavigationPreviewSettings()
+                #endif
+
                 NavigationLink {
                     AppearanceSettingsView()
                 } label: {

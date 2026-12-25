@@ -4086,3 +4086,485 @@ final class DiscoverRouteTests: XCTestCase {
         XCTAssertTrue(returned.contains("Discover podcasts") && returned.contains("Button"))
     }
 }
+
+#if EARSHOT_NAVIGATION_PREVIEW
+@MainActor
+final class NavigationPreviewUITests: XCTestCase {
+    private let app = XCUIApplication()
+    private var tabs: XCUIElementQuery { app.tabBars.buttons }
+    override func setUp() async throws {
+        try await super.setUp()
+        if #available(iOS 27, *) {
+            let service = XCUIDevice.shared.voiceOverService
+            let wasEnabled = service.isEnabled
+            if wasEnabled { try service.disable() }
+            addTeardownBlock { @MainActor in
+                let service = XCUIDevice.shared.voiceOverService
+                if service.isEnabled != wasEnabled {
+                    if wasEnabled { try service.enable() } else { try service.disable() }
+                }
+            }
+        }
+    }
+
+    private let standard = ["Inbox", "Queue", "Library", "Discover", "Navigate"]
+    private let legacy = ["Inbox", "Queue", "Library", "Downloads", "Settings"]
+
+    private func launch(_ extra: [String] = []) {
+        continueAfterFailure = false
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library", "-previewPagingTest"] + extra
+        app.launch()
+        XCTAssertTrue(tabs["Library"].waitForExistence(timeout: 20))
+    }
+
+    private func capture(_ name: String) {
+        let snapshot = XCTAttachment(string: app.debugDescription)
+        snapshot.name = "Tree " + name
+        snapshot.lifetime = .keepAlways
+        add(snapshot)
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+
+    private func verifyTabs(_ names: [String]) {
+        XCTAssertTrue(tabs[names.last!].waitForExistence(timeout: 10))
+        let items = tabs.allElementsBoundByIndex
+        print("NAV tabs", items.map { ($0.label, $0.value as? String ?? "") })
+        XCTAssertEqual(items.map(\.label), names)
+        XCTAssertFalse(tabs["More"].exists)
+        if #available(iOS 27, *) {
+            for item in items {
+                let expected = ["Inbox", "Queue"].contains(item.label) ? "3 items" : ""
+                XCTAssertEqual(item.value as? String ?? "", expected, item.label)
+            }
+        }
+    }
+
+    private func tap(_ name: String) {
+        let button = app.buttons[name].firstMatch
+        for _ in 0..<5 {
+            if button.exists && button.isHittable { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(button.isHittable, name)
+        button.tap()
+    }
+
+    private func toggle() {
+        let control = app.switches["Navigation Preview"].firstMatch
+        for _ in 0..<4 where !control.exists || !control.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(control.isHittable)
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+    }
+
+    private func startPreview() {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES",
+                "-earshot.navigationPreview.v1.order", "inbox,queue,library,discover"])
+        verifyTabs(standard)
+    }
+
+    func testHiddenQueueRoute() {
+        continueAfterFailure = false
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "queue",
+                               "-earshot.navigationPreview.v1.enabled", "YES",
+                               "-earshot.navigationPreview.v1.order", "library,discover"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Select episodes"].waitForExistence(timeout: 20))
+        verifyTabs(["Library", "Discover", "Navigate"])
+        XCTAssertTrue(tabs["Navigate"].isSelected)
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        tap("Library")
+        XCTAssertTrue(tabs["Library"].isSelected)
+    }
+
+    func testEnableEditRestoreAndDisable() {
+        launch()
+        verifyTabs(legacy)
+        tabs["Settings"].tap()
+        toggle()
+        verifyTabs(standard)
+        capture("Default pins")
+        tabs["Navigate"].tap()
+        tap("Manage Tabs")
+        XCTAssertFalse(app.buttons["Right.inbox"].exists)
+        tap("Edit")
+        XCTAssertFalse(app.buttons["Move Left, Inbox"].exists)
+        XCTAssertFalse(app.buttons["Move Right, Discover"].exists)
+        XCTAssertFalse(app.buttons["Unpin Library"].exists)
+        tap("Move Right, Inbox")
+        tap("Done")
+        verifyTabs(["Queue", "Inbox", "Library", "Discover", "Navigate"])
+        capture("Moved")
+        app.terminate()
+        launch()
+        verifyTabs(["Queue", "Inbox", "Library", "Discover", "Navigate"])
+        tabs["Navigate"].tap()
+        tap("Manage Tabs")
+        tap("Unpin Queue")
+        tap("Done")
+        verifyTabs(["Inbox", "Library", "Discover", "Navigate"])
+        capture("Unpinned")
+        tap("Queue")
+        XCTAssertTrue(app.navigationBars["Queue"].firstMatch.waitForExistence(timeout: 8))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        tap("Manage Tabs")
+        tap("Restore Default Tabs")
+        tap("Done")
+        verifyTabs(standard)
+        tap("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+        toggle()
+        verifyTabs(legacy)
+        // The prior scene was terminated. The fixture's legacy launch preference is Inbox.
+        XCTAssertTrue(tabs["Inbox"].isSelected)
+        app.terminate()
+        launch()
+        verifyTabs(legacy)
+    }
+
+    func testDiscoverRetainsSearchAndBack() {
+        startPreview()
+        tabs["Discover"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("Preview paging")
+        let result = app.buttons["Preview paging show"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        XCTAssertTrue(app.navigationBars["Preview paging show"].waitForExistence(timeout: 10))
+        tabs["Library"].tap()
+        tabs["Discover"].tap()
+        XCTAssertTrue(app.navigationBars["Preview paging show"].waitForExistence(timeout: 8))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "Preview paging")
+        tabs["Queue"].tap()
+        tabs["Discover"].tap()
+        capture("Restored query")
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "Preview paging")
+    }
+
+    func testBrowseAndFeedEntry() {
+        startPreview()
+        tabs["Discover"].tap()
+        tap("Add by RSS URL")
+        XCTAssertTrue(app.navigationBars["Add podcast"].waitForExistence(timeout: 8))
+        tap("Cancel")
+        for name in ["Browse categories", "Fiction", "Top Fiction shows"] { tap(name) }
+        let more = app.buttons["Load 25 more results"].firstMatch
+        for _ in 0..<9 where !more.isHittable { app.swipeUp() }
+        more.tap()
+        let added = app.buttons["Fixture show 25"].firstMatch
+        for _ in 0..<3 where !added.isHittable { app.swipeUp() }
+        let y = added.frame.midY
+        added.tap()
+        XCTAssertTrue(app.navigationBars["Fixture show 25"].waitForExistence(timeout: 10))
+        tabs["Queue"].tap()
+        tabs["Discover"].tap()
+        XCTAssertTrue(app.navigationBars["Fixture show 25"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Fiction"].waitForExistence(timeout: 8))
+        XCTAssertTrue(added.isHittable)
+        XCTAssertEqual(added.frame.midY, y, accuracy: 5)
+    }
+
+    func testNavigateSearchShortcut() {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES",
+                "-earshot.navigationPreview.v1.order", "queue,library"])
+        tabs["Navigate"].tap()
+        // The hidden cold-launch Inbox may still be on Navigate's stack.
+        if app.navigationBars["Inbox"].exists {
+            app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        }
+        tap("Search Podcasts")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText("Preview paging")
+        let result = app.buttons["Preview paging show"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        XCTAssertTrue(app.navigationBars["Preview paging show"].waitForExistence(timeout: 8))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "Preview paging")
+        tabs["Library"].tap()
+        tabs["Navigate"].tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "Preview paging")
+        verifyTabs(["Queue", "Library", "Navigate"])
+    }
+
+    func testDragInEditorsKeepsNavigateSelected() {
+        // Don't override the order via launch arguments. That higher priority
+        // defaults domain masks changes while the editor is still presented.
+        launch(["-earshot.navigationPreview.v1.enabled", "YES"])
+        tabs["Navigate"].tap()
+        for editor in ["Manage Tabs", "Manage Navigate"] {
+            tap(editor)
+            tap(editor == "Manage Tabs" ? "Restore Default Tabs" : "Restore Navigate Order")
+            app.swipeDown()
+            let handle = app.descendants(matching: .any)["handle.inbox"].firstMatch
+            XCTAssertFalse(handle.exists)
+            tap("Edit")
+            XCTAssertTrue(handle.waitForExistence(timeout: 5))
+            let destination = app.descendants(matching: .any)["position.queue"].firstMatch
+            handle.press(forDuration: 1.1, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 0.8)
+            let moved = app.descendants(matching: .any)["position.inbox"].firstMatch
+            let changed = expectation(for: NSPredicate(format: "label CONTAINS %@", "Inbox, 2 of"), evaluatedWith: moved)
+            wait(for: [changed], timeout: 6)
+            tap("Finish Editing")
+            XCTAssertFalse(handle.exists)
+            tap("Done")
+            XCTAssertTrue(tabs["Navigate"].isSelected)
+            XCTAssertFalse(app.buttons.matching(NSPredicate(
+                format: "label BEGINSWITH %@", "Mini player, "
+            )).firstMatch.exists, "Moving a destination must not start playback")
+            verifyTabs(["Queue", "Inbox", "Library", "Discover", "Navigate"])
+        }
+
+        app.terminate()
+        launch(["-earshot.navigationPreview.v1.enabled", "YES"])
+        verifyTabs(["Queue", "Inbox", "Library", "Discover", "Navigate"])
+        tabs["Navigate"].tap()
+        let list = app.collectionViews.firstMatch
+        func checkList(queueFirst: Bool) {
+            let queue = list.buttons["Queue"].firstMatch
+            XCTAssertTrue(queue.waitForExistence(timeout: 6))
+            XCTAssertEqual(queue.frame.midY < list.buttons["Inbox"].firstMatch.frame.midY, queueFirst)
+        }
+        checkList(queueFirst: true)
+        tap("Manage Tabs")
+        tap("Restore Default Tabs")
+        tap("Done")
+        verifyTabs(standard)
+        checkList(queueFirst: true)
+        tap("Manage Navigate")
+        tap("Restore Navigate Order")
+        tap("Done")
+        checkList(queueFirst: false)
+        verifyTabs(standard)
+    }
+
+    func testManageNavigateAndPersonalAudio() {
+        startPreview()
+        tabs["Navigate"].tap()
+        tap("Manage Navigate")
+        XCTAssertFalse(app.buttons["Left.queue"].exists)
+        tap("Edit")
+        XCTAssertFalse(app.buttons["Move Up, Inbox"].exists)
+        tap("Move Up, Queue")
+        tap("Done")
+        func verifyOrder() {
+            let inbox = app.buttons["Inbox"].firstMatch
+            let queue = app.buttons["Queue"].firstMatch
+            XCTAssertTrue(queue.waitForExistence(timeout: 6))
+            let list = app.collectionViews.firstMatch
+            XCTAssertLessThan(list.buttons["Queue"].firstMatch.frame.midY, list.buttons["Inbox"].firstMatch.frame.midY)
+            XCTAssertTrue(inbox.exists)
+            verifyTabs(standard)
+        }
+        verifyOrder()
+        app.terminate()
+        startPreview()
+        tabs["Navigate"].tap()
+        verifyOrder()
+        tap("Personal Audio")
+        XCTAssertTrue(app.navigationBars["Personal Audio"].waitForExistence(timeout: 8))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        tap("Manage Navigate")
+        tap("Restore Navigate Order")
+        tap("Done")
+        verifyTabs(standard)
+    }
+
+    func testUnpinnedSearchAndSettings() {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES",
+                "-earshot.navigationPreview.v1.order", "library,queue,inbox"])
+        tabs["Navigate"].tap()
+        tap("Discover")
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+        if app.buttons["Close"].firstMatch.isHittable { app.buttons["Close"].firstMatch.tap() }
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        tap("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        verifyTabs(["Library", "Queue", "Inbox", "Navigate"])
+    }
+
+    func testVoiceOverMove() async throws {
+        try await exerciseMoves(settings: false)
+    }
+
+    func testSettingsVoiceOverMoves() async throws {
+        try await exerciseMoves(settings: true)
+    }
+
+    func testNavigateVoiceOverMoves() async throws {
+        try await exerciseMoves(settings: false, vertical: true)
+    }
+
+    private func exerciseMoves(settings: Bool, vertical: Bool = false) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
+        let vo = XCUIDevice.shared.voiceOverService
+        let original = vo.isEnabled
+        if original { try vo.disable() }
+        defer {
+            if original { try? vo.enable() } else { try? vo.disable() }
+        }
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus"])
+        tabs["Navigate"].tap()
+        if settings { tap("Settings") }
+        tap(vertical ? "Manage Navigate" : "Manage Tabs")
+        tap(vertical ? "Restore Navigate Order" : "Restore Default Tabs")
+        app.swipeDown()
+        if settings {
+            tap("Unpin Discover")
+            app.swipeDown()
+        }
+        tap("Edit")
+        var pins = settings ? ["Inbox", "Queue", "Library"] : ["Inbox", "Queue", "Library", "Discover"]
+        if vertical { pins += ["Downloads", "Settings", "Personal Audio"] }
+        try vo.enable()
+        func speech(_ fragment: String) async throws -> String {
+            let deadline = ContinuousClock.now + .seconds(7)
+            var last = ""
+            repeat {
+                if let output = try? vo.currentSpeech().utterance, output != last {
+                    print("EDITOR speech", output)
+                    last = output
+                    if output.contains(fragment) { return output }
+                }
+                try await Task.sleep(for: .milliseconds(120))
+            } while ContinuousClock.now < deadline
+            XCTFail("Expected \(fragment) but heard \(last)")
+            return last
+        }
+
+        func move(_ tab: String, _ delta: Int, keepFocus: Bool = false) async throws {
+            let id = tab.lowercased()
+            let direction = delta < 0 ? "Left" : "Right"
+            let control = direction + "." + id
+            let button = app.buttons[control].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 5) && button.isHittable, control)
+            if !keepFocus {
+                button.tap()
+                let spokenDirection = vertical ? (delta < 0 ? "Up" : "Down") : direction
+                _ = try await speech("Move \(spokenDirection), \(tab)")
+            }
+            button.doubleTap()
+            let old = try XCTUnwrap(pins.firstIndex(of: tab))
+            let index = old + delta
+            pins.swapAt(old, index)
+            let edge = !pins.indices.contains(index + delta)
+            let target = edge ? "position." + id : control
+            let spoken = try await speech("\(index + 1) of \(pins.count)")
+            XCTAssertTrue(spoken.contains(tab))
+            let expected = pins.map { $0 == "Personal Audio" ? "personalAudio" : $0.lowercased() }.joined(separator: ",")
+            let done = app.buttons["Done"].firstMatch
+            let ready = NSPredicate(format: "value BEGINSWITH %@", expected + "|")
+            let result = await fulfillmentResult(ready, on: done)
+            XCTAssertTrue(result)
+            let trace = (done.value as? String ?? "").components(separatedBy: "|")
+            print("EDITOR targets", trace)
+            XCTAssertEqual(trace.first, expected)
+            let element = app.descendants(matching: .any)[target].firstMatch
+            XCTAssertTrue(element.exists)
+            let role = edge ? "text" : "button"
+            XCTAssertTrue(trace.last?.hasSuffix(":\(role):" + element.label) == true, target)
+            XCTAssertTrue(trace.dropFirst().allSatisfy { $0.contains(tab) }, "Focus left the moving tab")
+            XCTAssertEqual(button.exists, !edge)
+        }
+
+        if settings {
+            try await move("Queue", -1)
+            try await move("Queue", 1)
+            try await move("Queue", 1, keepFocus: true)
+            try await move("Queue", -1)
+        } else {
+            try await move("Inbox", 1)
+            try await move("Inbox", 1, keepFocus: true)
+            try await move("Inbox", -1)
+            try await move("Inbox", -1, keepFocus: true)
+        }
+        try vo.disable()
+        tap(vertical ? "Restore Navigate Order" : "Restore Default Tabs")
+        tap("Done")
+        verifyTabs(standard)
+    }
+
+    private func fulfillmentResult(_ predicate: NSPredicate, on item: XCUIElement) async -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: item)
+        return await XCTWaiter.fulfillment(of: [expectation], timeout: 6) == .completed
+    }
+
+    func testMoveRowAdvertisesVoiceOverActions() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
+        let vo = XCUIDevice.shared.voiceOverService
+        let original = vo.isEnabled
+        if original { try vo.disable() }
+        defer {
+            if original { try? vo.enable() } else { try? vo.disable() }
+        }
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-traceTabFocus"])
+        tabs["Navigate"].tap()
+        tap("Manage Tabs")
+        let item = app.descendants(matching: .any)["position.inbox"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        try vo.enable()
+        item.tap()
+        let initial = try vo.currentSpeech().utterance
+        print("ROW initial", initial)
+        XCTAssertTrue(initial.contains("Inbox") && initial.contains("Actions available"))
+        // The simulator speech service exposes no select-custom-action API.
+        // Synthetic drags explore other rows and cannot verify the rotor.
+        try vo.disable()
+        XCTAssertFalse(app.buttons["Left.inbox"].exists)
+        XCTAssertFalse(app.buttons["Right.inbox"].exists)
+        tap("Done")
+    }
+
+    func testVoiceOverTabs() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
+        let vo = XCUIDevice.shared.voiceOverService
+        let original = vo.isEnabled
+        if original { try vo.disable() }
+        defer {
+            if original { try? vo.enable() } else { try? vo.disable() }
+        }
+        startPreview()
+        try vo.enable()
+        func speech(_ word: String) async throws -> String {
+            let end = ContinuousClock.now + .seconds(8)
+            var text = ""
+            repeat {
+                text = (try? vo.currentSpeech().utterance) ?? ""
+                if text.contains(word) { break }
+                try await Task.sleep(for: .milliseconds(150))
+            } while ContinuousClock.now < end
+            print("NAV speech", text)
+            XCTAssertTrue(text.contains(word))
+            return text
+        }
+        let discover = tabs["Discover"]
+        discover.tap()
+        _ = try await speech("Discover")
+        discover.doubleTap()
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+        let navigate = tabs["Navigate"]
+        navigate.tap()
+        _ = try await speech("Navigate")
+        navigate.doubleTap()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        _ = try await speech("Settings")
+        settings.doubleTap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+    }
+}
+#endif
