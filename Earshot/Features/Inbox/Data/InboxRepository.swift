@@ -549,7 +549,16 @@ final class InboxRepository {
             return true
         } catch {
             if playedChangedExplicitly { context.processPendingChanges() }
+            let dismissalIDs = removingDownloads ? changedEpisodes.map(\.persistentModelID) : []
             context.rollback()
+            // Dismiss and Clear can leave retained rows dismissed on iOS 26
+            // after rollback. Reload only those rows so the same list can retry.
+            for start in stride(from: 0, to: dismissalIDs.count, by: 500) {
+                let batch = Array(dismissalIDs[start..<min(start + 500, dismissalIDs.count)])
+                _ = try? context.fetch(FetchDescriptor<Episode>(
+                    predicate: #Predicate { batch.contains($0.persistentModelID) }
+                ))
+            }
             AppLog.data.error("Inbox save failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
