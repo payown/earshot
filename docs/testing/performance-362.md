@@ -1,6 +1,6 @@
 # 362 incremental performance work
 
-Local candidate based on 1.3.2 (361), 5ad820cb0563fe786db9f8a812beda22ad0850e5. See [the 361 audit](refresh-audit-361.md) for the original refresh sequence, component controls and limitations. Keep the shipping data model, migration routes, launch paths, playback, sync and accessibility contract. No production stores, external distribution or device installation.
+Local candidate based on 1.3.2 (361), 5ad820cb0563fe786db9f8a812beda22ad0850e5. See [the 361 audit](refresh-audit-361.md) for the original refresh sequence, component controls and limitations. Keep the shipping data model, migration routes, launch paths, playback, sync and accessibility contract. The measurements used no production stores and involved no distribution or device installation. See the subsequent [362 release record](release-362.md).
 
 The largest measured win was getting accurate counts sooner. On the final 57,600-episode run, first Library selection to completed counts fell from 4.36 s to 0.81 s. First row appearance moved by only 50 ms. The data do not show whether speech improved. The two other accepted changes remove duplicate work in Inbox and queued downloads. Keep the status signal and Discover implementation for now.
 
@@ -132,7 +132,7 @@ The local branch is `codex/refresh-362`. Revert individual product commits if th
 | 5a5a5122 | Reuse the current Inbox array | Stale, excluded or deleted items appear, or bulk actions target the wrong membership |
 | be04f41f | Suppress only the matching manager's observer scan | A queued download fails to start or waits incorrectly, or a separate observer loses its signal |
 
-The 361 release, including Download All and speed editing, remains an ancestor. No change to the playback save path, OPML, live cloud configuration, navigation defaults, spoken strings, rotor definitions, entitlement checks or Watch code. The UI test staging helpers are outside all application targets. Tester notes are [local only](362-tester-notes.md).
+The 361 release, including Download All and speed editing, remains an ancestor. No change to the playback save path, OPML, live cloud configuration, navigation defaults, spoken strings, rotor definitions, entitlement checks or Watch code. The UI test staging helpers are outside all application targets. See the [tester checklist](362-tester-notes.md).
 
 ### Unit and integration results
 
@@ -164,7 +164,7 @@ Both builds reported the same 20 native findings, matched by screen, category, d
 | Episode list | 3 | 3 | 3 |
 | Settings | 3 | 3 | 1 |
 
-Additional preview-config journeys passed on the uninstrumented committed source. These included Hide caught-up podcasts and reentry, recovery from a failed feed with no new episode, Library placement labels, Discover idle and held refresh, filtered selected Queue nested return, and Library VoiceOver return. The latter reported Discover podcasts as a button, then a heading, then the originating button again. No physical phone, live CloudKit account, audio transfer, OS-scheduled wake or TestFlight validation was attempted for 362.
+Additional preview-config journeys passed on the uninstrumented committed source. These included Hide caught-up podcasts and reentry, recovery from a failed feed with no new episode, Library placement labels, Discover idle and held refresh, filtered selected Queue nested return, and Library VoiceOver return. The latter reported Discover podcasts as a button, then a heading, then the originating button again. These measurements did not exercise a physical phone, live CloudKit account, audio transfer, OS-scheduled wake or installation via TestFlight.
 
 The complete accessibility runner executed 149 logic tests and 59 UI tests. The first run passed all logic tests and 46 UI cases. Seven speech cases returned no initial simulator utterance for episode details or Queue headings. All seven passed unchanged on a warmed simulator with TEST_RUNNER_EARSHOT_SPEECH=1. Six audit methods still returned the 20 findings above. All 22 interaction journeys passed on the initial run, including both detail-return controls, global and folder Inbox, changed-feed routing, Settings during refresh, OPML, player and Feed Repair. The 16 non-audit surface tests passed. Do not interpret this as a clean accessibility audit.
 

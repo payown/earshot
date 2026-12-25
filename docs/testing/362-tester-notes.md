@@ -1,12 +1,21 @@
-# Earshot 362 local test notes
+# What to try first
 
-This candidate focuses on Library counts, Inbox and automatic downloads after refresh.
+Earshot 1.3.2 (362)
 
-1. With VoiceOver on and refresh idle, open Inbox. Swipe right three times. Switch to Settings and back twice. Is the first label late, or does focus also stop moving?
-2. Open an episode and return without making a change. Check its row and focus. Repeat with another episode, mark it played and return. The removed row should stay gone. Try a folder Inbox too.
-3. Turn on Hide caught-up podcasts in Library. Check a show with one unheard episode. Mark it played, return and check that the show disappears when its count reaches zero. Mark it unplayed again from another view and check that it returns. Restore your preferred setting.
-4. Refresh from Inbox, move to Settings and keep swiping through completion. Repeat after visiting Library. Try the Library refresh button and pull to refresh. Check new arrivals and existing Queue order.
-5. In Discover, open Top Fiction and load through 25, 50 and 100 results where available. Open a show and return. Check where focus lands.
-6. While paused in Now Playing, adjust speed by one step and back. Check the displayed value, spoken value, position and paused state. Repeat while playing.
+Please try these with VoiceOver. Some people hear a pause entering Inbox or near the end of a refresh. We’re checking whether the next swipe moves focus before speech catches up.
 
-Please include build, iPhone model, iOS, approximate show count and whether refresh was running. If there is a pause, distinguish the swipe, any visible focus change, the refresh indicator ending, and the first words you actually heard. No feed addresses or private titles are needed.
+1. Open Library after launch. Swipe through a few shows while counts fill in. Visit Settings and come back twice. Can you use the rows right away? Do the counts match the shows?
+
+2. In Library options, turn on Hide caught-up podcasts. A show with one unplayed episode should stay visible while its count is unknown. Mark that episode played. Once the count reaches zero, the show should disappear. Where does focus land? Turn hiding off, mark it unplayed, turn hiding back on and check that the show stays. Restore your setting.
+
+3. With refresh idle, switch from Settings to Inbox twice. Open episode details and choose Done. Check the first label and next swipe. Repeat after marking an episode played. It should leave Inbox. Try a folder too.
+
+4. If you use automatic downloads for queued episodes, check the next arrival from an auto-queued show. Expect one Queue entry and one download. With Wi-Fi only on, it should wait off Wi-Fi and start once when you reconnect. Check playback and Queue order.
+
+5. Refresh from Inbox, go to Settings and swipe both ways through completion and for five more seconds. Repeat after opening Library. Try the Library refresh button and pull to refresh. Did focus or speech pause before or after completion?
+
+6. In Discover, open Top Fiction. Load more through 25, 50 and 100 shows if available. Open a show and return. Check focus. In Now Playing, adjust speed while paused, then while playing. Does the new rate speak promptly? Check your place and paused state.
+
+Please report build, iPhone model, iOS, approximate show count, exact action and whether refresh was running. Tell us when focus moved, when you heard the next words and when refresh ended. It’s fine to say you couldn’t tell. Leave out private titles and feed links.
+
+[Complete TestFlight text, including Chapter 143](../kashe.md)
