@@ -51,6 +51,17 @@ enum ScreenshotHarness {
         isSeeding && CommandLine.arguments.contains("-previewPagingTest")
     }
 
+    static func directoryResult(term: String, retry: Bool) -> DirectorySearchOutcome {
+        switch term.lowercased() {
+        case "empty": return .results([])
+        case "retry" where !retry: return .failure
+        default:
+            let url = "https://preview-paging.test/49"
+            return .results([PodcastSearchResult(id: url, title: "Preview paging show",
+                                                 author: nil, artworkURL: nil, feedURL: url)])
+        }
+    }
+
     static var isFolderRunTest: Bool { isSeeding && CommandLine.arguments.contains("-folderRunTest") }
 
     static var isSeeding: Bool {

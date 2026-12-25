@@ -196,8 +196,6 @@ struct SubscriptionsView: View {
                         Label("No podcasts yet", systemImage: "music.note")
                     } description: {
                         Text("Add a podcast feed to get started.")
-                    } actions: {
-                        NavigationLink("Discover podcasts") { AddPodcastView() }
                     }
                 } else if hasLoadedPodcasts && settings.hideCaughtUpPodcasts && visible.isEmpty {
                     ContentUnavailableView(
@@ -292,14 +290,8 @@ struct SubscriptionsView: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        AddPodcastView()
-                    } label: {
-                        Label("Discover podcasts", systemImage: "plus")
-                    }
-                }
             }
+            .modifier(DiscoverEntry())
         }
         // Persistent multi-select bar (#757): its primary button's label carries
         // the live count ("Add 3 podcasts to folder") and is the count's

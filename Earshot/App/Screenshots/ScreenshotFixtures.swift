@@ -82,6 +82,12 @@ enum ScreenshotFixtures {
 
     @MainActor
     static func seed(into context: ModelContext) {
+        if CommandLine.arguments.contains("-emptyDiscoverLibrary") {
+            AppSettingsStore(context: context).setBool(true, for: SettingsKey.onboardingComplete)
+            do { try context.save() }
+            catch { preconditionFailure("Could not create empty Library") }
+            return
+        }
         if CommandLine.arguments.contains("-showTextTest") {
             do { try seedShowText(in: context) }
             catch { preconditionFailure("Could not create synthetic show") }

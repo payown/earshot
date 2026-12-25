@@ -1,0 +1,33 @@
+        // Inserted in a disposable copy of ScreenshotFixtures.seed only.
+        if CommandLine.arguments.contains("-speechMatrix") {
+            let args = CommandLine.arguments
+            let settings = AppSettingsStore(context: context)
+            settings.setBool(true, for: SettingsKey.onboardingComplete)
+            settings.setBool(!args.contains("-durationOff"), for: SettingsKey.spokenEpisodeDuration)
+            settings.setQueueGrouping(args.contains("-flatQueue") ? .none : .podcast)
+            let shows = [
+                Podcast(feedURL: "https://fixture.invalid/before", title: "Double Tap"),
+                Podcast(feedURL: featuredPodcastFeedURL, title: "Disney"),
+                Podcast(feedURL: "https://fixture.invalid/second", title: "Disney")
+            ]
+            for show in shows { context.insert(show) }
+            func add(_ title: String, show: Int, length: Int?, position: Int) {
+                let episode = Episode(
+                    guid: "fixture-\(position)", title: title,
+                    audioURL: "https://fixture.invalid/\(position).mp3",
+                    durationSeconds: length,
+                    pubDate: Date(timeIntervalSince1970: 1_700_000_000 - Double(position) * 86400)
+                )
+                episode.podcast = shows[show]
+                context.insert(episode)
+                enqueue(episode, at: position, in: context)
+                if position == 2, !args.contains("-durationOff") { episode.isPlayed = true }
+            }
+            add("Opening", show: 0, length: 120, position: 0)
+            add("Harbor lights", show: 1, length: nil, position: 1)
+            add("Twilight crossing", show: 1, length: 2760, position: 2)
+            add("Morning ferry", show: 2, length: 2760, position: 3)
+            add("Last sailing", show: 2, length: 1980, position: 4)
+            do { try context.save() } catch { preconditionFailure("Speech fixture failed: \(error)") }
+            return
+        }

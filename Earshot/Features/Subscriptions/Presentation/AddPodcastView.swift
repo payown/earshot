@@ -2,7 +2,78 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The Library tab's Discovery screen, pushed within Library's existing
+/// Keep the destination and its return target local to the originating stack.
+struct DiscoverEntry: ViewModifier {
+    @State private var presented = false
+    @State private var restoreFocus = false
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    DiscoverButton(presented: $presented, restoreFocus: $restoreFocus)
+                        .frame(width: 44, height: 44)
+                }
+            }
+            .navigationDestination(isPresented: $presented) {
+                AddPodcastView()
+            }
+    }
+}
+
+/// The system toolbar proxy does not propagate SwiftUI accessibility focus.
+/// Own the actual control so the return notification can target this button.
+private struct DiscoverButton: UIViewRepresentable {
+    @Binding var presented: Bool
+    @Binding var restoreFocus: Bool
+
+    @MainActor
+    final class Coordinator {
+        var pending: Task<Void, Never>?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    static func dismantleUIView(_ button: UIButton, coordinator: Coordinator) {
+        coordinator.pending?.cancel()
+    }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setImage(UIImage(systemName: "plus"), for: .normal)
+        button.accessibilityLabel = String(localized: "Discover podcasts")
+        button.addAction(UIAction { _ in
+            restoreFocus = UIAccessibility.isVoiceOverRunning
+            presented = true
+        }, for: .primaryActionTriggered)
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        let coordinator = context.coordinator
+        guard !presented, restoreFocus else {
+            coordinator.pending?.cancel()
+            coordinator.pending = nil
+            return
+        }
+        // Refresh updates can arrive throughout the pop. Schedule once and
+        // cancel if the toolbar disappears or Discover opens again.
+        guard coordinator.pending == nil else { return }
+        coordinator.pending = Task { @MainActor [weak button, weak coordinator] in
+            // Back still owns focus during the native transition.
+            do { try await Task.sleep(for: .milliseconds(650)) }
+            catch { return }
+            coordinator?.pending = nil
+            guard let button, button.window != nil, !presented, restoreFocus else { return }
+            restoreFocus = false
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .layoutChanged, argument: button)
+            }
+        }
+    }
+}
+
+/// The shared Discovery screen, pushed within the originating tab's existing
 /// `NavigationStack` so the app-level mini player remains reachable throughout
 /// browsing. Following a show is the primary action, so this lands the user in
 /// directory search (``SearchView`` in the `.addPodcast` scope) — type a show and
@@ -32,7 +103,7 @@ import UniformTypeIdentifiers
 /// immediately.
 ///
 /// Native back navigation is always available, and the explicit VoiceOver escape
-/// action pops back to Library. When Library becomes visible again it reloads its
+/// action pops back to the originating screen. When Library becomes visible again it reloads its
 /// scalar podcast projection, so newly followed shows appear without a live
 /// `@Query` over the full episode graph.
 struct AddPodcastView: View {

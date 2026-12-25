@@ -706,7 +706,18 @@ struct SearchView<HeaderContent: View>: View {
                 if Task.isCancelled { return }
             }
 
+            #if DEBUG
+            let outcome: DirectorySearchOutcome
+            if ScreenshotHarness.isPreviewPagingTest {
+                // Keep typed queries and the immediate retry in the same offline
+                // fixture as chart pages and previews, including partial terms.
+                outcome = ScreenshotHarness.directoryResult(term: trimmed, retry: immediate)
+            } else {
+                outcome = await itunes.search(trimmed)
+            }
+            #else
             let outcome = await itunes.search(trimmed)
+            #endif
             if Task.isCancelled { return }
 
             switch outcome {

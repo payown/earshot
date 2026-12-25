@@ -174,6 +174,7 @@ struct QueueScreen: View {
             .searchable(text: $searchText, prompt: "Search queue")
             .onSubmit(of: .search) { announceMatches() }
             .toolbar { toolbar }
+            .modifier(DiscoverEntry())
             .safeAreaInset(edge: .bottom) {
                 if selection.isSelecting {
                     let count = episodes.filter { selection.isSelected($0.persistentModelID)
