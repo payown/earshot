@@ -179,6 +179,7 @@ struct EpisodeRow: View {
                     } label: {
                         Image(systemName: "play.fill")
                             .frame(minWidth: Spacing.minTouchTarget, minHeight: Spacing.minTouchTarget)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Play \(episode.title)")
                     .accessibilityHint("Starts playback immediately")
@@ -317,6 +318,7 @@ struct EpisodeRow: View {
 /// visuals identical across normal and selection modes without duplicating the
 /// spoken state.
 struct EpisodeRowContent: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(SettingsStore.self) private var settings
     @Environment(PlayerService.self) private var player
     let episode: Episode
@@ -347,11 +349,15 @@ struct EpisodeRowContent: View {
                !podcast.isEmpty {
                 Text(podcast)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColor.primaryText)
                     .multilineTextAlignment(.leading)
             }
-            HStack(spacing: 8) {
-                // Now-playing indicator (Item 2): icon + text, accent-tinted,
+            // Even before accessibility sizes, adjacent badges can wrap to one letter per line.
+            let badges = typeSize >= .xLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 8))
+            badges {
+                // Placement indicator (Item 2): accent icon and primary text,
                 // never colour alone. Leads the badge row so it reads first
                 // visually, matching the "Now Playing" prefix VoiceOver speaks.
                 // Hidden from VoiceOver here — the row is one element and the
@@ -359,11 +365,14 @@ struct EpisodeRowContent: View {
                 if let placement = EpisodePlacementStatus.resolve(
                     isNowPlaying: isNowPlaying, isQueued: isQueued, isInInbox: isInInbox
                 ) {
-                    Label(placement.label, systemImage: placement.symbol)
-                        .labelStyle(.titleAndIcon)
-                        .font(.caption)
-                        .foregroundStyle(Color.accentColor)
-                        .accessibilityHidden(true)
+                    Label {
+                        Text(placement.label).foregroundStyle(AppColor.primaryText)
+                    } icon: {
+                        Image(systemName: placement.symbol).foregroundStyle(Color.accentColor)
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption)
+                    .accessibilityHidden(true)
                 }
                 // Season/episode badge ("S2 · E14"), when the user has opted in
                 // (off by default, #452) and the feed provides numbers. The row
@@ -375,13 +384,13 @@ struct EpisodeRowContent: View {
                    ) {
                     Text(numberBadge)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.primaryText)
                 }
                 if episode.isPlayed {
                     Label("Played", systemImage: "checkmark.circle.fill")
                         .labelStyle(.titleAndIcon)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.primaryText)
                 }
                 // Time-left plus total length / untouched total length. A played episode keeps just its
                 // Played treatment (timeText is nil); an unknown-duration
@@ -389,12 +398,12 @@ struct EpisodeRowContent: View {
                 if let timeText {
                     Text(timeText)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.primaryText)
                 }
                 if let date = episode.pubDate {
                     Text(date, style: .date)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.primaryText)
                 }
                 // Downloaded / streaming indicator (#513): icon + short text so
                 // the user can tell before choosing Play whether audio is local
@@ -402,6 +411,8 @@ struct EpisodeRowContent: View {
                 // spoken state rides in the wrapper's single `accessibilityLabel`.
                 DownloadStateBadge(status: episode.downloadStatus)
             }
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

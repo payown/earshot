@@ -51,6 +51,17 @@ enum ScreenshotHarness {
         isSeeding && CommandLine.arguments.contains("-previewPagingTest")
     }
 
+    static func directoryResult(term: String, retry: Bool) -> DirectorySearchOutcome {
+        switch term.lowercased() {
+        case "empty": return .results([])
+        case "retry" where !retry: return .failure
+        default:
+            let url = "https://preview-paging.test/49"
+            return .results([PodcastSearchResult(id: url, title: "Preview paging show",
+                                                 author: nil, artworkURL: nil, feedURL: url)])
+        }
+    }
+
     static var isFolderRunTest: Bool { isSeeding && CommandLine.arguments.contains("-folderRunTest") }
 
     static var isSeeding: Bool {
@@ -301,6 +312,15 @@ actor HeldRefreshUITestFeed: FeedFetching {
     private var attempts = 0
 
     func fetch(_ urlString: String) async throws -> ParsedFeed {
+        if CommandLine.arguments.contains("-changedFeedsUITest") {
+            // Space out real save checkpoints while Settings is onscreen.
+            try await Task.sleep(for: .milliseconds(250))
+            attempts += 1
+            return ParsedFeed(title: "", episodes: [
+                ParsedEpisode(guid: "arrival-\(urlString)", title: "Refresh arrival",
+                              audioURL: "https://held-refresh.test/arrival-\(attempts).mp3", pubDate: .now)
+            ])
+        }
         attempts += 1
         if attempts == 1 { try await Task.sleep(for: .seconds(35)) }
         return ParsedFeed(title: "Held refresh", episodes: [])

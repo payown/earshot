@@ -1,0 +1,48 @@
+
+extension SubscriptionRepositoryTests {
+    func testMeasureQueueScansAndInboxSignals() async throws {
+        for route in ["toolbar", "pull", "automatic", "single"] {
+            let ctx = TestStore.freshContext()
+            let settings = AppSettingsStore(context: ctx)
+            settings.setBool(true, for: SettingsKey.autoDownloadQueued)
+            settings.setBool(false, for: SettingsKey.wifiOnlyDownloads)
+            settings.setInt(0, for: SettingsKey.autoDownloadCount)
+            let show = Podcast(feedURL: "https://fixture.invalid/feed", title: "New", autoQueue: true, lastSeenPubDate: d1)
+            ctx.insert(show)
+            for i in 0..<500 {
+                let item = Episode(guid: "old-\(i)", title: "Old", audioURL: "https://fixture.invalid/old")
+                item.podcast = show
+                ctx.insert(item)
+                ctx.insert(QueueItem(episode: item, position: i))
+            }
+            try ctx.save()
+            for queued in try ctx.fetch(FetchDescriptor<QueueItem>()) { queued.episode?.downloadStatus = .downloaded }
+            var transfers = 0
+            let manager = DownloadManager(startTransfer: { _, _ in transfers += 1 })
+            manager.configure(context: ctx)
+            let repo = makeManualLibraryRefreshRepository(
+                context: ctx, feed: FakeFeedFetcher(feed([episode("arrival", d2)])), downloader: manager
+            )
+            let inbox = OSAllocatedUnfairLock(initialState: 0)
+            let observer = NotificationCenter.default.addObserver(
+                forName: .earshotInboxDidChange, object: nil, queue: nil
+            ) { _ in inbox.withLock { $0 += 1 } }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            for phase in ["changed", "unchanged200"] {
+                var checkpoints = 0
+                inbox.withLock { $0 = 0 }
+                print("PHASE", route, phase)
+                if route == "single" {
+                    try await repo.refresh(show)
+                } else {
+                    let trigger: FeedRefreshTrigger = route == "automatic" ? .foreground
+                        : (route == "pull" ? .manualPullToRefresh : .manualToolbar)
+                    _ = await repo.refreshAllReport(trigger: trigger, onDurableCheckpoint: { _ in checkpoints += 1 })
+                }
+                try await Task.sleep(for: .milliseconds(100))
+                print("TOTAL", route, phase, transfers, inbox.withLock { $0 }, checkpoints)
+                XCTAssertEqual(transfers, 1)
+            }
+        }
+    }
+}

@@ -308,6 +308,9 @@ struct DownloadsScreen: View {
             ToolbarItem(placement: .principal) {
                 Text("Downloads")
                     .font(.headline)
+                    .dynamicTypeSize(dynamicTypeSize)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($focusLaunchHeading)
             }
@@ -329,6 +332,7 @@ struct DownloadsScreen: View {
                 .accessibilityHint("Removes every downloaded episode from this device")
             }
         }
+        .modifier(DiscoverEntry())
         .sheet(item: $showNotesEpisode) { ShowNotesView(episode: $0) }
         .episodeDetailSheet($compactDetailEpisode)
         .onReceive(NotificationCenter.default.publisher(for: .earshotWillDeleteEpisodes)

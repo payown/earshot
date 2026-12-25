@@ -1,0 +1,25 @@
+# Earshot 1.3.2 (362) TestFlight release
+
+On December 24, 2026, App Store Connect showed 361 as the latest iOS build and no 362 in any processing state. The signed upload processed as VALID. At 15:49 Pacific, Apple reported APPROVED for beta review, IN_BETA_TESTING for both internal and external testing, and both Internal Testing Group and Public Testers on this build. Automatic notification was enabled. This confirms group availability, without claiming any individual received a notification or installed it. There was no public App Store submission or phone installation.
+
+- [What to try](362-tester-notes.md) and [complete en-US TestFlight notes](../kashe.md) including Chapter 143. The text read back from Apple matched the archived notes.
+- Source on `codex/refresh-362` at `0b5107c4e1da62b126bcff4459885dda25fa5ec7`, tree `d6dd4234fedf419234266b29264dcd0369d0c239`. The checkout was clean. A linear main integration can have different commit IDs. Compare files against this immutable commit.
+- Exported IPA SHA-256 `77abbb40693a46d91667d31ca9639f420b672cf1013b1995ee23c48e991b00b2` before upload. Apple build ID `f9cc19fc-d539-4c3b-99a2-b196fa0b1f11`.
+- Xcode 27.2 (27B52), Earshot.xcodeproj, Earshot scheme, Release, generic iOS destination, automatic signing with the existing team. Reuse `-xcconfig "$PWD/config/NavigationPreview.xcconfig" CURRENT_PROJECT_VERSION=362 MARKETING_VERSION=1.3.2` to match the archive inputs. App Store Connect export kept the explicit version and used Production iCloud. No project signing or default feature setting changed.
+
+Verified the archive and unpacked export with strict deep signature checks and inspected each bundle. The iOS app, Watch app and widget had matching team-qualified identifiers and versions. The export disabled debugging, retained production push on iOS, production iCloud on iOS and Watch, and the shared Watch group on Watch and widget. The non-exempt encryption declaration was false locally and in Apple's response. The preview setting was present in the app. Checks of executable strings found none of the selected screenshot, speech, stale-count or performance fixture markers. The diagnostic staging scripts are outside the app targets.
+
+## Source reconciliation
+
+Original main and origin/main both pointed to `978d6b62`. All 107 subsequent commits through the archive are preserved on the release branch. Checkpoints include the 349 notes at `9341112b`, optional navigation at `f0399431` through `11872522`, 360 at `ee732eb4`, Download All at `f365078e`, speed at `41e3a65e`, and the [361 refresh audit](refresh-audit-361.md) and release at `5ad820cb`. The three 362 product commits are `4c3207ec`, `5a5a5122` and `be04f41f`. See [rollback and reproduction](performance-362.md).
+
+Reviewed parallel work separately. The skip, paired-duration, unfollow, refresh and selective OPML branches had no unmatched patches in the comparison with the release. Alternate heading and duration tests, the separate 360 trace, five-heading tests, Browse checks and link-identity experiments remain separate. No uncommitted experiment was folded into the archive. An unrelated local Watch scheme edit was preserved outside the release. The committed Watch scheme did not differ between original main and the archive.
+
+The old CI simulator was missing. The first check on [PR 1137](https://github.com/payown/earshot/pull/1137) failed before running tests. Recreated the dedicated iPhone 17 with the same iOS 26.5 runtime. The only workflow change replaces its four UUID references in `07cad698`. No test exclusions, timeouts, branch protection or assertions changed.
+
+## Evidence and open acceptance
+
+- [Performance report](performance-362.md), [entry observations](entries-362.csv), [worker pairs](workers-362.csv), [Queue sweeps](sweeps-362.csv), [case ledger](regressions-362.csv) and [staging tools](../../scripts/performance362/). Original failed attempts remain in the report.
+- A separate serial iOS 27.2 simulator rerun compared 552 project, config, source and test files byte for byte with the archive checkout. The preview configuration and both scale flags in the report ran 3,079 tests with 33 skips and zero failures in 297.9 seconds. Both the cloud watchdog and source inventory passed in this run. Three optional cases had passed separately. The other 30 skips were not exercised.
+- The 149 accessibility logic checks passed. The first UI run passed 46 of 59, with seven speech checks passing on a warmed retry. Six native audits still failed with 20 findings matching 361 by screen, type, detail and available label. Ten involved clipping, six Dynamic Type and four contrast. No finding was suppressed.
+- Physical VoiceOver speech, live CloudKit, wireless transitions and actual background scheduling still need device checks. Keep the swipe, observed focus change, refresh completion, announcement request and audible label separate. Mark unobservable events unknown. No user store or live subscriptions were used in the measurements.

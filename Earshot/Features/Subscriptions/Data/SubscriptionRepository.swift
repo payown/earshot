@@ -82,6 +82,24 @@ extension EpisodeDownloading {
 
 extension DownloadManager: EpisodeDownloading {}
 
+// Refresh awaits its own download sweep after the durable Queue change.
+// Keep the ordinary broadcast for other managers and every non-download observer.
+extension Notification {
+    private static let sweepOwnerKey = "earshotRefreshSweepOwner"
+
+    @MainActor
+    static func autoQueueChange(sweepOwner: EpisodeDownloading?) -> Notification {
+        Notification(
+            name: .earshotQueueDidChange, object: nil,
+            userInfo: sweepOwner.map { [sweepOwnerKey: ObjectIdentifier($0)] }
+        )
+    }
+
+    func hasScheduledSweep(for manager: EpisodeDownloading) -> Bool {
+        userInfo?[Self.sweepOwnerKey] as? ObjectIdentifier == ObjectIdentifier(manager)
+    }
+}
+
 /// The result of refreshing a single podcast. `added` is the count of genuinely
 /// new (non-future, newer-than-the-mark) episodes kept for Inbox/queue routing;
 /// `filteredCount` is the separately-budgeted count retained only in Library.
@@ -105,6 +123,7 @@ struct RefreshOutcome: Sendable {
     var wasBackfill: Bool
     var newestNewEpisodeGUID: String?
     var newEpisodeIDs: [PersistentIdentifier] = []
+    var didAutoQueue = false
     var inboxReentryEpisodeIDs: [PersistentIdentifier] = []
     var inboxDismissedEpisodeIDs: [PersistentIdentifier] = []
     var filteredCount = 0
@@ -287,13 +306,20 @@ final class SubscriptionRepository {
                 fallback: feed
             )
         }
-        return try await subscribe(feedURL: directoryResult.feedURL,
-            verifiedDirectoryFeed: verifiedFeed)
+        let show = try await subscribe(feedURL: directoryResult.feedURL, verifiedDirectoryFeed: verifiedFeed)
+        if let id = directoryResult.appleID, directoryResult.directoryResponseURL != nil {
+            var record = FeedRepair.get(show.feedURL, in: context)
+            record.appleID = id
+            try record.stage(show.feedURL, in: context)
+            try context.save()
+        }
+        return show
     }
 
     private func subscribe(feedURL: String,
         verifiedDirectoryFeed: AnonymousVerifiedDirectoryFeed?) async throws -> Podcast {
-        let canonical = FeedURLIdentity.canonical(feedURL)
+        let requested = FeedURLIdentity.canonical(feedURL)
+        let canonical = try FeedRepair.movedAddresses(in: context)[requested] ?? requested
         if (try? PodcastIdentityService(context: context)
             .existingFollowed(feedURL: canonical)) != nil {
             await PodcastIdentityWriteGate.shared.acquire(feedURLs: [canonical])
@@ -357,7 +383,13 @@ final class SubscriptionRepository {
         // Hand the fetch/parse/insert/save to the background actor (off the main
         // thread). It returns only Sendable PersistentIdentifiers.
         let actor = await FeedRefreshActor.makeBackground(modelContainer: context.container)
+        #if DEBUG
+        let selectedFeed: FeedFetching = ScreenshotHarness.isPreviewPagingTest
+            && URL(string: canonical)?.host == "preview-paging.test"
+            ? PreviewPagingFeedFetcher() : (verifiedDirectoryFeed ?? feed)
+        #else
         let selectedFeed: FeedFetching = verifiedDirectoryFeed ?? feed
+        #endif
         let result = try await actor.subscribe(
             feedURL: canonical, feed: selectedFeed, inboxSeedCount: inboxSeedCount,
             maximumFollowedCount: maximumFollowedCount
@@ -458,6 +490,7 @@ final class SubscriptionRepository {
 
     /// UI deletion must yield while the database scans and cascade save run.
     /// IDs alone cross the executor boundary; the UI's models stay on MainActor.
+    private static var singleRefreshes: [PersistentIdentifier: [UUID: FeedRefreshActor]] = [:]
     private static var unfollowingIDs: Set<PersistentIdentifier> = []
 
     static func isUnfollowing(_ podcastID: PersistentIdentifier?) -> Bool {
@@ -482,6 +515,9 @@ final class SubscriptionRepository {
         let id = podcast.persistentModelID
         Self.unfollowingIDs.insert(id)
         defer { Self.unfollowingIDs.remove(id) }
+        for actor in Self.singleRefreshes[id, default: [:]].values {
+            await actor.invalidateSingleRefresh(id)
+        }
         await BackgroundFeedRefresher.cancelAndWait()
         let worker = await SubscriptionDeletionActor.makeBackground(container: context.container)
         if let prepareInboxRemoval {
@@ -607,6 +643,9 @@ struct SubscriptionDeletionRepository {
             try PendingCloudFollowIntent.clear(feedURL: podcast.feedURL, in: context)
             try PendingCloudRemoteActivationIntent.clear(feedURL: podcast.feedURL, in: context)
             try PendingCloudUnfollowIntent.set(feedURL: podcast.feedURL, in: context)
+            for row in try LocalAppSettingIdentity.rows(for: FeedRepair.key(podcast.feedURL), in: context) {
+                context.delete(row)
+            }
             try ListeningPlacesPublicFeedApproval.revoke(feedURL: podcast.feedURL, in: context)
         } catch {
             context.rollback()
@@ -712,11 +751,20 @@ extension SubscriptionRepository {
         _ podcast: Podcast,
         reconcileEpisodeModels: Bool = true
     ) async throws -> RefreshOutcome {
+        let id = podcast.persistentModelID
+        guard !Self.isUnfollowing(id) else { throw FeedError.notFollowed }
         let feedURL = podcast.feedURL
         let actor = await FeedRefreshActor.makeBackground(modelContainer: context.container)
+        guard !Self.isUnfollowing(id) else { throw FeedError.notFollowed }
+        let token = UUID()
+        Self.singleRefreshes[id, default: [:]][token] = actor
+        defer {
+            Self.singleRefreshes[id]?[token] = nil
+            if Self.singleRefreshes[id]?.isEmpty == true { Self.singleRefreshes[id] = nil }
+        }
         guard let outcome = try await actor.refreshOne(
-            feedURL: feedURL, feed: feed, autoQueueEnabled: autoQueueEnabled
-        ) else {
+            feedURL: feedURL, feed: feed, autoQueueEnabled: autoQueueEnabled, expectedID: id
+        ), !Self.isUnfollowing(id) else {
             // A vanished subscription must not be reported as a successful retry.
             throw FeedError.notFollowed
         }
@@ -725,7 +773,7 @@ extension SubscriptionRepository {
         // episodes and advanced high-water mark immediately. Only THIS podcast's
         // episodes need re-faulting.
         mergeBackgroundWrites(
-            affectedPodcastIDs: reconcileEpisodeModels ? [podcast.persistentModelID] : []
+            affectedPodcastIDs: reconcileEpisodeModels ? [id] : []
         )
         publishInboxReentries(outcome.inboxReentryEpisodeIDs + outcome.inboxDismissedEpisodeIDs)
         // Feed-gap recovery inserts dismissed history. It does not create an
@@ -740,7 +788,7 @@ extension SubscriptionRepository {
         // CloudProjectionCoordinator exports the new item and queue consumers
         // refresh from committed state.
         if autoQueueEnabled, !outcome.newEpisodeIDs.isEmpty {
-            NotificationCenter.default.post(name: .earshotQueueDidChange, object: nil)
+            NotificationCenter.default.post(.autoQueueChange(sweepOwner: downloader))
         }
         if !outcome.correctedMedia.isEmpty {
             await downloader?.replaceCorrectedMedia(outcome.correctedMedia)
@@ -748,9 +796,7 @@ extension SubscriptionRepository {
         if downloader != nil, !outcome.newEpisodeIDs.isEmpty {
             await autoDownloadRecent(episodeIDsPerPodcast: [outcome.newEpisodeIDs])
         }
-        // Refresh-time auto-queue enqueues on a background context (no
-        // .earshotQueueDidChange), so trigger the queued-download sweep here on the
-        // main actor, where the downloader lives. No-op unless the setting is on.
+        // Preserve the single-show sweep even when no new episode was found.
         await downloader?.downloadQueuedIfEnabled()
         return outcome
     }
@@ -841,7 +887,9 @@ extension SubscriptionRepository {
                             || !$0.outcome.inboxDismissedEpisodeIDs.isEmpty
                     }
                     .compactMap { progress -> (PersistentIdentifier, RefreshOutcome)? in
-                        guard let id = self.podcast(forFeedURL: progress.feedURL)?.persistentModelID else { return nil }
+                        // Resolve the exact saved show once, skipping concurrently deleted rows.
+                        let id = progress.podcastID
+                        guard self.podcast(forPersistentID: id) != nil else { return nil }
                         return (id, progress.outcome)
                     }
                 // A normal 304/unchanged checkpoint has no Podcast/Episode model
@@ -861,7 +909,8 @@ extension SubscriptionRepository {
                     }
                     self.mergeBackgroundWrites(
                         affectedPodcastIDs: fullRefaults,
-                        singleInsertions: singleInsertions
+                        singleInsertions: singleInsertions,
+                        checkpointOnly: true
                     )
                 }
                 self.publishInboxReentries(
@@ -870,13 +919,11 @@ extension SubscriptionRepository {
                 let newEpisodeIDGroups = checkpoint
                     .map { $0.outcome.newEpisodeIDs }
                     .filter { !$0.isEmpty }
-                let hasNewAutoQueueEpisodes = self.autoQueueEnabled
-                    && !newEpisodeIDGroups.isEmpty
+                // newEpisodeIDs also includes Inbox-only arrivals. A false Queue
+                // change forces a full Inbox reload at every such checkpoint.
+                let hasNewAutoQueueEpisodes = checkpoint.contains { $0.outcome.didAutoQueue }
                 if hasNewAutoQueueEpisodes {
-                    NotificationCenter.default.post(
-                        name: .earshotQueueDidChange,
-                        object: nil
-                    )
+                    NotificationCenter.default.post(.autoQueueChange(sweepOwner: self.downloader))
                 }
                 await self.autoDownloadRecent(
                     episodeIDsPerPodcast: newEpisodeIDGroups
@@ -907,7 +954,7 @@ extension SubscriptionRepository {
         // the actor boundary. Only notification-enabled podcasts with genuinely-new
         // episodes (never a backfill pass) earn a notification (#72).
         let notifications = notifications(from: results)
-        recordMediaTransportSnapshot(trigger: .fullRefresh)
+        MediaTransportDiagnostics.schedule(in: context.container, trigger: .fullRefresh)
         return SubscriptionRefreshReport(
             notifications: notifications,
             attempted: actorReport.attempted,
@@ -996,6 +1043,7 @@ extension SubscriptionRepository {
     /// order; feeds that threw are absent.
     func subscribeAll(
         feedURLs: [String],
+        titles: [String: String] = [:],
         onProgress: (@MainActor @Sendable (_ completed: Int, _ total: Int, _ currentTitle: String?) -> Void)? = nil
     ) async -> BulkSubscribeResult {
         var seenFeedURLs: Set<String> = []
@@ -1027,7 +1075,7 @@ extension SubscriptionRepository {
         // returns only Sendable PersistentIdentifiers, batching its saves.
         let actor = await FeedRefreshActor.makeBackground(modelContainer: context.container)
         let actorReport = await actor.subscribeAllReport(
-            feedURLs: canonicalFeedURLs, feed: feed, inboxSeedCount: inboxSeedCount,
+            feedURLs: canonicalFeedURLs, feed: feed, inboxSeedCount: inboxSeedCount, titles: titles,
             maximumFollowedCount: maximumFollowedCount, onProgress: onProgress
         )
         let results = actorReport.results
@@ -1066,7 +1114,7 @@ extension SubscriptionRepository {
             NotificationCenter.default.post(name: .earshotSubscriptionsDidChange, object: nil)
             NotificationCenter.default.post(name: .earshotInboxDidChange, object: nil)
         }
-        recordMediaTransportSnapshot(trigger: .bulkImport)
+        MediaTransportDiagnostics.schedule(in: context.container, trigger: .bulkImport)
         return BulkSubscribeResult(
             outcomes: outcomes,
             skippedForCap: actorReport.skippedForCap,
@@ -1074,18 +1122,6 @@ extension SubscriptionRepository {
             unresolved: results.count - outcomes.count,
             cancelled: Task.isCancelled
         )
-    }
-
-    private func recordMediaTransportSnapshot(
-        trigger: MediaTransportSnapshot.Trigger
-    ) {
-        do {
-            _ = try MediaTransportDiagnostics.capture(in: context, trigger: trigger)
-        } catch {
-            AppLog.networking.error(
-                "Media transport sample failed: \(NetworkDiagnostic.reason(error), privacy: .public) (#709)"
-            )
-        }
     }
 
     /// Auto-downloads the N most recent episodes according to each show's
@@ -1151,12 +1187,14 @@ extension SubscriptionRepository {
     /// network refresh it follows.
     private func mergeBackgroundWrites(
         affectedPodcastIDs: [PersistentIdentifier] = [],
-        singleInsertions: [(podcastID: PersistentIdentifier, episodeID: PersistentIdentifier)] = []
+        singleInsertions: [(podcastID: PersistentIdentifier, episodeID: PersistentIdentifier)] = [],
+        checkpointOnly: Bool = false
     ) {
-        // Re-register podcast rows so the Library @Query and any held Podcast
-        // reflect the background save. Cheap — a few hundred small rows, no
-        // episode graph.
-        _ = try? context.fetch(FetchDescriptor<Podcast>())
+        // Refresh checkpoints already fetched each affected show by ID.
+        // Imports and other writers retain the full reconciliation.
+        if !checkpointOnly {
+            _ = try? context.fetch(FetchDescriptor<Podcast>())
+        }
         // Re-fault ONLY the episodes of the podcasts this write actually touched,
         // one podcast at a time, instead of materializing the ENTIRE Episode table
         // at once. The old blanket `fetch(Episode)` was the #696 OOM: measured on

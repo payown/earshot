@@ -7,6 +7,7 @@ import SwiftUI
 /// Every row is a native `NavigationLink` + `Label` (icon + text, never icon
 /// alone) with a hint describing what the screen contains.
 struct SettingsScreen: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(EntitlementStore.self) private var entitlements
     @Environment(SettingsStore.self) private var settings
     @Environment(\.openWindow) private var openWindow
@@ -21,7 +22,7 @@ struct SettingsScreen: View {
             // paywall sheet; entitled members instead get a thank-you and the
             // verified plan type. Restore remains directly reachable for both
             // states, but is visually secondary once access is active.
-            Section("Earshot Plus") {
+            Section {
                 if entitlements.isEntitled {
                     EarshotPlusThankYouRow(product: entitlements.activeProduct)
                     if PaywallLogic.hasPlanChangeOffers(currentProduct: entitlements.activeProduct) {
@@ -38,10 +39,13 @@ struct SettingsScreen: View {
                         showPaywall = true
                     } label: {
                         Text("Upgrade to Earshot Plus")
+                            .foregroundStyle(AppColor.primaryText)
                     }
                     .accessibilityHint("Unlimited podcast subscriptions, no free-tier cap")
                     RestorePurchasesRow()
                 }
+            } header: {
+                Text("Earshot Plus").foregroundStyle(AppColor.primaryText)
             }
             if supportsMultipleWindows {
                 Section("Windows") {
@@ -54,7 +58,7 @@ struct SettingsScreen: View {
                 }
             }
 
-            Section("Listening") {
+            Section {
                 NavigationLink {
                     PlaybackSettingsView()
                 } label: {
@@ -79,31 +83,61 @@ struct SettingsScreen: View {
                 NavigationLink {
                     WatchDownloadPickerView()
                 } label: {
-                    Label("Apple Watch Downloads", systemImage: "applewatch")
+                    Label {
+                        Text("Apple Watch Downloads")
+                            .font(.body)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "applewatch")
+                    }
+                    .dynamicTypeSize(dynamicTypeSize)
                 }
                 .accessibilityHint("Choose episodes to download directly on Apple Watch")
 
                 NavigationLink {
                     PhoneWatchControlView()
                 } label: {
-                    Label("Apple Watch Playback", systemImage: "applewatch")
+                    Label {
+                        Text("Apple Watch Playback")
+                            .font(.body)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "applewatch")
+                    }
+                    .dynamicTypeSize(dynamicTypeSize)
                 }
                 .accessibilityHint("Control audio playing on your Apple Watch")
 
                 NavigationLink {
                     HistorySettingsView()
                 } label: {
-                    Label("History & Stats", systemImage: "clock")
+                    Label {
+                        Text("History & Stats")
+                            .font(.body)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "clock")
+                    }
+                    .dynamicTypeSize(dynamicTypeSize)
                 }
                 .accessibilityHint("Listening stats and how long history is kept")
+            } header: {
+                Text("Listening").foregroundStyle(AppColor.primaryText)
             }
-            Section("Personalization") {
+            Section {
                 NavigationLink {
                     AccessibilitySettingsView()
                 } label: {
                     Label("Accessibility", systemImage: "accessibility")
                 }
                 .accessibilityHint("Choose what VoiceOver speaks in episode and podcast lists")
+
+                #if EARSHOT_NAVIGATION_PREVIEW
+                NavigationPreviewSettings()
+                #endif
 
                 NavigationLink {
                     AppearanceSettingsView()
@@ -118,8 +152,10 @@ struct SettingsScreen: View {
                     Label("Quick Actions", systemImage: "bolt")
                 }
                 .accessibilityHint("Choose and reorder episode, podcast, Queue, player skip increments, and rewind or fast-forward actions")
+            } header: {
+                Text("Personalization").foregroundStyle(AppColor.primaryText)
             }
-            Section("Library and sync") {
+            Section {
                 Toggle("Ask where to file newly followed podcasts",
                        isOn: $settings.askWhereToFileNewPodcasts)
                 .accessibilityHint("When off, Follow leaves new podcasts unfiled so you can file several later")
@@ -151,6 +187,8 @@ struct SettingsScreen: View {
                     Label("Data", systemImage: "externaldrive")
                 }
                 .accessibilityHint("Podcast import and export, transcript export format, clear this device, or delete the synced library everywhere")
+            } header: {
+                Text("Library and sync").foregroundStyle(AppColor.primaryText)
             }
             Section("Help and privacy") {
                 NavigationLink {
@@ -180,6 +218,9 @@ struct SettingsScreen: View {
             ToolbarItem(placement: .principal) {
                 Text("Settings")
                     .font(.headline)
+                    .dynamicTypeSize(dynamicTypeSize)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                     .accessibilityAddTraits(.isHeader)
             }
         }

@@ -436,6 +436,7 @@ final class DownloadManager {
     }
 
     func configure(context: ModelContext) {
+        DownloadCleanup.retryFileRemovals(in: context.container)
         if self.context !== context {
             deferredReconciliationContext = nil
             deferredReconciliationKeys = nil
@@ -466,13 +467,14 @@ final class DownloadManager {
         // Auto-download queued episodes (#downloads): every manual/opt-in enqueue
         // funnels through QueueRepository.save, which posts this. The scan is
         // bounded by the queue and idempotent, so it's safe to react to every
-        // queue mutation (adds, reorders, removals). Refresh-time auto-queue posts
-        // on a background context and is covered separately by SubscriptionRepository.
+        // queue mutation (adds, reorders, removals). Only skip our own
+        // explicit refresh sweep. Another manager may be handling background work.
         if queueChangeObserver == nil {
             queueChangeObserver = NotificationCenter.default.addObserver(
                 forName: .earshotQueueDidChange, object: nil, queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in await self?.downloadQueuedIfEnabled() }
+            ) { [weak self] notification in
+                guard let self, !notification.hasScheduledSweep(for: self) else { return }
+                Task { @MainActor [weak self] in await self?.downloadQueuedIfEnabled() }
             }
         }
     }
@@ -831,25 +833,19 @@ final class DownloadManager {
     /// file is deleted via the RESOLVED URL (`Episode.localAudioURL`), so a
     /// legacy absolute `downloadPath` from before an app update still deletes
     /// the real file instead of a dead path (#575).
-    func removeDownload(_ episode: Episode) {
-        guard let context else { return }
-        let identityKey = DownloadTaskKey.key(
-            feedURL: episode.podcast?.feedURL, guid: episode.guid
-        )
-        let attemptID = episode.downloadAttemptID
-        if episode.downloadStatus == .downloading {
-            Self.cancelDownload(identityKey: identityKey, attemptID: attemptID)
-        }
-        Self.resolveWaiters(for: identityKey, attemptID: attemptID, success: false)
-        try? DownloadPaths.removeIfUnshared(storedValue: episode.downloadPath, for: episode, in: context)
-        episode.downloadPath = nil
-        episode.downloadAttemptID = nil
-        // Drops any ActiveDownload row too: removing a download mid-transfer must
-        // not leave reconciliation chasing it (#701).
-        ActiveDownload.setDownloadStatus(.none, on: episode, in: context)
-        if save(), let feedURL = episode.podcast?.feedURL {
-            AppSettingsStore(context: context).setBool(false, for:
-                SettingsKey.keepDownloadUntilRemoved(feedURL: feedURL, guid: episode.guid))
+    @discardableResult
+    func removeDownload(_ episode: Episode) -> Bool {
+        guard let context, episode.modelContext === context, !episode.isDeleted else { return false }
+        // Preserve unrelated pending edits before staging a rollback-capable removal.
+        if context.hasChanges, !save() { return false }
+        do {
+            let removal = try DownloadCleanup.Removal([episode], in: context, explicit: true)
+            if context.hasChanges { try saveContext(context) }
+            return removal.committed()
+        } catch {
+            context.rollback()
+            AppLog.data.error("Could not save download removal")
+            return false
         }
     }
 
@@ -1470,7 +1466,7 @@ final class DownloadManager {
 
     /// Resumes and removes every waiter parked for `key`. Called on the
     /// terminal complete/fail event. No-op when nothing is waiting.
-    private static func resolveWaiters(
+    fileprivate static func resolveWaiters(
         for identityKey: String, attemptID: String?, success: Bool
     ) {
         let key = waiterKey(identityKey: identityKey, attemptID: attemptID)
@@ -1526,6 +1522,166 @@ final class DownloadManager {
 /// references.
 @MainActor
 enum DownloadCleanup {
+    // Only a committed local ticket authorizes unlinking. Interrupted work is
+    // retried on configuration, never by sweeping the downloads directory.
+    private static let removalPrefix = "pending_audio_unlink_v1:"
+
+    @MainActor
+    final class PlaybackLease {
+        private struct Holder {
+            weak var lease: PlaybackLease?
+        }
+
+        private static var active: [Holder] = []
+        let name: String
+
+        init?(url: URL?) {
+            guard let url, url.isFileURL else { return nil }
+            name = url.lastPathComponent
+            Self.active.removeAll { $0.lease == nil }
+            Self.active.append(Holder(lease: self))
+        }
+
+        static func contains(_ name: String) -> Bool {
+            active.contains { $0.lease?.name == name }
+        }
+    }
+
+    @discardableResult
+    static func retryFileRemovals(
+        in container: ModelContainer,
+        remove: (String) throws -> Void = DownloadPaths.removeFile(named:)
+    ) -> Bool {
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        do {
+            let prefix = removalPrefix
+            let tickets = try context.fetch(FetchDescriptor<LocalAppSetting>(
+                predicate: #Predicate { $0.key.starts(with: prefix) }
+            ))
+            guard !tickets.isEmpty else { return true }
+            let retained = try DownloadPaths.referencedFileNames(excluding: [], in: context)
+            var complete = true
+            for ticket in tickets {
+                let name = ticket.value
+                if retained.contains(name) {
+                    // A remaining owner will stage its own removal.
+                    context.delete(ticket)
+                } else if !PlaybackLease.contains(name) {
+                    do {
+                        try remove(name)
+                        context.delete(ticket)
+                    } catch {
+                        complete = false
+                        AppLog.data.error("Could not remove audio file. Retrying on next launch.")
+                    }
+                }
+            }
+            if context.hasChanges { try context.save() }
+            return complete
+        } catch {
+            AppLog.data.error("Could not finish pending audio cleanup")
+            return false
+        }
+    }
+
+    /// Stage local ownership changes in the caller's transaction. No runtime
+    /// state, transfer, waiter or file is touched until that transaction saves.
+    @MainActor
+    struct Removal {
+        private struct State: Equatable {
+            let status: DownloadStatus
+            let path: String?
+            let attempt: String?
+
+            init(_ episode: Episode) {
+                status = episode.downloadStatus
+                path = episode.downloadPath
+                attempt = episode.downloadAttemptID
+            }
+
+            init(_ row: LocalEpisodeState) {
+                status = row.downloadStatus
+                path = row.downloadPath
+                attempt = row.downloadAttemptID
+            }
+        }
+
+        private struct Entry {
+            let episode: Episode
+            let identity: String
+            let runtime: State
+            let owner: State
+        }
+
+        private var entries: [Entry] = []
+        private let container: ModelContainer
+        private var hasFiles = false
+
+        init(_ episodes: [Episode], in context: ModelContext, explicit: Bool = false) throws {
+            container = context.container
+            guard !episodes.isEmpty, explicit || deleteAfterPlayedEnabled(context) else { return }
+            var seen = Set<PersistentIdentifier>()
+            for episode in episodes where seen.insert(episode.persistentModelID).inserted {
+                let feed = episode.podcast?.feedURL
+                if let feed {
+                    let key = SettingsKey.keepDownloadUntilRemoved(feedURL: feed, guid: episode.guid)
+                    let flags = try LocalAppSettingIdentity.rows(for: key, in: context)
+                    if explicit {
+                        for flag in flags { flag.value = "false" }
+                    } else if flags.contains(where: { ($0.value as NSString).boolValue }) {
+                        continue
+                    }
+                }
+                let rows = try LocalStateStore.key(for: episode).map {
+                    try LocalStateStore.episodeRowsThrowing(for: $0, in: context)
+                } ?? []
+                let runtime = State(episode)
+                let owner = rows.first.map(State.init) ?? runtime
+                guard rows.allSatisfy({ State($0) == owner }),
+                      runtime == owner || (runtime.status == .none && runtime.path == nil && runtime.attempt == nil
+                        && LocalRuntimeState.shared.episode(episode.persistentModelID) == nil)
+                else { throw RemovalError.ownershipChanged }
+                guard owner.status != .none || owner.path != nil || owner.attempt != nil else { continue }
+                for row in rows {
+                    if row.volumeBoostRaw == nil {
+                        context.delete(row)
+                    } else {
+                        row.downloadPath = nil
+                        row.downloadAttemptID = nil
+                        row.downloadStatus = .none
+                    }
+                }
+                if let name = DownloadPaths.storedFileName(owner.path) {
+                    context.insert(LocalAppSetting(key: removalPrefix + UUID().uuidString, value: name))
+                    hasFiles = true
+                }
+                entries.append(Entry(episode: episode,
+                                     identity: DownloadTaskKey.key(feedURL: feed, guid: episode.guid),
+                                     runtime: runtime, owner: owner))
+            }
+        }
+
+        private enum RemovalError: Error { case ownershipChanged }
+
+        @discardableResult
+        func committed() -> Bool {
+            for entry in entries {
+                if State(entry.episode) == entry.runtime {
+                    entry.episode.downloadAttemptID = nil
+                    entry.episode.downloadPath = nil
+                    entry.episode.downloadStatus = .none
+                }
+                if entry.owner.status == .downloading {
+                    DownloadManager.cancelDownload(identityKey: entry.identity, attemptID: entry.owner.attempt)
+                } else {
+                    DownloadManager.resolveWaiters(for: entry.identity, attemptID: entry.owner.attempt, success: false)
+                }
+            }
+            return !hasFiles || retryFileRemovals(in: container)
+        }
+    }
+
     struct BulkOwnership {
         /// Nil means the ownership fetch failed; keep files to avoid deleting
         /// audio that might still belong to another episode.

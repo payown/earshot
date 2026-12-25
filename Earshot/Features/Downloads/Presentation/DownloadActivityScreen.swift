@@ -76,6 +76,36 @@ struct PodcastDownloadBatchProgress: Equatable {
     }
 }
 
+/// Snapshot at scan time. A pending request still needs Wi-Fi.
+struct PodcastDownloadInventory {
+    private(set) var offline = 0
+    private(set) var active = 0
+    private(set) var waiting = 0
+
+    mutating func record(_ status: DownloadStatus) {
+        switch status {
+        case .downloaded: offline += 1
+        case .downloading: active += 1
+        case .pending: waiting += 1
+        case .none, .failed: break
+        }
+    }
+
+    var summary: String {
+        "Available offline \(offline). Queued or downloading \(active). Waiting for Wi-Fi \(waiting)."
+    }
+
+    func confirmation(keep: Bool) -> String {
+        guard offline + active + waiting > 0 else {
+            return keep ? "These downloads will be kept until you remove them." : "Normal automatic cleanup will apply."
+        }
+        let retention = keep
+            ? "Earshot will keep new and existing downloads, including pending transfers, until you remove them."
+            : "Existing retention settings stay unchanged. Normal cleanup applies to new downloads."
+        return summary + " Existing files and transfers won’t be requested again. " + retention
+    }
+}
+
 /// Explicit offline preparation for one show's known catalog. A single pass
 /// enrolls at most 50 transfers, then waits for that group to settle before
 /// requesting more. The user can stop future groups without deleting files.
@@ -91,7 +121,8 @@ struct PodcastDownloadAllView: View {
     @State private var scanError: String?
     @State private var eligibleIDs: [PersistentIdentifier] = []
     @State private var alreadySavedOrActiveIDs: [PersistentIdentifier] = []
-    @State private var alreadySavedOrActive = 0
+    @State private var inventory = PodcastDownloadInventory()
+    private var alreadySavedOrActive: Int { alreadySavedOrActiveIDs.count }
     @State private var unavailable = 0
     @State private var knownDurationSeconds: Int64 = 0
     @State private var durationKnownCount = 0
@@ -110,7 +141,7 @@ struct PodcastDownloadAllView: View {
         // Feeds store duration but not enclosure byte length. 128 kbps is a
         // clearly-labelled planning estimate, never a storage guarantee.
         let bytes = min(knownDurationSeconds, Int64.max / 16_000) * 16_000
-        return "About \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) at 128 kbps for \(durationKnownCount) episodes; actual size may differ"
+        return "About \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) at 128 kbps for \(durationKnownCount) \(durationKnownCount == 1 ? "episode" : "episodes"). Actual size may differ"
     }
 
     var body: some View {
@@ -122,8 +153,9 @@ struct PodcastDownloadAllView: View {
                     } else if let scanError {
                         Text(scanError)
                     } else {
-                        Text("\(eligibleIDs.count) episodes to download")
-                        Text("\(alreadySavedOrActive) already saved or active; \(unavailable) have no audio URL")
+                        Text(eligibleIDs.count == 1 ? "1 episode to download" : "\(eligibleIDs.count) episodes to download")
+                        Text(inventory.summary)
+                        if unavailable > 0 { Text("Missing audio URL: \(unavailable)") }
                         Text(approximateSize)
                     }
                 } header: {
@@ -153,6 +185,7 @@ struct PodcastDownloadAllView: View {
                         Button(eligibleIDs.isEmpty ? "Keep existing downloads" : "Download all episodes") {
                             showingConfirmation = true
                         }
+                        .accessibilityIdentifier("catalog.confirmDownloads")
                         .disabled(isScanning || scanError != nil
                                   || (eligibleIDs.isEmpty && !(keepUntilRemoved && alreadySavedOrActive > 0)))
                     }
@@ -174,14 +207,14 @@ struct PodcastDownloadAllView: View {
             .confirmationDialog(
                 eligibleIDs.isEmpty
                     ? "Keep \(alreadySavedOrActive) existing downloads from \(podcast.displayName)?"
-                    : "Download \(eligibleIDs.count) known episodes from \(podcast.displayName)?",
+                    : "Download \(eligibleIDs.count) known \(eligibleIDs.count == 1 ? "episode" : "episodes") from \(podcast.displayName)?",
                 isPresented: $showingConfirmation,
                 titleVisibility: .visible
             ) {
                 Button(eligibleIDs.isEmpty ? "Keep downloads" : "Start downloads") { start() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("\(approximateSize). \(alreadySavedOrActive) saved or active episodes will be skipped. \(keepUntilRemoved ? "This batch will be kept until you remove it." : "Normal automatic cleanup will apply.")")
+                Text("\(approximateSize). \(inventory.confirmation(keep: keepUntilRemoved))")
             }
             .task(id: podcast.persistentModelID) {
                 if isScanning { await scan() }
@@ -206,7 +239,7 @@ struct PodcastDownloadAllView: View {
             let ids = try await source.matchingEpisodeIDs(filter: .all, searchText: "")
             var eligible: [PersistentIdentifier] = []
             var savedOrActive: [PersistentIdentifier] = []
-            var skipped = 0
+            var scanned = PodcastDownloadInventory()
             var missing = 0
             var duration: Int64 = 0
             var durationCount = 0
@@ -217,7 +250,7 @@ struct PodcastDownloadAllView: View {
                 guard !episode.audioURL.isEmpty else { missing += 1; continue }
                 switch episode.downloadStatus {
                 case .downloaded, .pending, .downloading:
-                    skipped += 1
+                    scanned.record(episode.downloadStatus)
                     savedOrActive.append(id)
                 case .none, .failed:
                     eligible.append(id)
@@ -230,7 +263,7 @@ struct PodcastDownloadAllView: View {
             }
             eligibleIDs = eligible
             alreadySavedOrActiveIDs = savedOrActive
-            alreadySavedOrActive = skipped
+            inventory = scanned
             unavailable = missing
             knownDurationSeconds = duration
             durationKnownCount = durationCount

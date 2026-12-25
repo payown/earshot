@@ -16,6 +16,36 @@ import Synchronization
 @MainActor
 final class InboxBadgeCountTests: XCTestCase {
 
+    func testResolutionAcrossBatchesPreservesOrderAndRevalidatesChanges() async throws {
+        let context = TestStore.freshContext()
+        let show = podcast(context, "Batches")
+        let rows = (0...InboxLogic.displayBatchSize).map { episode(context, String($0), podcast: show) }
+        try context.save()
+        let ids = rows.reversed().map(\.persistentModelID)
+        let fresh = ModelContext(context.container)
+        let resolved = try await resolveInboxEpisodes(ids, in: fresh)
+        XCTAssertEqual(resolved.map(\.persistentModelID), ids)
+        resolved.first?.inboxDismissed = true
+        fresh.delete(try XCTUnwrap(resolved.last))
+        try fresh.save()
+        let current = InboxRepository.currentEpisodes(resolved, in: fresh)
+        XCTAssertEqual(current.map(\.persistentModelID), Array(ids.dropFirst().dropLast()))
+    }
+
+    func testCancelledInboxResolutionCannotPublish() async throws {
+        let context = TestStore.freshContext()
+        let item = episode(context, "cancel", podcast: podcast(context, "Cancelled"))
+        try context.save()
+        let task = Task { @MainActor in
+            _ = try await resolveInboxEpisodes([item.persistentModelID], in: context)
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Cancelled resolution returned a snapshot")
+        } catch is CancellationError {}
+    }
+
     private func podcast(_ ctx: ModelContext, _ title: String) -> Podcast {
         let p = Podcast(feedURL: "https://x/\(title).xml", title: title)
         ctx.insert(p)
@@ -329,6 +359,39 @@ final class InboxBadgeCountTests: XCTestCase {
         let inbox = InboxRepository(context: ctx).inboxEpisodes(in: root)
 
         XCTAssertEqual(inbox.map(\.guid), ["included-new"])
+    }
+
+    func testFailedScopedClearRestoresRetainedRowsAndRetryPostsOnlyAfterCommit() throws {
+        let ctx = TestStore.freshContext()
+        AppSettingsStore(context: ctx).setBool(false, for: SettingsKey.deleteDownloadAfterPlayed)
+        let show = podcast(ctx, "Inside")
+        let rows = (0..<501).map { episode(ctx, "row-\($0)", podcast: show) }
+        let hidden = episode(ctx, "hidden", podcast: show)
+        hidden.inboxDismissed = true
+        let outside = episode(ctx, "outside", podcast: podcast(ctx, "Outside"))
+        try ctx.save()
+
+        let posted = Mutex(0)
+        let token = NotificationCenter.default.addObserver(
+            forName: .earshotInboxDidChange, object: nil, queue: nil
+        ) { _ in posted.withLock { $0 += 1 } }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let inbox = InboxRepository(context: ctx)
+        inbox.beforeSave = { throw CocoaError(.fileWriteUnknown) }
+        XCTAssertFalse(inbox.clearInbox(rows + [hidden]))
+        XCTAssertEqual(posted.withLock { $0 }, 0)
+        XCTAssertFalse(ctx.hasChanges)
+        XCTAssertEqual(InboxRepository.currentEpisodes(rows, in: ctx).count, rows.count)
+        XCTAssertTrue(hidden.inboxDismissed)
+        XCTAssertFalse(outside.inboxDismissed)
+
+        XCTAssertTrue(InboxRepository(context: ctx).clearInbox(rows))
+        XCTAssertEqual(posted.withLock { $0 }, 1)
+        XCTAssertTrue(rows.allSatisfy { $0.inboxDismissed && !$0.isPlayed })
+        XCTAssertFalse(outside.inboxDismissed)
+        let reader = ModelContext(ctx.container)
+        XCTAssertEqual(InboxRepository(context: reader).inboxEpisodes().map(\.guid), ["outside"])
     }
 
     func testClearScopedInboxLeavesEpisodesOutsideScopeVisible() {

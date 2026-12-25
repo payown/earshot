@@ -31,6 +31,130 @@ final class AdvancedPlaybackTests: XCTestCase {
         return audio
     }
 
+    func testPodcastSettingsUpdatesLoadedRateWithoutRestarting() throws {
+        let context = TestStore.freshContext()
+        AppSettingsStore(context: context).setDouble(1.25, for: SettingsKey.globalSpeed)
+        let player = PlayerService()
+        player.configure(context: context)
+        let audio = try showRunAudioFixture()
+        defer {
+            player.stopAndUnload()
+            try? FileManager.default.removeItem(at: audio)
+        }
+        let episode = makeEpisode(context)
+        episode.audioURL = audio.absoluteString
+        let podcast = try XCTUnwrap(episode.podcast)
+        let other = Podcast(feedURL: "https://other.invalid/feed", title: "Other")
+        context.insert(other)
+        try context.save()
+        func edit(_ show: Podcast, _ speed: Double?) throws {
+            try PodcastSettingsPersistence.setSpeed(speed, for: show, in: context, player: player)
+        }
+        player.play(episode, at: 1)
+        let position = player.currentPositionSeconds
+        try edit(podcast, 1.5)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.currentPositionSeconds, position)
+        XCTAssertEqual(player.debugDefaultRate, 1.5)
+        XCTAssertEqual(player.debugNowPlayingRate, 1.5)
+        try edit(other, 2)
+        XCTAssertEqual(player.debugDefaultRate, 1.5)
+        player.pause()
+        let paused = player.currentPositionSeconds
+        try edit(podcast, 1.75)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.currentPositionSeconds, paused)
+        XCTAssertEqual(player.debugDefaultRate, 1.75)
+        XCTAssertEqual(player.debugNowPlayingDefaultRate, 1.75)
+        XCTAssertEqual(player.debugNowPlayingRate, 0)
+        player.resume()
+        XCTAssertEqual(player.debugNowPlayingRate, 1.75)
+        let next = makeEpisode(context, guid: "second", podcast: podcast)
+        next.audioURL = audio.absoluteString
+        player.play(next)
+        XCTAssertEqual(player.debugDefaultRate, 1.75)
+        try edit(podcast, nil)
+        XCTAssertEqual(player.debugDefaultRate, 1.25)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(other.speedOverride, 2)
+    }
+
+    func testEditingDifferentPodcastLeavesHandoffRateAlone() throws {
+        let context = TestStore.freshContext()
+        let player = PlayerService()
+        player.configure(context: context)
+        let audio = try showRunAudioFixture()
+        defer {
+            player.stopAndUnload()
+            try? FileManager.default.removeItem(at: audio)
+        }
+        let episode = makeEpisode(context)
+        episode.audioURL = audio.absoluteString
+        let podcast = try XCTUnwrap(episode.podcast)
+        podcast.speedOverride = 1.25
+        let other = Podcast(feedURL: "https://other.invalid/feed", title: "Other")
+        context.insert(other)
+        try context.save()
+        player.play(episode, at: 1, handoffRate: 1.75)
+        try PodcastSettingsPersistence.setSpeed(2, for: other, in: context, player: player)
+        XCTAssertEqual(player.effectiveRate, 1.75)
+        XCTAssertEqual(podcast.speedOverride, 1.25)
+        try PodcastSettingsPersistence.setSpeed(1.5, for: podcast, in: context, player: player)
+        XCTAssertEqual(player.effectiveRate, 1.5)
+        XCTAssertEqual(player.debugDefaultRate, 1.5)
+    }
+
+    func testNowPlayingSpeedSurvivesReloadAndResetsWithoutRestarting() throws {
+        let context = TestStore.freshContext()
+        AppSettingsStore(context: context).setDouble(1.25, for: SettingsKey.globalSpeed)
+        let audio = try showRunAudioFixture()
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let episode = makeEpisode(context)
+        let next = makeEpisode(context, guid: "next", podcast: try XCTUnwrap(episode.podcast))
+        episode.audioURL = audio.absoluteString
+        next.audioURL = audio.absoluteString
+        try context.save()
+        let player = PlayerService()
+        player.configure(context: context)
+        player.play(episode, at: 1)
+        let position = player.currentPositionSeconds
+        player.setPodcastSpeedOverride(1.5, announce: false)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(player.currentPositionSeconds, position)
+        XCTAssertEqual(player.debugNowPlayingRate, 1.5)
+        player.pause()
+        let paused = player.currentPositionSeconds
+        player.setPodcastSpeedOverride(1.75, announce: false)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.currentPositionSeconds, paused)
+        XCTAssertEqual(player.debugDefaultRate, 1.75)
+        XCTAssertEqual(player.debugNowPlayingDefaultRate, 1.75)
+        XCTAssertEqual(player.debugNowPlayingRate, 0)
+        player.resume()
+        XCTAssertEqual(player.debugNowPlayingRate, 1.75)
+        player.play(next)
+        XCTAssertEqual(player.debugDefaultRate, 1.75)
+        player.stopAndUnload()
+
+        let fresh = ModelContext(context.container)
+        let restored = PlayerService()
+        restored.configure(context: fresh)
+        defer { restored.stopAndUnload() }
+        let saved = try XCTUnwrap(fresh.fetch(FetchDescriptor<Episode>()).first { $0.guid == "ep1" })
+        restored.play(saved, at: 1)
+        XCTAssertEqual(restored.debugNowPlayingRate, 1.75)
+        restored.pause()
+        let beforeReset = restored.currentPositionSeconds
+        restored.clearPodcastSpeedOverride()
+        XCTAssertFalse(restored.isPlaying)
+        XCTAssertEqual(restored.currentPositionSeconds, beforeReset)
+        XCTAssertEqual(restored.debugNowPlayingDefaultRate, 1.25)
+        restored.resume()
+        XCTAssertEqual(restored.debugNowPlayingRate, 1.25)
+        let reloaded = try ModelContext(context.container).fetch(FetchDescriptor<Podcast>())
+        XCTAssertNil(try XCTUnwrap(reloaded.first).speedOverride)
+    }
+
     func testCustomSpeedsPersistForPodcastAndGlobalScopes() throws {
         let context = TestStore.freshContext()
         let player = PlayerService()
@@ -181,20 +305,26 @@ final class AdvancedPlaybackTests: XCTestCase {
         player.configure(context: ctx)
         let episode = makeEpisode(ctx)
         player.load(episode)
-        let publishedFeedURL = Mutex<String?>(nil)
+        defer { player.stopAndUnload() }
+        let changes = Mutex<[String]>([])
         let observer = NotificationCenter.default.addObserver(
             forName: .earshotSubscriptionsDidChange,
             object: nil,
             queue: .main
         ) { notification in
-            publishedFeedURL.withLock { $0 = notification.object as? String }
+            XCTAssertEqual(notification.userInfo?[PodcastSettingsPersistence.settingsOnlyKey] as? Bool, true)
+            changes.withLock { $0.append(notification.object as? String ?? "") }
         }
         defer { NotificationCenter.default.removeObserver(observer) }
 
         player.setPodcastSpeedOverride(1.5, announce: false)
 
         XCTAssertEqual(episode.podcast?.speedOverride, 1.5)
-        XCTAssertEqual(publishedFeedURL.withLock { $0 }, episode.podcast?.feedURL)
+        player.clearPodcastSpeedOverride()
+        player.setPodcastSpeedOverride(1.75, announce: false)
+        player.setGlobalSpeed(1.25, announce: false)
+        player.setGlobalSpeed(1.5, announce: false) // No override left to clear.
+        XCTAssertEqual(changes.withLock { $0 }, Array(repeating: "https://x/feed", count: 4))
     }
 
     // MARK: Fast-forward

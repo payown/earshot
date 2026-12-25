@@ -82,6 +82,11 @@ final class FeedRefreshActorTests: XCTestCase {
         XCTAssertEqual(report.failed, 0)
         XCTAssertEqual(report.results.count, 4)
         XCTAssertTrue(report.results.allSatisfy(\.wasNotModified))
+        let saved = try context.fetch(FetchDescriptor<Podcast>())
+        for result in report.results {
+            let show = try XCTUnwrap(saved.first { $0.feedURL == result.feedURL })
+            XCTAssertEqual(result.podcastID, show.persistentModelID)
+        }
         let rows = try ModelContext(container).fetch(FetchDescriptor<Episode>())
         XCTAssertEqual(rows.filter { $0.guid.hasPrefix("count-") && !$0.inboxDismissed }.count, 1)
         XCTAssertEqual(rows.filter { $0.guid.hasPrefix("age-") && !$0.inboxDismissed }.map(\.guid), ["age-0"])
@@ -1426,6 +1431,56 @@ final class FeedRefreshActorTests: XCTestCase {
         XCTAssertTrue(a.inboxDismissed, "Not re-surfaced")
     }
 
+    func testForegroundRefreshSkipsUnchangedPublicationMarkButPersistsAdvance() async throws {
+        let container = try ModelContainerFactory.makeInMemory()
+        let context = ModelContext(container)
+        let url = "https://example.test/stable.xml"
+        let podcast = Podcast(feedURL: url, title: "Stable", lastSeenPubDate: d2)
+        context.insert(podcast)
+        let episode = Episode(guid: "known", title: "Known", audioURL: "https://example.test/audio", pubDate: d2)
+        episode.podcast = podcast
+        context.insert(episode)
+        try context.save()
+
+        let id = podcast.persistentModelID
+        let wrotePodcast = OSAllocatedUnfairLock(initialState: false)
+        let token = NotificationCenter.default.addObserver(
+            forName: ModelContext.didSave, object: nil, queue: nil
+        ) { note in
+            let key = ModelContext.NotificationKey.updatedIdentifiers
+            let value = note.userInfo?[key] ?? note.userInfo?[key.rawValue]
+            let updates = (value as? [PersistentIdentifier]) ?? Array(value as? Set<PersistentIdentifier> ?? [])
+            if updates.contains(id) {
+                wrotePodcast.withLock { $0 = true }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let actor = await FeedRefreshActor.makeBackground(modelContainer: container)
+        let report = await actor.refreshAllReport(
+            feed: FakeFeed(parsedFeed([parsedEpisode("known", d2)])),
+            autoQueueEnabled: false, trigger: .foreground,
+            isCancelled: { false }, onProgress: { _, _ in }
+        )
+        XCTAssertEqual(report.results.count, 1)
+        XCTAssertEqual(report.results.first?.outcome.added, 0)
+        let fresh = ModelContext(container)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<Podcast>()).first?.lastSeenPubDate, d2)
+        XCTAssertNotNil(try fresh.fetch(FetchDescriptor<LocalPodcastState>()).first?.refreshedAt)
+        XCTAssertFalse(wrotePodcast.withLock { $0 })
+
+        // A genuinely newer episode must still advance the mark and notify observers.
+        let advanced = await actor.refreshAllReport(
+            feed: FakeFeed(parsedFeed([parsedEpisode("new", d3), parsedEpisode("known", d2)])),
+            autoQueueEnabled: false, trigger: .foreground,
+            isCancelled: { false }, onProgress: { _, _ in }
+        )
+        XCTAssertEqual(advanced.results.first?.outcome.added, 1)
+        let updated = try ModelContext(container).fetch(FetchDescriptor<Podcast>())
+        XCTAssertEqual(updated.first?.lastSeenPubDate, d3)
+        XCTAssertTrue(wrotePodcast.withLock { $0 })
+    }
+
     /// A same-guid item whose pubDate is NOT newer than the stored value (or is
     /// future-dated) leaves the existing episode untouched.
     func testActorRefreshIgnoresNonNewerOrFutureDatedRepublish() async throws {
@@ -1750,6 +1805,12 @@ final class FeedRefreshActorTests: XCTestCase {
             onInboxChange: { inboxChangeProgress.append(completed) }
         )
 
+        let saved = try ModelContext(container).fetch(FetchDescriptor<Podcast>())
+        XCTAssertEqual(report.results.count, urls.count)
+        for result in report.results {
+            let show = try XCTUnwrap(saved.first { $0.feedURL == result.feedURL })
+            XCTAssertEqual(result.podcastID, show.persistentModelID)
+        }
         XCTAssertEqual(report.durableInsertions, urls.count)
         XCTAssertEqual(inboxChangeProgress.count, 2)
         XCTAssertLessThan(inboxChangeProgress[0], urls.count)
@@ -2523,4 +2584,93 @@ private final class ProgressBox: @unchecked Sendable {
     var calls = 0
     var lastCompleted = 0
     var lastTotal = 0
+}
+
+extension FeedRefreshActorTests {
+    func testManualRefreshKeepsSpeedChangedWhileFetching() async throws {
+        let store = try ModelContainerFactory.makeInMemory()
+        let context = store.mainContext
+        let url = "https://example.invalid/refresh.xml"
+        let show = Podcast(feedURL: url, title: "Speed", lastSeenPubDate: .now.addingTimeInterval(-1000))
+        let original = Episode(guid: "current", title: "Current", audioURL: "https://example.invalid/current.mp3")
+        context.insert(show)
+        original.podcast = show
+        original.positionSeconds = 42
+        context.insert(original)
+        try context.save()
+        let player = PlayerService()
+        player.configure(context: context)
+        player.load(original)
+        defer { player.stopAndUnload() }
+        let position = player.currentPositionSeconds
+        let feed = BlockingBulkFeed(blockedURL: url, feed: ParsedFeed(title: "Speed", episodes: [
+            ParsedEpisode(guid: "new", title: "New", audioURL: "https://example.invalid/new.mp3",
+                          pubDate: .now.addingTimeInterval(-30))
+        ]))
+        let repo = SubscriptionRepository(context: context, feed: feed)
+        let task = Task { await repo.refreshAllReport(trigger: .manualToolbar) }
+        await feed.waitUntilBlockedFetchStarts()
+        player.setPodcastSpeedOverride(1.5, announce: false)
+        await feed.releaseBlockedFetch()
+        let report = await task.value
+        XCTAssertEqual(report.completion, .full)
+        XCTAssertEqual(report.succeeded, 1)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.currentPositionSeconds, position)
+        XCTAssertEqual(player.effectiveRate, 1.5)
+        let rows = try ModelContext(store).fetch(FetchDescriptor<Episode>())
+        XCTAssertEqual(Set(rows.map(\.guid)), ["current", "new"])
+        XCTAssertEqual(rows.first { $0.guid == "new" }?.podcast?.speedOverride, 1.5)
+    }
+
+    func testSingleRefreshRejectsStaleSubscription() async throws {
+        enum Change: CaseIterable { case none, repair, address, unfollow, refollow }
+        for change in Change.allCases {
+            let store = try ModelContainerFactory.makeInMemory()
+            let context = store.mainContext
+            let url = "https://audit.test/feed.xml"
+            let show = Podcast(feedURL: url, title: "Original", lastSeenPubDate: .now.addingTimeInterval(-1000))
+            context.insert(show)
+            try context.save()
+            let feed = BlockingBulkFeed(blockedURL: url, feed: ParsedFeed(title: "Updated", episodes: [
+                ParsedEpisode(guid: "one", title: "New", audioURL: "https://audit.test/audio.mp3",
+                              description: nil, pubDate: .now.addingTimeInterval(-30), durationSeconds: 60)
+            ]))
+            let repo = SubscriptionRepository(context: context, feed: feed)
+            let task = Task { try await repo.refresh(show) }
+            await feed.waitUntilBlockedFetchStarts()
+            switch change {
+            case .none: break
+            case .repair:
+                var record = FeedRepair()
+                record.failed(410, new: true)
+                try record.stage(url, in: context)
+            case .address:
+                show.feedURL = "https://audit.test/moved.xml"
+            case .unfollow, .refollow:
+                let removed = await repo.unsubscribeInBackground(show)
+                XCTAssertTrue(removed)
+                if change == .refollow {
+                    context.insert(Podcast(feedURL: url, title: "Replacement"))
+                }
+            }
+            try context.save()
+            await feed.releaseBlockedFetch()
+            do {
+                let result = try await task.value
+                XCTAssertEqual(change, .none)
+                XCTAssertEqual(result.added, 1)
+            } catch FeedError.notFollowed {
+                XCTAssertTrue([.address, .unfollow, .refollow].contains(change))
+            } catch FeedRepair.Problem.changed {
+                XCTAssertEqual(change, .repair)
+            }
+            let fresh = ModelContext(store)
+            let rows = try fresh.fetch(FetchDescriptor<Episode>())
+            XCTAssertEqual(rows.count, change == .none ? 1 : 0)
+            XCTAssertTrue(rows.allSatisfy { $0.podcast != nil })
+            XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<Podcast>()), change == .unfollow ? 0 : 1)
+            XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<QueueItem>()), 0)
+        }
+    }
 }

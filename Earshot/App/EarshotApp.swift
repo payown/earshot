@@ -968,6 +968,7 @@ final class AppRuntime {
         }
         NotificationCenter.default.post(name: .earshotWillDeleteEpisodes, object: nil)
         await BackgroundFeedRefresher.cancelAndWait()
+        await MediaTransportDiagnostics.waitForPendingSamples()
         let cloudActivation = cloudProjectionActivationTask
         cloudActivation?.cancel()
         _ = try? await cloudActivation?.value

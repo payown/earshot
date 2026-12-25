@@ -96,7 +96,7 @@ struct PlaybackSettingsView: View {
                 // the screen, so a matching header would be a redundant VoiceOver
                 // heading stop. The distinct Auto-advance and Queue sections keep
                 // their headers.
-                Text("Shows Previous and Next chapter buttons beside the chapter name in the player. Turn off to navigate chapters with the VoiceOver rotor on the artwork.")
+                Text("Shows Previous and Next chapter buttons beside the chapter name. For episodes with chapters, you can also focus Episode artwork in Now Playing and use the VoiceOver Actions rotor to choose Previous chapter or Next chapter, even when the buttons are hidden.")
             }
 
             Section {

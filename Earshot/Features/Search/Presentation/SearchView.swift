@@ -706,7 +706,18 @@ struct SearchView<HeaderContent: View>: View {
                 if Task.isCancelled { return }
             }
 
+            #if DEBUG
+            let outcome: DirectorySearchOutcome
+            if ScreenshotHarness.isPreviewPagingTest {
+                // Keep typed queries and the immediate retry in the same offline
+                // fixture as chart pages and previews, including partial terms.
+                outcome = ScreenshotHarness.directoryResult(term: trimmed, retry: immediate)
+            } else {
+                outcome = await itunes.search(trimmed)
+            }
+            #else
             let outcome = await itunes.search(trimmed)
+            #endif
             if Task.isCancelled { return }
 
             switch outcome {
@@ -755,6 +766,10 @@ struct SearchView<HeaderContent: View>: View {
 /// VoiceOver while this screen is open the secondary add rows live in the List
 /// content (always reachable) so nothing is stranded either way.
 private struct SearchFieldFocus: ViewModifier {
+    #if EARSHOT_NAVIGATION_PREVIEW
+    @Environment(\.previewExplicitSearch) private var explicitSearch
+    @State private var didFocus = false
+    #endif
     @FocusState.Binding var focused: Bool
     let autoFocus: Bool
 
@@ -762,9 +777,24 @@ private struct SearchFieldFocus: ViewModifier {
         content
             .searchFocused($focused)
             .onAppear {
+                #if EARSHOT_NAVIGATION_PREVIEW
+                if explicitSearch {
+                    if !didFocus {
+                        didFocus = true
+                        focused = true
+                    }
+                    return
+                }
+                #endif
                 if autoFocus && !UIAccessibility.isVoiceOverRunning {
                     focused = true
                 }
             }
     }
 }
+
+#if EARSHOT_NAVIGATION_PREVIEW
+extension EnvironmentValues {
+    @Entry var previewExplicitSearch = false
+}
+#endif

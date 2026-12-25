@@ -481,6 +481,52 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         await coordinator.stop()
     }
 
+    func testPlayerSpeedProjectsWithoutSchedulingCatalogWork() async throws {
+        let app = try makeApplicationContainer()
+        let projection = try makeProjectionContainer()
+        let coordinator = await CloudProjectionCoordinator.makeForTesting(
+            applicationContainer: app, projectionContainer: projection, center: .default, deviceID: "phone"
+        )
+        let context = app.mainContext
+        let show = Podcast(feedURL: "https://example.invalid/speed", title: "Speed")
+        let episode = Episode(guid: "one", title: "One", audioURL: "https://example.invalid/one.mp3")
+        context.insert(show)
+        episode.podcast = show
+        context.insert(episode)
+        try context.save()
+        let player = PlayerService()
+        player.configure(context: context)
+        player.load(episode)
+        defer { player.stopAndUnload() }
+        try await coordinator.start(performInitialReconciliation: false)
+        defer { Task { await coordinator.stop() } }
+        try await coordinator.publishLocalSubscriptionGraphChange(feedURL: nil)
+        let starts = Mutex(0)
+        await coordinator.setScheduledReconciliationCheckpointForTesting {
+            starts.withLock { $0 += 1 }
+        }
+
+        player.setPodcastSpeedOverride(1.5, announce: false)
+        try await waitForProjectedSpeed(1.5, feedURL: show.feedURL, in: projection)
+        player.clearPodcastSpeedOverride()
+        try await waitForProjectedSpeed(nil, feedURL: show.feedURL, in: projection)
+        player.setPodcastSpeedOverride(1.75, announce: false)
+        try await waitForProjectedSpeed(1.75, feedURL: show.feedURL, in: projection)
+        player.setGlobalSpeed(1.25, announce: false)
+        try await waitForProjectedSpeed(nil, feedURL: show.feedURL, in: projection)
+        XCTAssertEqual(starts.withLock { $0 }, 0)
+
+        // A real subscription graph change still needs the full pass.
+        context.insert(Podcast(feedURL: "https://example.invalid/new", title: "New"))
+        try context.save()
+        NotificationCenter.default.post(name: .earshotSubscriptionsDidChange, object: nil)
+        for _ in 0..<100 where starts.withLock({ $0 }) == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(starts.withLock { $0 }, 1)
+        await coordinator.stop()
+    }
+
     func testInboxExclusionRoutesPublishOneFeedWithoutCatalogReconciliation() async throws {
         let app = try makeApplicationContainer()
         let projection = try makeProjectionContainer()
@@ -3653,6 +3699,216 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         XCTAssertEqual(clocked.modifiedAt, Date(timeIntervalSince1970: 400))
     }
 
+    func testRemoteQueueLookupBatchesSharedGUIDsWithoutCrossingShows() throws {
+        let app = try makeApplicationContainer()
+        let context = app.mainContext
+        typealias Key = CloudProjectionCoordinator.EpisodeKey
+        var shows: [String: Podcast] = [:]
+        var expected: [Key: Episode] = [:]
+        for index in 0..<300 {
+            let feed = "https://queue.example/\(index)"
+            let show = Podcast(feedURL: feed, title: "Show \(index)")
+            context.insert(show)
+            shows[feed] = show
+            for guid in ["even", "odd"] {
+                let episode = Episode(guid: guid, title: guid, audioURL: feed + "/\(guid)")
+                context.insert(episode)
+                episode.podcast = show
+                if guid == (index.isMultiple(of: 2) ? "even" : "odd") {
+                    expected[Key(feedURL: feed, guid: guid)] = episode
+                }
+            }
+        }
+        try context.save()
+        var fetches = 0
+        let resolved = try CloudProjectionCoordinator.resolveQueueEpisodes(
+            expected.keys.sorted(), podcastByFeed: shows
+        ) { descriptor in
+            fetches += 1
+            return try context.fetch(descriptor)
+        }
+        XCTAssertEqual(resolved.count, expected.count)
+        for (key, episode) in expected { XCTAssertTrue(resolved[key] === episode) }
+        XCTAssertFalse(context.hasChanges)
+        XCTAssertLessThanOrEqual(fetches, 2, "Avoid one main-thread fetch per followed show")
+    }
+
+    func testRemoteQueueLookupKeepsExactDuplicateWinnerAcrossBatches() throws {
+        let app = try makeApplicationContainer()
+        let context = app.mainContext
+        typealias Key = CloudProjectionCoordinator.EpisodeKey
+        let feed = "https://queue.example/a"
+        let first = queueEpisode(in: app, guid: "shared", feedURL: "HTTPS://QUEUE.EXAMPLE:443/a")
+        let show = try XCTUnwrap(first.podcast)
+        let duplicate = Episode(guid: first.guid, title: "Another copy", audioURL: "https://a.example/2")
+        context.insert(duplicate)
+        duplicate.podcast = show
+        let other = queueEpisode(in: app, guid: "shared", feedURL: feed)
+        let second = queueEpisode(in: app, guid: "shared", feedURL: "https://queue.example/b")
+        let next = try XCTUnwrap(second.podcast)
+        try context.save()
+
+        // Compare to the original unsorted fetch. Equal natural keys retain
+        // their fetch order. The other Podcast with the same URL must not win.
+        let id = show.persistentModelID
+        let guids = ["shared"]
+        let winner = try XCTUnwrap(context.fetch(FetchDescriptor<Episode>(predicate: #Predicate {
+            $0.podcast?.persistentModelID == id && guids.contains($0.guid)
+        })).first)
+        let a = Key(feedURL: feed, guid: "shared")
+        let b = Key(feedURL: next.feedURL, guid: "shared")
+        let absent = Key(feedURL: "https://missing.example", guid: "shared")
+        let shows = [feed: show, next.feedURL: next]
+        let resolved = try CloudProjectionCoordinator.resolveQueueEpisodes(
+            [a, b, absent], podcastByFeed: shows, fetch: { try context.fetch($0) }
+        )
+        XCTAssertEqual(resolved.count, 2)
+        XCTAssertTrue(resolved[a] === winner)
+        XCTAssertFalse(resolved[a] === other)
+        XCTAssertTrue(resolved[b] === second)
+        XCTAssertNil(resolved[absent])
+
+        var requests = (0..<800).map { Key(feedURL: feed, guid: "missing-\($0)") }
+        requests.append(b)
+        var count = 0
+        let last = try CloudProjectionCoordinator.resolveQueueEpisodes(requests, podcastByFeed: shows) {
+            count += 1
+            return try context.fetch($0)
+        }
+        XCTAssertEqual(last.count, 1)
+        XCTAssertTrue(last[b] === second)
+        XCTAssertGreaterThan(count, 1)
+        XCTAssertLessThanOrEqual(count, 4)
+    }
+
+    func testRemoteQueueLookupDiscardsTruncatedCrossMatches() throws {
+        let app = try makeApplicationContainer()
+        let context = app.mainContext
+        typealias Key = CloudProjectionCoordinator.EpisodeKey
+        var shows: [String: Podcast] = [:]
+        var requested: [Key: Episode] = [:]
+        for i in 0..<8 {
+            let feed = "https://queue.example/\(i)"
+            let podcast = Podcast(feedURL: feed, title: feed)
+            shows[feed] = podcast
+            context.insert(podcast)
+            for j in 0..<8 {
+                let episode = Episode(guid: "\(j)", title: "\(i)-\(j)", audioURL: feed)
+                context.insert(episode)
+                episode.podcast = podcast
+                if i == j { requested[Key(feedURL: feed, guid: episode.guid)] = episode }
+            }
+        }
+        try context.save()
+        var reads = [Int]()
+        let resolved = try CloudProjectionCoordinator.resolveQueueEpisodes(
+            requested.keys.sorted(), podcastByFeed: shows
+        ) { descriptor in
+            let rows = try context.fetch(descriptor)
+            reads.append(rows.count)
+            return rows
+        }
+        XCTAssertLessThan(try XCTUnwrap(reads.first), 64)
+        XCTAssertEqual(resolved.count, requested.count)
+        for (key, episode) in requested { XCTAssertTrue(resolved[key] === episode) }
+    }
+
+    func testRemoteQueueReconcilesSharedGUIDsAndPreservesProgress() async throws {
+        let app = try makeApplicationContainer()
+        let projection = try makeProjectionContainer()
+        let urls = ["https://first.example/feed", "https://second.example/feed", "https://third.example/feed"]
+        let episodes = urls.enumerated().map { i, feed in
+            queueEpisode(in: app, guid: "same", feedURL: feed, queuedAt: i)
+        }
+        episodes[0].isPlayed = true
+        let played = episodes[0].playedAt
+        episodes[2].positionSeconds = 73
+        try PendingCloudQueueMutation.markBootstrapCompleted(in: app.mainContext)
+        try app.mainContext.save()
+        for (index, feed) in urls.enumerated() {
+            let row = queueRow(device: "phone", guid: "same", queued: index != 1,
+                               position: 2 - index, membershipUpdatedAt: 200, modifiedAt: 200)
+            row.feedURL = feed
+            projection.mainContext.insert(row)
+        }
+        try projection.mainContext.save()
+        let coordinator = await queueCoordinator(app, projection)
+        for _ in 0..<2 {
+            try await coordinator.reconcile()
+            let fresh = ModelContext(app)
+            let queue = try fresh.fetch(FetchDescriptor<QueueItem>(sortBy: [SortDescriptor(\.position)]))
+            XCTAssertEqual(queue.compactMap { $0.episode?.podcast?.feedURL }, [urls[2], urls[0]])
+            XCTAssertEqual(queue.first?.episode?.positionSeconds, 73)
+            XCTAssertEqual(queue.last?.episode?.playedAt, played)
+            XCTAssertEqual(queue.last?.episode?.isPlayed, true)
+            XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<Episode>()), 3)
+        }
+    }
+
+    /// Opt in with TEST_RUNNER_RUN_QUEUE_LOOKUP_SCALE=1. Time only episode
+    /// resolution, excluding fixture creation, plan construction and playback.
+    func testRemoteQueueLookupAcrossLargeDiskCatalog() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["RUN_QUEUE_LOOKUP_SCALE"] == "1")
+        typealias Key = CloudProjectionCoordinator.EpisodeKey
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try makeOnDiskApplicationContainer(
+            applicationURL: root.appending(path: "catalog.store"), localURL: root.appending(path: "local.store")
+        )
+        let seed = ModelContext(app)
+        for index in 0..<300 {
+            let feed = "https://show\(index).example/feed"
+            let podcast = Podcast(feedURL: feed, title: "Show \(index)")
+            seed.insert(podcast)
+            for number in 0..<100 {
+                let episode = Episode(guid: "episode-\(number)", title: "Episode \(number)", audioURL: feed)
+                seed.insert(episode)
+                episode.podcast = podcast
+                if number == 0 { seed.insert(QueueItem(episode: episode, position: index)) }
+            }
+            if index % 25 == 24 { try seed.save() }
+        }
+        let context = app.mainContext
+        let shows = try context.fetch(FetchDescriptor<Podcast>())
+        let byFeed = Dictionary(uniqueKeysWithValues: shows.map { ($0.feedURL, $0) })
+        let keys = byFeed.keys.sorted().map { Key(feedURL: $0, guid: "episode-0") }
+        XCTAssertEqual(keys.count, 300)
+
+        // Each show contributes exactly one row. The original lookup had
+        // one fetch per show and no sorting work for singleton results.
+        let clock = ContinuousClock()
+        for pass in 0..<4 {
+            var baseline: [Key: Episode] = [:]
+            var candidate: [Key: Episode] = [:]
+            var reads = 0
+            for old in [pass.isMultiple(of: 2), !pass.isMultiple(of: 2)] {
+                let start = clock.now
+                if old {
+                    for key in keys {
+                        let id = try XCTUnwrap(byFeed[key.feedURL]).persistentModelID
+                        let guids = [key.guid]
+                        baseline[key] = try context.fetch(FetchDescriptor<Episode>(predicate: #Predicate {
+                            $0.podcast?.persistentModelID == id && guids.contains($0.guid)
+                        })).first
+                    }
+                } else {
+                    candidate = try CloudProjectionCoordinator.resolveQueueEpisodes(keys, podcastByFeed: byFeed) {
+                        reads += 1
+                        return try context.fetch($0)
+                    }
+                }
+                let elapsed = start.duration(to: clock.now)
+                print("QUEUE_LOOKUP pass=\(pass) baseline=\(old) duration=\(elapsed)")
+            }
+            XCTAssertEqual(baseline.count, 300)
+            XCTAssertEqual(candidate.count, 300)
+            XCTAssertLessThanOrEqual(reads, 2)
+            for key in keys { XCTAssertTrue(candidate[key] === baseline[key]) }
+        }
+        XCTAssertFalse(context.hasChanges)
+    }
+
     func testRemoteQueueRefreshPreservesRetainedPlayedEpisode() async throws {
         let app = try makeApplicationContainer()
         let podcast = Podcast(feedURL: "https://example.com/feed", title: "Show")
@@ -3787,6 +4043,14 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
     }
 
     func testPlaybackCompletionDuringRemoteQueueApplyDoesNotResurrectFinishedEpisode() async throws {
+        try await checkPlaybackCompletionDuringQueueApply(includeUnresolvedFeed: false)
+    }
+
+    func testPlaybackCompletionDuringBatchedQueueApplyIgnoresUnresolvedEpisode() async throws {
+        try await checkPlaybackCompletionDuringQueueApply(includeUnresolvedFeed: true)
+    }
+
+    private func checkPlaybackCompletionDuringQueueApply(includeUnresolvedFeed: Bool) async throws {
         let root = FileManager.default.temporaryDirectory
             .appending(path: "cloud-queue-race-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -3815,6 +4079,15 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         app.mainContext.insert(next)
         app.mainContext.insert(QueueItem(episode: finished, position: 0))
         app.mainContext.insert(QueueItem(episode: next, position: 1))
+        if includeUnresolvedFeed {
+            // A second followed feed selects the batched path. Its requested
+            // GUID only exists on the first feed and has no remote metadata.
+            let other = Podcast(feedURL: "https://other.example/feed", title: "Other")
+            app.mainContext.insert(other)
+            let unresolved = queueRow(device: "remote", guid: "next", queued: true, position: 2, modifiedAt: 100)
+            unresolved.feedURL = other.feedURL
+            projection.mainContext.insert(unresolved)
+        }
         try PendingCloudQueueMutation.markBootstrapCompleted(in: app.mainContext)
         try app.mainContext.save()
 
@@ -3914,6 +4187,8 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         }.first)
         XCTAssertFalse(winner.isQueued)
         XCTAssertEqual(winner.sourceDeviceID, "receiver")
+        XCTAssertEqual(try fresh.fetchCount(FetchDescriptor<Episode>()), 2)
+        XCTAssertEqual(items.count, 1)
         let episodeIDs = items.compactMap { $0.episode?.persistentModelID }
         XCTAssertEqual(Set(episodeIDs).count, episodeIDs.count)
 
@@ -5222,14 +5497,14 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
     }
 
     private func waitForProjectedSpeed(
-        _ expectedSpeed: Double,
+        _ expectedSpeed: Double?,
         feedURL: String,
         in container: ModelContainer
     ) async throws {
         for _ in 0..<100 {
             let context = ModelContext(container)
             let rows = try context.fetch(FetchDescriptor<CloudPodcastProjection>())
-            if rows.first(where: { $0.feedURL == feedURL })?.speedOverride == expectedSpeed {
+            if let row = rows.first(where: { $0.feedURL == feedURL }), row.speedOverride == expectedSpeed {
                 return
             }
             try await Task.sleep(for: .milliseconds(10))

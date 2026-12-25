@@ -51,6 +51,15 @@ enum ScreenshotFixtures {
         let settings = AppSettingsStore(context: context)
         settings.setBool(true, for: SettingsKey.onboardingComplete)
         settings.setLaunchScreen(.library)
+        if CommandLine.arguments.contains("-repairTest") {
+            let next = Podcast(feedURL: "https://waves.invalid/feed", title: "Wave Report", refreshedAt: .now)
+            context.insert(next)
+            var queued = FeedRepair()
+            queued.failed(410, new: true)
+            queued.needsSearch = false
+            try queued.stage(show.feedURL, in: context)
+            try queued.stage(next.feedURL, in: context)
+        }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("story.wav")
         if CommandLine.arguments.contains("-showTextMini") {
             let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
@@ -73,6 +82,12 @@ enum ScreenshotFixtures {
 
     @MainActor
     static func seed(into context: ModelContext) {
+        if CommandLine.arguments.contains("-emptyDiscoverLibrary") {
+            AppSettingsStore(context: context).setBool(true, for: SettingsKey.onboardingComplete)
+            do { try context.save() }
+            catch { preconditionFailure("Could not create empty Library") }
+            return
+        }
         if CommandLine.arguments.contains("-showTextTest") {
             do { try seedShowText(in: context) }
             catch { preconditionFailure("Could not create synthetic show") }
@@ -100,6 +115,18 @@ enum ScreenshotFixtures {
         context.insert(tw)
         context.insert(op)
 
+        if CommandLine.arguments.contains("-nestedPickerTest") {
+            for name in ["Work", "Technology"] {
+                let root = PodcastFolder(name: name)
+                context.insert(root)
+                let child = PodcastFolder(name: "Accessibility")
+                child.parent = root
+                context.insert(child)
+                if name == "Technology" {
+                    context.insert(FolderMembership(folder: child, podcast: tw))
+                }
+            }
+        }
         if CommandLine.arguments.contains("-heldRefreshUITest") {
             // Exercise Library navigation and actions at the reported scale.
             // This stays in the screenshot harness's in-memory store.
@@ -281,6 +308,11 @@ enum ScreenshotFixtures {
         let settings = AppSettingsStore(context: context)
         settings.setBool(true, for: SettingsKey.onboardingComplete)
         settings.setInt(3, for: SettingsKey.autoDownloadCount)        // "3 most recent"
+        if ScreenshotHarness.isPreviewPagingTest {
+            // The directory fixture has synthetic media URLs. Never enroll them.
+            settings.setInt(0, for: SettingsKey.autoDownloadCount)
+            settings.setBool(false, for: SettingsKey.autoDownloadQueued)
+        }
         settings.setBool(true, for: SettingsKey.wifiOnlyDownloads)
         settings.setQueueGrouping(.podcast)                           // grouped queue shot
         settings.setLaunchScreen(.inbox)
@@ -292,6 +324,18 @@ enum ScreenshotFixtures {
         // store loads it; no listener's saved order is rewritten.
         let args = CommandLine.arguments
         let quickActions = QuickActionRepository(context: context)
+        if args.contains("-catalogDownloadInventoryTest") {
+            do {
+                for (number, episode) in zip(166...170, [e166, e167, e168, e169, e170]) {
+                    try LocalStateStore.setTerminalDownloadState(
+                        .downloaded, path: "sc-tw-\(number).mp3", on: episode, in: context
+                    )
+                }
+                try context.save()
+            } catch {
+                preconditionFailure("Could not seed catalog inventory: \(error)")
+            }
+        }
         if args.contains("-uiTestEpisodeFirstRemoveDownload") {
             // Save the one downloaded test row in the device-local projection
             // after its permanent model ID exists, so launch reconciliation and

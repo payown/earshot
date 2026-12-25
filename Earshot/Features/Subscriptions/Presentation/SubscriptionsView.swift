@@ -171,6 +171,7 @@ struct SubscriptionsView: View {
             folderDestination: $folderDestination
         ) {
             List(selection: $selectedPodcast) {
+                FeedRepairsLink(route: .library)
                 NavigationLink {
                     PersonalAudioLibraryScreen()
                 } label: {
@@ -178,8 +179,15 @@ struct SubscriptionsView: View {
                         ? AnyLayout(VStackLayout(alignment: .leading))
                         : AnyLayout(HStackLayout())
                     layout {
-                        Label("Personal Audio", systemImage: "waveform")
-                            .fixedSize(horizontal: false, vertical: true)
+                        Label {
+                            Text("Personal Audio")
+                                .font(.body)
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "waveform")
+                        }
+                        .dynamicTypeSize(typeSize)
                         if personalAudioCount > 0 {
                             if !typeSize.isAccessibilitySize { Spacer() }
                             Text(personalAudioCount.formatted()).foregroundStyle(.primary)
@@ -195,8 +203,6 @@ struct SubscriptionsView: View {
                         Label("No podcasts yet", systemImage: "music.note")
                     } description: {
                         Text("Add a podcast feed to get started.")
-                    } actions: {
-                        NavigationLink("Discover podcasts") { AddPodcastView() }
                     }
                 } else if hasLoadedPodcasts && settings.hideCaughtUpPodcasts && visible.isEmpty {
                     ContentUnavailableView(
@@ -225,10 +231,12 @@ struct SubscriptionsView: View {
                 ToolbarItem(placement: .principal) {
                     Text("Library")
                         .font(.headline)
+                        .dynamicTypeSize(typeSize)
                         .lineLimit(1)
                         .fontWidth(typeSize.isAccessibilitySize ? .compressed : .standard)
                         .allowsTightening(true)
                         .minimumScaleFactor(0.55)
+                        .frame(width: typeSize.isAccessibilitySize ? 68 : nil, height: 44)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($focusLaunchHeading)
                 }
@@ -291,14 +299,8 @@ struct SubscriptionsView: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        AddPodcastView()
-                    } label: {
-                        Label("Discover podcasts", systemImage: "plus")
-                    }
-                }
             }
+            .modifier(DiscoverEntry())
         }
         // Persistent multi-select bar (#757): its primary button's label carries
         // the live count ("Add 3 podcasts to folder") and is the count's
@@ -955,7 +957,8 @@ struct SubscriptionsView: View {
             Announcer.announce("Library refresh already in progress")
             return
         }
-        loadPodcasts()
+        // The shared finish notification already reloaded the Library before
+        // runUserInitiatedRefresh returned. A remounted view loads on appear.
         Announcer.announce(report.announcement)
     }
 
@@ -1065,9 +1068,26 @@ enum LibraryUnplayedCounts {
             let context = ModelContext(container)
             context.autosaveEnabled = false
             var counts: [PersistentIdentifier: Int] = [:]
+            // SwiftData on iOS 26.0 rejects the guarded relationship predicate.
+            // Only try it on verified runtimes. Fall back once per pass if the
+            // store rejects it, never treating an error as a confirmed zero.
+            var useDirectComparison = false
+            if #available(iOS 27.2, *) { useDirectComparison = true }
             for id in podcastIDs {
                 try Task.checkCancellation()
-                // Matches the existing Unplayed total on the podcast screen.
+                // Optional chaining here scaled with every episode per show.
+                // Guard orphans in the predicate, then compare the ID directly.
+                if useDirectComparison {
+                    let direct = FetchDescriptor<Episode>(predicate: #Predicate {
+                        $0.podcast != nil && $0.podcast!.persistentModelID == id && $0.playedAt == nil
+                    })
+                    if let count = try? context.fetchCount(direct) {
+                        counts[id] = count
+                        continue
+                    }
+                    try Task.checkCancellation()
+                    useDirectComparison = false
+                }
                 let descriptor = FetchDescriptor<Episode>(predicate: #Predicate {
                     $0.podcast?.persistentModelID == id && $0.playedAt == nil
                 })

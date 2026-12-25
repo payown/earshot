@@ -171,9 +171,11 @@ struct QueueScreen: View {
             // `.searchable` field; the match count is announced on SUBMIT only —
             // never per keystroke, never while the field is empty — while the
             // list itself narrows live as the user types.
-            .searchable(text: $searchText, prompt: "Search queue")
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search queue")
+            .searchPresentationToolbarBehavior(.avoidHidingContent)
             .onSubmit(of: .search) { announceMatches() }
             .toolbar { toolbar }
+            .modifier(DiscoverEntry())
             .safeAreaInset(edge: .bottom) {
                 if selection.isSelecting {
                     let count = episodes.filter { selection.isSelected($0.persistentModelID)
@@ -552,6 +554,7 @@ struct QueueScreen: View {
         let countPhrase = count == 1 ? "1 episode" : "\(count) episodes"
 
         return Text((group.podcast?.displayName ?? group.title))
+            .foregroundStyle(AppColor.primaryText)
             .accessibilityLabel("\((group.podcast?.displayName ?? group.title)), \(countPhrase)")
             .accessibilityAddTraits(.isHeader)
             .accessibilityFocused($focusedGroup, equals: group.kind)
@@ -835,6 +838,9 @@ struct QueueScreen: View {
         ToolbarItem(placement: .principal) {
             Text("Queue")
                 .font(.headline)
+                .dynamicTypeSize(dynamicTypeSize)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($focusLaunchHeading)
         }
@@ -847,8 +853,11 @@ struct QueueScreen: View {
                 } else if queueEditMode == .active {
                     Button("Done reordering") { queueEditMode = .inactive }
                 } else {
-                    Button("Select episodes") { beginSelection() }
-                        .accessibilityFocused($focusSelectButton)
+                    Button { beginSelection() } label: {
+                        Label("Select episodes", systemImage: "checkmark.circle")
+                    }
+                    .labelStyle(.iconOnly)
+                    .accessibilityFocused($focusSelectButton)
                 }
             }
         }
@@ -1231,7 +1240,7 @@ private struct QueueRow: View {
                 if let podcast = episode.podcast?.displayName {
                     Text(podcast)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.primaryText)
                         .multilineTextAlignment(.leading)
                 }
                 // Season/episode badge ("S2 · E14"), matching EpisodeRow. Shown
@@ -1244,7 +1253,7 @@ private struct QueueRow: View {
                    ) {
                     Text(numberBadge)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.primaryText)
                 }
                 // Time-left / total length, matching EpisodeRow's caption +
                 // secondary treatment. Absent (nil) for a played or
@@ -1252,7 +1261,7 @@ private struct QueueRow: View {
                 if let timeText {
                     Text(timeText)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColor.primaryText)
                 }
                 // Downloaded / streaming indicator (#513), matching EpisodeRow.
                 // Hidden from VoiceOver inside the badge — the spoken state is
@@ -1312,6 +1321,7 @@ private struct QueueRow: View {
             } label: {
                 Image(systemName: separateDetails ? "info.circle" : "play.fill")
                     .frame(minWidth: Spacing.minTouchTarget, minHeight: Spacing.minTouchTarget)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(separateDetails
                 ? "Open episode details for \(episode.title)" : "Play \(episode.title)")

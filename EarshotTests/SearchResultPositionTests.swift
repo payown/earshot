@@ -6,6 +6,26 @@ import XCTest
 final class SearchResultPositionTests: XCTestCase {
 
     @MainActor
+    func testLibraryCacheReusesIndexUntilMembershipOrderIdentityOrFeedChanges() {
+        let cache = DirectoryLibraryCache()
+        let url = "https://example.com/rss"
+        let a = Podcast(feedURL: url, title: "A")
+        let b = Podcast(feedURL: url, title: "B")
+        let index = cache.index(for: [a])
+        a.podcastDescription = "Changed"
+        XCTAssertTrue(cache.index(for: [a]) === index)
+        XCTAssertEqual(index.podcast(forFeedURL: url)?.podcastDescription, "Changed")
+        XCTAssertTrue(cache.index(for: [b]).podcast(forFeedURL: url) === b)
+        XCTAssertTrue(cache.index(for: [a, b]).podcast(forFeedURL: url) === a)
+        XCTAssertTrue(cache.index(for: [b, a]).podcast(forFeedURL: url) === b)
+        b.feedURL = "https://example.com/repair"
+        let repaired = cache.index(for: [b, a])
+        XCTAssertTrue(repaired.podcast(forFeedURL: url) === a)
+        XCTAssertTrue(repaired.podcast(forFeedURL: b.feedURL) === b)
+        XCTAssertNil(cache.index(for: []).podcast(forFeedURL: url))
+    }
+
+    @MainActor
     func testDirectoryLibraryIndexPreservesCanonicalFirstMatchAndMetadata() {
         let first = Podcast(feedURL: "HTTPS://Example.COM:443/feed#fragment", title: "First")
         let duplicate = Podcast(feedURL: "https://example.com/feed", title: "Duplicate", podcastDescription: "Later description")

@@ -167,8 +167,11 @@ final class OPMLImportService {
         // Flatten to an ordered list of feed URLs and a trimmed-URL -> folder-name
         // map. A URL keeps its FIRST folder if it somehow appears twice (mirrors the
         // old loop, which created the membership on first encounter).
-        let orderedURLs = entries.map(\.id)
-        let folderForURL = Dictionary(uniqueKeysWithValues: entries.filter { !$0.path.isEmpty }.map { ($0.id, $0.path) })
+        let moved = (try? FeedRepair.movedAddresses(in: context)) ?? [:]
+        var seen = Set<String>()
+        let resolved = entries.map { (moved[$0.id] ?? $0.id, $0.path) }.filter { seen.insert($0.0).inserted }
+        let orderedURLs = resolved.map(\.0)
+        let folderForURL = Dictionary(uniqueKeysWithValues: resolved.filter { !$0.1.isEmpty })
         guard !orderedURLs.isEmpty else { return OPMLImportOutcome(importedCount: 0, skippedForCapCount: 0) }
 
         // Report the resolved (de-duped) total up front so the progress screen
@@ -179,7 +182,11 @@ final class OPMLImportService {
         // One bulk subscribe pass: fetch/parse/insert/save off the main actor,
         // reconcile the main context ONCE afterward. The free-tier cap (#635) may
         // trim the requested URLs before the pass even starts.
-        let result = await subscriptions.subscribeAll(feedURLs: orderedURLs, onProgress: onProgress)
+        let result = await subscriptions.subscribeAll(
+            feedURLs: orderedURLs,
+            titles: Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.title) }),
+            onProgress: onProgress
+        )
 
         var folderPersistenceFailed = false
         let folderInterval = PerformanceSignposts.signposter.beginInterval(
