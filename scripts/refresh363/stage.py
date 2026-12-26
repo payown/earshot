@@ -95,3 +95,29 @@ if "--legacy-probe" not in sys.argv[2:]:
     code = screen.read_text()
     assert code.count(focus) == 1
     screen.write_text(code.replace(focus, ""))
+
+if "--interaction" in sys.argv[2:]:
+    with (dst / "EarshotUITests/EarshotUITests.swift").open("a") as output:
+        output.write(Path(__file__).with_name("Interaction.swift.txt").read_text())
+    repo, = dst.glob("Earshot/**/SubscriptionRepository.swift")
+    code = repo.read_text()
+    for anchor, event in [
+        ("onCheckpoint: { checkpoint in", "main"),
+        ("guard let downloader, !episodeIDsPerPodcast.isEmpty else { return }", "auto"),
+        ("checkpointOnly: Bool = false\n    ) {", "merge"),
+        ("private func allPodcastsForCapCheck() -> [Podcast] {", "fetchCap"),
+    ]:
+        assert code.count(anchor) == 1
+        code = code.replace(anchor, anchor + f'\n        Audit.mark("{event}Start"); defer {{ Audit.mark("{event}End") }}')
+    code = code.replace("let allPodcasts = allPodcastsForCapCheck()", 'Audit.mark("capStart"); defer { Audit.mark("capEnd") }; let allPodcasts = allPodcastsForCapCheck()')
+    repo.write_text(code)
+    insert("SettingsScreen", "@Bindable var settings = settings", 'let _ = Audit.mark("settingsBody")')
+    with (dst / "EarshotUITests/EarshotUITests.swift").open("a") as output:
+        output.write(Path(__file__).with_name("Focus.swift.txt").read_text())
+    # Keep all 45 VoiceOver calls inside the check, away from the completion
+    # announcement. Leave touch input and the earlier slow chart probe alone.
+    harness = dst / "Earshot/App/Screenshots/ScreenshotHarness.swift"
+    text = harness.read_text()
+    timing = 'CommandLine.arguments.contains("-slow") ? 1200 : 250'
+    assert text.count(timing) == 1
+    harness.write_text(text.replace(timing, 'CommandLine.arguments.contains("-focusWindow") ? 500 : (' + timing + ')'))

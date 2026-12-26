@@ -1,0 +1,46 @@
+
+extension EarshotUITests {
+    func testRefresh363Interaction() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+            "-previewPagingTest", "-high", "-heldRefreshUITest", "-changedFeedsUITest"]
+        app.launch()
+        let tabs = app.tabBars.buttons
+        let library = tabs["Library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 150))
+        library.tap()
+        let ready = app.buttons["Refresh library"].firstMatch
+        XCTAssertTrue(ready.waitForExistence(timeout: 20))
+        let first = app.buttons.matching(NSPredicate(format:
+            "label CONTAINS 'Audio ' OR label CONTAINS 'Refresh arrival'")).firstMatch
+        func time(_ label: String, _ action: () -> Void) {
+            let start = ProcessInfo.processInfo.systemUptime * 1000
+            action()
+            print("INPUT363", label, start, ProcessInfo.processInfo.systemUptime * 1000 - start)
+        }
+        for phase in ["warmup", "idle", "busy"] {
+            if phase == "busy" {
+                library.tap()
+                XCTAssertTrue(ready.waitForExistence(timeout: 15))
+                ready.tap()
+                XCTAssertTrue(app.buttons["Refreshing library"].firstMatch.waitForExistence(timeout: 10))
+            }
+            for n in 1...(phase == "warmup" ? 1 : 2) {
+                let prefix = "\(phase)\(n)"
+                time(prefix + "-settings") { tabs["Settings"].tap() }
+                XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+                time(prefix + "-up") { app.swipeUp() }
+                time(prefix + "-down") { app.swipeDown() }
+                time(prefix + "-inbox") {
+                    tabs["Inbox"].tap()
+                    XCTAssertTrue(first.waitForExistence(timeout: 15))
+                    XCTAssertTrue(first.isHittable)
+                }
+                sleep(1)
+            }
+        }
+        library.tap()
+        XCTAssertTrue(ready.waitForExistence(timeout: 150))
+        sleep(2)
+    }
+}

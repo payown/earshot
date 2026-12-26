@@ -1,0 +1,39 @@
+
+extension EarshotUITests {
+    func testRefresh363SettingsFocus() throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires VoiceOver automation") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+            "-focusWindow", "-previewPagingTest", "-high", "-heldRefreshUITest", "-changedFeedsUITest"]
+        app.launch()
+        let tabs = app.tabBars.buttons
+        let library = tabs["Library"]
+        let ready = app.buttons["Refresh library"].firstMatch
+        XCTAssertTrue(library.waitForExistence(timeout: 150))
+        for phase in ["idle", "busy", "settled"] {
+            library.tap()
+            XCTAssertTrue(ready.waitForExistence(timeout: 150))
+            if phase == "busy" {
+                ready.tap()
+                XCTAssertTrue(app.buttons["Refreshing library"].firstMatch.waitForExistence(timeout: 10))
+            }
+            tabs["Settings"].tap()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+            let vo = XCUIDevice.shared.voiceOverService
+            try vo.enable()
+            defer { try? vo.disable() }
+            var forward: [String] = []
+            for step in 0..<45 {
+                let next = step < 5 || step.isMultiple(of: 2)
+                let start = ProcessInfo.processInfo.systemUptime * 1000
+                let value = try (next ? vo.moveForward() : vo.moveBackward()).utterance
+                let elapsed = ProcessInfo.processInfo.systemUptime * 1000 - start
+                print("MOVE363", phase, step, start, elapsed)
+                XCTAssertFalse(value.isEmpty)
+                if step < 5 { forward.append(value) }
+                else { XCTAssertEqual(value, forward[next ? 4 : 3]) }
+                Thread.sleep(forTimeInterval: 0.12)
+            }
+        }
+    }
+}

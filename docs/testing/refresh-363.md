@@ -1,6 +1,10 @@
 # VoiceOver responsiveness across a podcast check
 
-## Physical acceptance failed on December 25
+## Corrected physical report
+
+The listener clarified that doing anything **during** a podcast check is sluggish and that responsiveness seems to recover on its own. The failure during refresh still stands. Home is no longer a required recovery step. See the [interaction follow-up](refresh-363-interaction.md) for the current test procedure. The original observation and lifecycle comparison below are historical.
+
+## Initial report on December 25
 
 A tester reported barely usable VoiceOver navigation while checking for podcasts. Slowness continued after completion. Home and returning through the app switcher restored navigation without force-quitting. Other podcast apps reportedly did not exhibit it. The report followed the [wireless preview](wireless-363.md) but did not independently establish the running build, trigger, tab, delay after completion or cause. Track this independently of the earlier intermittent pauses, Queue rotor reports and 20 existing audit findings. Treat this as a release blocker pending physical recheck.
 
