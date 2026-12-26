@@ -164,8 +164,8 @@ private struct InboxTabBadge: View {
             .onReceive(NotificationCenter.default.publisher(for: .earshotInboxDidChange).receive(on: DispatchQueue.main)) { _ in
                 scheduleReload()
             }
-            .onReceive(NotificationCenter.default.publisher(for: .earshotQueueDidChange).receive(on: DispatchQueue.main)) { _ in
-                scheduleReload()
+            .onReceive(NotificationCenter.default.publisher(for: .earshotQueueDidChange).receive(on: DispatchQueue.main)) { change in
+                if change.requiresInboxReload { scheduleReload() }
             }
     }
 
