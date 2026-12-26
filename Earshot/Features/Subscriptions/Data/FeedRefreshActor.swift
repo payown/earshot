@@ -2025,6 +2025,7 @@ actor FeedRefreshActor {
                 wasBackfill: false,
                 newestNewEpisodeGUID: newestNewGUID,
                 didAutoQueue: !autoQueued.isEmpty,
+                uncappedQueueAppend: !autoQueued.isEmpty && podcast.inboxMaxEpisodes == nil,
                 filteredCount: filtered,
                 recoveredLocalCount: recovered,
                 rejectedAllNewCandidates: selection.rejectedAllNewCandidates,

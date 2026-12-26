@@ -1239,6 +1239,96 @@ final class SubscriptionRepositoryTests: XCTestCase {
         return count.withLock { $0 }
     }
 
+    func testOnlyUnambiguousQueueAppendsSkipTheExtraInboxReload() async throws {
+        for (hasCatalog, cap, arrivals, needsReload) in [
+            (true, Int?.none, 1, false), (true, 1, 1, true), (true, nil, 2, true), (false, nil, 1, true)
+        ] {
+            let context = TestStore.freshContext()
+            let show = Podcast(feedURL: "https://fixture.invalid/queue", title: "Queue",
+                               autoQueue: true, lastSeenPubDate: d1)
+            show.inboxMaxEpisodes = cap
+            context.insert(show)
+            if hasCatalog { insertDismissedHistory(for: show, in: context) }
+            try context.save()
+            let incoming = [episode("first", d2), episode("second", d3)]
+            let downloader = FakeDownloader()
+            let repo = makeManualLibraryRefreshRepository(
+                context: context,
+                feed: FakeFeedFetcher(feed(Array(incoming.prefix(arrivals)))),
+                downloader: downloader
+            )
+            let reloads = OSAllocatedUnfairLock(initialState: [Bool]())
+            let inbox = OSAllocatedUnfairLock(initialState: 0)
+            let center = NotificationCenter.default
+            let queueObserver = center.addObserver(forName: .earshotQueueDidChange, object: nil, queue: nil) { change in
+                reloads.withLock { $0.append(change.requiresInboxReload) }
+            }
+            let inboxObserver = center.addObserver(forName: .earshotInboxDidChange, object: nil, queue: nil) { _ in
+                inbox.withLock { $0 += 1 }
+            }
+            defer {
+                center.removeObserver(queueObserver)
+                center.removeObserver(inboxObserver)
+            }
+
+            let report = await repo.refreshAllReport(trigger: .manualToolbar)
+
+            XCTAssertEqual(report.durableInsertions, arrivals)
+            XCTAssertEqual(reloads.withLock { $0 }, [needsReload])
+            XCTAssertEqual(inbox.withLock { $0 }, 2)
+            XCTAssertEqual(downloader.queuedDownloadSweeps, 1)
+            let queued = QueueRepository(context: context).queue()
+            XCTAssertEqual(queued.count, arrivals)
+            XCTAssertTrue(queued.allSatisfy { $0.inboxDismissed && $0.status == .inQueue })
+        }
+    }
+
+    private func insertDismissedHistory(for show: Podcast, in context: ModelContext) {
+        let history = Episode(guid: "older", title: "Old", audioURL: "https://fixture.invalid/old.mp3",
+                              pubDate: d1, inboxDismissed: true)
+        history.podcast = show
+        context.insert(history)
+    }
+
+    func testMixedRefreshCheckpointStillReloadsInbox() async throws {
+        let context = TestStore.freshContext()
+        for i in 0..<4 {
+            let show = Podcast(feedURL: "https://fixture.invalid/\(i)", title: "Show \(i)",
+                               autoQueue: i.isMultiple(of: 2), lastSeenPubDate: d1)
+            context.insert(show)
+            insertDismissedHistory(for: show, in: context)
+        }
+        try context.save()
+        let repo = makeManualLibraryRefreshRepository(
+            context: context, feed: FakeFeedFetcher(feed([episode("new", d2)]))
+        )
+        let reloads = OSAllocatedUnfairLock(initialState: [Bool]())
+        let center = NotificationCenter.default
+        let observer = center.addObserver(forName: .earshotQueueDidChange, object: nil, queue: nil) { change in
+            reloads.withLock { $0.append(change.requiresInboxReload) }
+        }
+        defer { center.removeObserver(observer) }
+        let report = await repo.refreshAllReport(trigger: .manualToolbar)
+
+        // After the first durable arrival the last batch must contain both
+        // routes, irrespective of which show finished first.
+        XCTAssertEqual(report.durableInsertions, 4)
+        XCTAssertEqual(reloads.withLock { $0.last }, true)
+        XCTAssertEqual(QueueRepository(context: context).queue().count, 2)
+        XCTAssertEqual(InboxRepository(context: context).inboxEpisodes().count, 2)
+    }
+
+    func testQueueAppendHintPreservesSweepOwnershipAndDefaultsToReload() {
+        let manager = DownloadManager()
+        let append = Notification.autoQueueChange(sweepOwner: manager, appendsOutsideInbox: true)
+        XCTAssertFalse(append.requiresInboxReload)
+        XCTAssertTrue(append.hasScheduledSweep(for: manager))
+        XCTAssertFalse(append.hasScheduledSweep(for: DownloadManager()))
+        XCTAssertTrue(Notification.autoQueueChange(sweepOwner: manager).requiresInboxReload)
+        XCTAssertTrue(Notification(name: .earshotQueueDidChange).requiresInboxReload)
+        XCTAssertTrue(Notification(name: .earshotInboxDidChange, object: nil, userInfo: append.userInfo).requiresInboxReload)
+    }
+
     func testManualLibraryRefreshTriggersAutoQueueNewEpisodes() async throws {
         for trigger in [FeedRefreshTrigger.manualToolbar, .manualPullToRefresh] {
             let ctx = TestStore.freshContext()

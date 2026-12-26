@@ -86,13 +86,20 @@ extension DownloadManager: EpisodeDownloading {}
 // Keep the ordinary broadcast for other managers and every non-download observer.
 extension Notification {
     private static let sweepOwnerKey = "earshotRefreshSweepOwner"
+    private static let queueAppendKey = "earshotQueueAppendOutsideInbox"
 
     @MainActor
-    static func autoQueueChange(sweepOwner: EpisodeDownloading?) -> Notification {
-        Notification(
-            name: .earshotQueueDidChange, object: nil,
-            userInfo: sweepOwner.map { [sweepOwnerKey: ObjectIdentifier($0)] }
-        )
+    static func autoQueueChange(
+        sweepOwner: EpisodeDownloading?, appendsOutsideInbox: Bool = false
+    ) -> Notification {
+        var info: [AnyHashable: Any] = [:]
+        if let sweepOwner { info[sweepOwnerKey] = ObjectIdentifier(sweepOwner) }
+        if appendsOutsideInbox { info[queueAppendKey] = true }
+        return Notification(name: .earshotQueueDidChange, object: nil, userInfo: info.isEmpty ? nil : info)
+    }
+
+    var requiresInboxReload: Bool {
+        name != .earshotQueueDidChange || userInfo?[Self.queueAppendKey] as? Bool != true
     }
 
     func hasScheduledSweep(for manager: EpisodeDownloading) -> Bool {
@@ -124,6 +131,7 @@ struct RefreshOutcome: Sendable {
     var newestNewEpisodeGUID: String?
     var newEpisodeIDs: [PersistentIdentifier] = []
     var didAutoQueue = false
+    var uncappedQueueAppend = false
     var inboxReentryEpisodeIDs: [PersistentIdentifier] = []
     var inboxDismissedEpisodeIDs: [PersistentIdentifier] = []
     var filteredCount = 0
@@ -923,7 +931,15 @@ extension SubscriptionRepository {
                 // change forces a full Inbox reload at every such checkpoint.
                 let hasNewAutoQueueEpisodes = checkpoint.contains { $0.outcome.didAutoQueue }
                 if hasNewAutoQueueEpisodes {
-                    NotificationCenter.default.post(.autoQueueChange(sweepOwner: self.downloader))
+                    // Only new, already-dismissed rows, with no possible Queue
+                    // eviction. Keep the first and final Inbox broadcasts, and
+                    // all Queue observers, including download ownership.
+                    let appendsOutsideInbox = checkpoint.allSatisfy {
+                        $0.outcome.uncappedQueueAppend && $0.outcome.singleNewEpisodeForRefault != nil
+                    }
+                    NotificationCenter.default.post(.autoQueueChange(
+                        sweepOwner: self.downloader, appendsOutsideInbox: appendsOutsideInbox
+                    ))
                 }
                 await self.autoDownloadRecent(
                     episodeIDsPerPodcast: newEpisodeIDGroups

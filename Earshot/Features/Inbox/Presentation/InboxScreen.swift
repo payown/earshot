@@ -1103,7 +1103,9 @@ private struct InboxSnapshotLifecycle<Scope: Equatable>: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .earshotInboxDidChange)
                 .receive(on: DispatchQueue.main)) { _ in scheduleReload() }
             .onReceive(NotificationCenter.default.publisher(for: .earshotQueueDidChange)
-                .receive(on: DispatchQueue.main)) { _ in scheduleReload() }
+                .receive(on: DispatchQueue.main)) { change in
+                    if change.requiresInboxReload { scheduleReload() }
+                }
             .onReceive(NotificationCenter.default.publisher(for: .earshotFoldersDidChange)
                 .receive(on: DispatchQueue.main)) { _ in
                     if observesFolders { scheduleReload() }
