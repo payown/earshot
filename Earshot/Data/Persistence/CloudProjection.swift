@@ -252,7 +252,7 @@ actor CloudProjectionCoordinator: ModelActor {
         let inboxExcluded: Bool
         let inboxIncluded: Bool
         let createdAt: Date
-        let lastSeenPubDate: Date?
+        var lastSeenPubDate: Date?
     }
 
     private func inboxScopeDiffers(_ old: PodcastValue, _ new: PodcastValue) -> Bool {
@@ -1145,7 +1145,7 @@ actor CloudProjectionCoordinator: ModelActor {
                 feedURL: feed, in: modelContext
             )
         }
-        try copy(remote, to: podcast, in: modelContext)
+        try copy(value(remote), to: podcast, current: before, in: modelContext)
         if wasCatalogOnly {
             podcast.subscriptionStateRaw = nil
             try PendingCloudRemoteActivationIntent.set(feedURL: feed, in: modelContext)
@@ -1266,15 +1266,16 @@ actor CloudProjectionCoordinator: ModelActor {
                 localByFeed[key] = podcast
                 applicationChanged = true
             }
-            if value(row) != value(podcast) {
-                let before = value(podcast)
+            let projected = value(row)
+            let before = value(podcast)
+            if projected != before {
                 if localByFeed[key] != nil {
                     try PendingRemoteFeedGap.recordAdvance(
                         from: podcast.lastSeenPubDate, to: row.lastSeenPubDate,
                         feedURL: key, in: appContext
                     )
                 }
-                try copy(row, to: podcast, in: appContext)
+                try copy(projected, to: podcast, current: before, in: appContext)
                 inboxScopeChanged = inboxScopeDiffers(before, value(podcast))
                     || inboxScopeChanged
             }
@@ -4075,9 +4076,17 @@ actor CloudProjectionCoordinator: ModelActor {
         return changed
     }
 
-    private func copy(_ source: CloudPodcastProjection, to target: Podcast,
-        in context: ModelContext) throws {
-        let incomingURL = FeedURLIdentity.canonical(source.feedURL)
+    private func copy(_ projected: PodcastValue, to target: Podcast,
+        current: PodcastValue, in context: ModelContext) throws {
+        var source = projected
+        // A delayed projection must never rewind the local feed high-water mark.
+        source.lastSeenPubDate = [current.lastSeenPubDate, projected.lastSeenPubDate]
+            .compactMap { $0 }
+            .max()
+        // Equal assignments dirty SwiftData models. Compare the effective values
+        // before writing, keeping the exact URL check for legacy spellings.
+        let incomingURL = source.feedURL
+        guard source != current || target.feedURL != incomingURL else { return }
         if target.feedURL != incomingURL {
             // A prior anonymous fetch approved only the old exact identity.
             // An A→B→A projection sequence must not reuse that approval.
@@ -4102,13 +4111,7 @@ actor CloudProjectionCoordinator: ModelActor {
         target.inboxExcluded = source.inboxExcluded
         target.inboxIncluded = source.inboxIncluded
         target.createdAt = source.createdAt
-        // This is a feed high-water mark, not ordinary last-writer-wins
-        // metadata. A delayed CloudKit row must never rewind a device that has
-        // already refreshed farther; doing so left Library's Published order
-        // stale and made old feed entries eligible for reconsideration.
-        target.lastSeenPubDate = [target.lastSeenPubDate, source.lastSeenPubDate]
-            .compactMap { $0 }
-            .max()
+        target.lastSeenPubDate = source.lastSeenPubDate
     }
 
     private func value(_ source: CloudPodcastProjection) -> PodcastValue {

@@ -1880,6 +1880,46 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         )
     }
 
+    func testMatchingSubscriptionsDoNotSaveAndRealChangesStillCommit() async throws {
+        let app = try makeApplicationContainer()
+        let projection = try makeProjectionContainer()
+        let mark = Date(timeIntervalSince1970: 500)
+        for suffix in ["same", "older", "changed"] {
+            let feed = "https://example.test/\(suffix)"
+            let podcast = Podcast(feedURL: feed, title: suffix, createdAt: mark, lastSeenPubDate: mark)
+            app.mainContext.insert(podcast)
+            let remote = CloudPodcastProjection()
+            remote.feedURL = feed
+            remote.title = suffix
+            remote.createdAt = mark
+            remote.lastSeenPubDate = suffix == "older" ? mark.addingTimeInterval(-10) : mark
+            remote.inboxExcluded = suffix == "changed"
+            projection.mainContext.insert(remote)
+        }
+        try app.mainContext.save()
+        try projection.mainContext.save()
+        let writes = Mutex(0)
+        let coordinator = await CloudProjectionCoordinator.makeForTesting(
+            applicationContainer: app, projectionContainer: projection,
+            center: NotificationCenter(), deviceID: "fixture",
+            remoteSubscriptionSave: { context in
+                try context.save()
+                writes.withLock { $0 += 1 }
+            }
+        )
+        try await coordinator.reconcile()
+        XCTAssertEqual(writes.withLock { $0 }, 1, "Only the Inbox exclusion changes the local subscription")
+        try await coordinator.reconcile()
+        XCTAssertEqual(writes.withLock { $0 }, 1, "An identical pass must not save each subscription again")
+        let local = try ModelContext(app).fetch(FetchDescriptor<Podcast>())
+        XCTAssertEqual(local.filter(\.inboxExcluded).map(\.title), ["changed"])
+        XCTAssertEqual(local.count, 3)
+        XCTAssertTrue(local.allSatisfy { $0.lastSeenPubDate == mark })
+        let remote = try ModelContext(projection).fetch(FetchDescriptor<CloudPodcastProjection>())
+        XCTAssertEqual(remote.count, 3)
+        XCTAssertTrue(remote.allSatisfy { $0.lastSeenPubDate == mark })
+    }
+
     func testReconciliationNeverRewindsFeedHighWaterMark() async throws {
         let app = try makeApplicationContainer()
         let localMark = Date(timeIntervalSince1970: 300)
