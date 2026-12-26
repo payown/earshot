@@ -2177,6 +2177,32 @@ final class EarshotUITests: XCTestCase {
         XCTAssertTrue(show.waitForNonExistence(timeout: 10))
     }
 
+    func testRefreshStatusFollowsSelectedTab() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-uiTestScreenshotSeed", "-screenshotScreen", "library", "-heldRefreshUITest"
+        ]
+        app.launch()
+        let tabs = app.tabBars.buttons
+        let refresh = app.buttons["Refresh library"].firstMatch
+        let status = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Refreshing podcasts."
+        )).firstMatch
+        XCTAssertTrue(refresh.waitForExistence(timeout: 20))
+        refresh.tap()
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        tabs["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertFalse(status.exists)
+        for tab in ["Inbox", "Library"] {
+            tabs[tab].tap()
+            XCTAssertTrue(status.waitForExistence(timeout: 5), tab)
+            XCTAssertTrue(status.isHittable, tab)
+        }
+        XCTAssertTrue(refresh.waitForExistence(timeout: 60))
+        XCTAssertFalse(status.exists)
+    }
+
     func testSettingsVoiceOverDuringChangedFeedRefresh() throws {
         guard #available(iOS 27.0, *) else {
             throw XCTSkip("VoiceOver UI automation requires iOS 27")

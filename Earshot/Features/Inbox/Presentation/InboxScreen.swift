@@ -22,11 +22,24 @@ private struct DownloadAllRequest: Identifiable {
     }
 }
 
+/// SwiftData can invalidate the folder query on unrelated feed saves.
+/// Pass the ordered models through a view boundary so unchanged results
+/// don't rebuild the episode list. The picker still observes live models.
+struct InboxFolderSource: View {
+    let isActive: Bool
+    @Query(sort: [SortDescriptor(\PodcastFolder.sortOrder), SortDescriptor(\PodcastFolder.name)])
+    private var folders: [PodcastFolder]
+
+    var body: some View {
+        InboxScreen(isActive: isActive, folders: folders)
+    }
+}
+
 /// The Inbox: new, untriaged episodes. Each row carries the configured episode
 /// Quick Actions (rotor + default tap). "Clear inbox" dismisses everything
 /// currently shown.
 struct InboxScreen: View {
-    var isActive = true
+    let isActive: Bool
     @Environment(AppRuntime.self) private var runtime
     @Environment(\.modelContext) private var context
     @Environment(PlayerService.self) private var player
@@ -39,8 +52,7 @@ struct InboxScreen: View {
     // reference, remains stable across SwiftUI rebuilds. Folder rows use their
     // full breadcrumb paths so duplicate names at different depths are
     // distinguishable visually and with VoiceOver.
-    @Query(sort: [SortDescriptor(\PodcastFolder.sortOrder), SortDescriptor(\PodcastFolder.name)])
-    private var folders: [PodcastFolder]
+    let folders: [PodcastFolder]
     @State private var selectedFolderID: PersistentIdentifier?
 
     @State private var showNotesEpisode: Episode?
@@ -314,8 +326,10 @@ struct InboxScreen: View {
         .navigationTitle("Inbox")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top) {
-            LiveFeedRefreshInlineStatus()
-                .accessibilityFocused($focusRefreshStatus)
+            if isActive {
+                LiveFeedRefreshInlineStatus()
+                    .accessibilityFocused($focusRefreshStatus)
+            }
         }
         // Persistent episode multi-select bar (#758): Add to folder is primary
         // and its label carries the live count ("Add 3 episodes to folder") — the
