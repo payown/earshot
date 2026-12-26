@@ -22,11 +22,24 @@ private struct DownloadAllRequest: Identifiable {
     }
 }
 
+/// SwiftData can invalidate the folder query on unrelated feed saves.
+/// Pass the ordered models through a view boundary so unchanged results
+/// don't rebuild the episode list. The picker still observes live models.
+struct InboxFolderSource: View {
+    let isActive: Bool
+    @Query(sort: [SortDescriptor(\PodcastFolder.sortOrder), SortDescriptor(\PodcastFolder.name)])
+    private var folders: [PodcastFolder]
+
+    var body: some View {
+        InboxScreen(isActive: isActive, folders: folders)
+    }
+}
+
 /// The Inbox: new, untriaged episodes. Each row carries the configured episode
 /// Quick Actions (rotor + default tap). "Clear inbox" dismisses everything
 /// currently shown.
 struct InboxScreen: View {
-    var isActive = true
+    let isActive: Bool
     @Environment(AppRuntime.self) private var runtime
     @Environment(\.modelContext) private var context
     @Environment(PlayerService.self) private var player
@@ -39,8 +52,7 @@ struct InboxScreen: View {
     // reference, remains stable across SwiftUI rebuilds. Folder rows use their
     // full breadcrumb paths so duplicate names at different depths are
     // distinguishable visually and with VoiceOver.
-    @Query(sort: [SortDescriptor(\PodcastFolder.sortOrder), SortDescriptor(\PodcastFolder.name)])
-    private var folders: [PodcastFolder]
+    let folders: [PodcastFolder]
     @State private var selectedFolderID: PersistentIdentifier?
 
     @State private var showNotesEpisode: Episode?
@@ -314,8 +326,10 @@ struct InboxScreen: View {
         .navigationTitle("Inbox")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top) {
-            LiveFeedRefreshInlineStatus()
-                .accessibilityFocused($focusRefreshStatus)
+            if isActive {
+                LiveFeedRefreshInlineStatus()
+                    .accessibilityFocused($focusRefreshStatus)
+            }
         }
         // Persistent episode multi-select bar (#758): Add to folder is primary
         // and its label carries the live count ("Add 3 episodes to folder") — the
@@ -1181,7 +1195,8 @@ private struct AllInboxCandidates<Content: View>: View {
             )
             let loaded = try await resolveInboxEpisodes(
                 snapshot.ids,
-                in: context
+                in: context,
+                reusing: candidates ?? []
             )
             guard isActive, generation == reloadGeneration else {
                 PerformanceSignposts.signposter.endInterval("InboxReload", interval)
@@ -1268,7 +1283,7 @@ struct FolderScopedInboxCandidates<Content: View>: View {
                 id: folderID,
                 optInOnly: optInOnly
             )
-            let resolved = try await resolveInboxEpisodes(snapshot.ids, in: context)
+            let resolved = try await resolveInboxEpisodes(snapshot.ids, in: context, reusing: candidates)
             guard isActive, generation == reloadGeneration else {
                 PerformanceSignposts.signposter.endInterval("InboxReload", interval)
                 return
@@ -1297,21 +1312,39 @@ struct FolderScopedInboxCandidates<Content: View>: View {
 @MainActor
 func resolveInboxEpisodes(
     _ ids: [PersistentIdentifier],
-    in context: ModelContext
+    in context: ModelContext,
+    reusing previous: [Episode] = []
 ) async throws -> [Episode] {
     let chunkSize = InboxLogic.displayBatchSize
+    var known: [PersistentIdentifier: Episode] = [:]
+    // Only reuse hydrated rows from this scope's previous result. An arbitrary
+    // registered model can still be an unresolved fault.
+    for start in stride(from: 0, to: previous.count, by: chunkSize) {
+        try Task.checkCancellation()
+        for row in previous[start..<min(start + chunkSize, previous.count)]
+        where !row.isDeleted && row.modelContext == context {
+            known[row.persistentModelID] = row
+        }
+        await Task.yield()
+    }
     var resolved: [Episode] = []
     resolved.reserveCapacity(ids.count)
     for start in stride(from: 0, to: ids.count, by: chunkSize) {
         try Task.checkCancellation()
-        let end = min(ids.count, start + chunkSize)
-        for id in ids[start..<end] {
-            if let episode = context.model(for: id) as? Episode,
-               !episode.isDeleted,
-               episode.modelContext == context {
-                // model(for:) can return a fault. Resolve membership fields in
-                // these batches so the first render doesn't fault every row
-                // in one pass. Revalidate live membership as usual at render.
+        let batch = ids[start..<min(start + chunkSize, ids.count)]
+        let missing = batch.filter { known[$0] == nil }
+        if !missing.isEmpty {
+            // A deletion between snapshot and resolution must yield no row.
+            // model(for:) can instead create a fault that traps on first read.
+            let rows = try context.fetch(FetchDescriptor<Episode>(
+                predicate: #Predicate { missing.contains($0.persistentModelID) }
+            ))
+            for row in rows { known[row.persistentModelID] = row }
+        }
+        // Fetch order is unspecified. Preserve the loader's ordering and
+        // hydrate relationships here, before the first render.
+        for id in batch {
+            if let episode = known[id], !episode.isDeleted, episode.modelContext == context {
                 _ = episode.status
                 _ = episode.podcast?.isCatalogOnly
                 resolved.append(episode)

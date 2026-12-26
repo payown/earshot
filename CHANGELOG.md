@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2 (366)] - 2026-12-25
+
+[TestFlight checklist](docs/testing/366-tester-notes.md) and [release evidence](docs/testing/release-366.md).
+
+- Inbox loads missing rows in batches, skips deleted episodes and supports retry after a failed dismissal or clear on iOS 26.
+- Refresh avoids unnecessary folder checks, hidden progress updates and download limit lookups. Sync avoids rewriting matching subscriptions and reads fewer settings.
+- Playback keeps a newer recovered position through unrelated sync changes before first resume and ignores late ticks after unloading.
+
 ## [1.3.2 (362)] - 2026-12-24
 
 [TestFlight checklist](docs/testing/362-tester-notes.md) and [release verification](docs/testing/release-362.md).

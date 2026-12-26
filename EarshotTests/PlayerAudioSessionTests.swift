@@ -26,6 +26,86 @@ final class PlayerAudioSessionTests: XCTestCase {
         player.stopAndUnload()
     }
 
+    func testDownloadedInterruptionAndRouteLossPreserveRemoteResumePosition() async throws {
+        let source = try makeSilentAudioURL(durationSeconds: 1_800)
+        let file = try DownloadPaths.downloadsDirectory().appendingPathComponent(source.lastPathComponent)
+        try FileManager.default.moveItem(at: source, to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let container = try ModelContainerFactory.makeInMemory()
+        let context = container.mainContext
+        let episode = Episode(guid: UUID().uuidString, title: "Local", audioURL: file.absoluteString,
+                              downloadStatus: .downloaded, downloadPath: file.lastPathComponent)
+        episode.positionSeconds = 675
+        context.insert(episode)
+        try context.save()
+        let session = MockPlayerAudioSession()
+        let player = PlayerService(audioSession: session)
+        player.configure(context: context)
+        defer { player.stopAndUnload() }
+        player.play(episode)
+        try await pollUntil(timeout: .seconds(8)) { player.currentPositionSeconds > 675 }
+        postInterruption(.began, session: session)
+        try await pollUntil { !player.isPlaying }
+        let interrupted = episode.positionSeconds
+        XCTAssertGreaterThanOrEqual(interrupted, 675)
+        postInterruption(.ended, options: .shouldResume, session: session)
+        try await pollUntil { player.isPlaying && player.isActuallyPlaying }
+        NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification,
+                                        object: session.notificationObject, userInfo: [
+            AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+        ])
+        try await pollUntil { !player.isPlaying && !player.isAudiblyPlayingForWatchHandoff }
+        XCTAssertGreaterThanOrEqual(episode.positionSeconds, interrupted)
+        XCTAssertEqual(player.handleRemotePlaybackCommand(.toggle), .success)
+        try await pollUntil { player.isPlaying && player.isActuallyPlaying }
+        XCTAssertGreaterThanOrEqual(player.currentPositionSeconds, Double(interrupted))
+        XCTAssertEqual(episode.localAudioURL, file)
+    }
+
+    func testUnrelatedProjectionBeforeRemotePlayPreservesDownloadedRecoveryTick() throws {
+        let source = try makeSilentAudioURL(durationSeconds: 1_800)
+        let file = try DownloadPaths.downloadsDirectory().appendingPathComponent(source.lastPathComponent)
+        try FileManager.default.moveItem(at: source, to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let bytes = try Data(contentsOf: file)
+        for offset in [0, 15] {
+            let container = try ModelContainerFactory.makeInMemory()
+            let context = container.mainContext
+            let show = Podcast(feedURL: "https://fixture.invalid/feed", title: "Local")
+            context.insert(show)
+            let episode = Episode(guid: UUID().uuidString, title: "Recovery", audioURL: file.absoluteString,
+                                  downloadStatus: .downloaded, downloadPath: file.lastPathComponent)
+            episode.podcast = show
+            episode.positionSeconds = 600
+            context.insert(episode)
+            try context.save()
+            let key = DownloadTaskKey.key(feedURL: show.feedURL, guid: episode.guid)
+            let settings = AppSettingsStore(context: context)
+            settings.setRawValue(key, for: SettingsKey.lastPlayingEpisodeID)
+            settings.setInt(offset, for: SettingsKey.resumeRewindSeconds)
+            let defaults = UserDefaults.standard
+            defaults.set(key, forKey: PlayerService.LivePositionKey.episode)
+            defaults.set(675, forKey: PlayerService.LivePositionKey.seconds)
+            defaults.set(Date.now, forKey: PlayerService.LivePositionKey.updatedAt)
+            let player = PlayerService(audioSession: MockPlayerAudioSession())
+            player.configure(context: context)
+            defer { player.stopAndUnload() }
+
+            PlaybackStartup.restoreLastEpisode(into: player, context: context)
+            XCTAssertEqual(player.currentMediaURLForTesting, file)
+            XCTAssertEqual(player.currentPositionSeconds, 675)
+            player.refreshProjectedPlaybackPosition()
+            XCTAssertEqual(player.currentPositionSeconds, 675)
+            XCTAssertEqual(defaults.integer(forKey: PlayerService.LivePositionKey.seconds), 675)
+            XCTAssertEqual(player.handleRemotePlaybackCommand(.play), .success)
+            XCTAssertEqual(player.currentPositionSeconds, Double(675 - offset))
+            XCTAssertEqual(player.handleRemotePlaybackCommand(.pause), .success)
+            XCTAssertEqual(episode.positionSeconds, 675)
+            XCTAssertEqual(episode.localAudioURL, file)
+            XCTAssertTrue(try Data(contentsOf: file) == bytes)
+        }
+    }
+
     func testRemoteStartRestoresBeforeMaintenanceAndLateStartupDoesNotPauseIt() throws {
         for command in [PlayerService.RemotePlaybackCommand.play, .toggle] {
             let container = try ModelContainerFactory.makeInMemory()
@@ -333,11 +413,10 @@ final class PlayerAudioSessionTests: XCTestCase {
     /// A real local asset keeps AVPlayer alive while interruption behavior is
     /// exercised. A remote example URL can fail before the resume notification
     /// is handled, which turns this into a network-timing test on CI.
-    private func makeSilentAudioURL() throws -> URL {
+    private func makeSilentAudioURL(durationSeconds: UInt32 = 30) throws -> URL {
         let sampleRate: UInt32 = 8_000
         let channelCount: UInt16 = 1
         let bitsPerSample: UInt16 = 16
-        let durationSeconds: UInt32 = 30
         let bytesPerSample = UInt32(bitsPerSample / 8)
         let dataByteCount = sampleRate * durationSeconds * UInt32(channelCount) * bytesPerSample
 

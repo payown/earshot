@@ -230,7 +230,9 @@ enum AppSettingIdentity {
 
 private enum PendingCloudIntent {
     static func intents(prefix: String, in context: ModelContext) throws -> [(token: String, feed: String)] {
-        try context.fetch(FetchDescriptor<AppSetting>()).compactMap {
+        try context.fetch(FetchDescriptor<AppSetting>(
+            predicate: #Predicate { $0.key.starts(with: prefix) }
+        )).compactMap {
             guard $0.key.hasPrefix(prefix) else { return nil }
             let token = String($0.key.dropFirst(prefix.count))
             guard UUID(uuidString: token) != nil else { return nil }

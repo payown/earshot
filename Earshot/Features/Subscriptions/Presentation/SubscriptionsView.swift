@@ -76,6 +76,7 @@ struct SubscriptionsView: View {
     @Binding var selectedPodcast: Podcast?
     @Binding var folderDestination: PodcastFolder?
     let isReady: Bool
+    let isActive: Bool
     @Environment(AppRuntime.self) private var runtime
     @Environment(\.modelContext) private var context
     @Environment(QuickActionStore.self) private var quickActions
@@ -222,8 +223,10 @@ struct SubscriptionsView: View {
             }
             .refreshable { await performRefresh(trigger: .manualPullToRefresh) }
             .safeAreaInset(edge: .top) {
-                LiveFeedRefreshInlineStatus()
-                    .accessibilityFocused($focusRefreshStatus)
+                if isActive {
+                    LiveFeedRefreshInlineStatus()
+                        .accessibilityFocused($focusRefreshStatus)
+                }
             }
             .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)

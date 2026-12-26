@@ -679,6 +679,18 @@ final class AdvancedPlaybackTests: XCTestCase {
                        "the mirror follows the newly loaded episode")
     }
 
+    func testLatePeriodicTickCannotRepublishAnUnloadedPosition() {
+        let context = TestStore.freshContext()
+        let player = PlayerService()
+        player.configure(context: context)
+        let episode = makeEpisode(context)
+        player.load(episode)
+        player.stopAndUnload()
+        player.deliverPlaybackTickForTesting(675)
+        XCTAssertNil(player.nowPlayingEpisodeID)
+        XCTAssertEqual(player.currentPositionSeconds, 0)
+    }
+
     func test_stopAndUnload_clearsNowPlayingEpisodeID() {
         // stopAndUnload backs the #574 pre-delete release path; clearing the
         // mirror here means no row shows "Now Playing" for a released episode.

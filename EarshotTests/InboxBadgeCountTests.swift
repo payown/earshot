@@ -32,6 +32,44 @@ final class InboxBadgeCountTests: XCTestCase {
         XCTAssertEqual(current.map(\.persistentModelID), Array(ids.dropFirst().dropLast()))
     }
 
+    func testResolutionSkipsDeletedSnapshotIDAndKeepsPendingLocalEdits() async throws {
+        let writer = TestStore.freshContext()
+        let show = podcast(writer, "Race")
+        let rows = (0...InboxLogic.displayBatchSize).map { episode(writer, String($0), podcast: show) }
+        try writer.save()
+        let ids = rows.map(\.persistentModelID)
+        let reader = ModelContext(writer.container)
+        reader.autosaveEnabled = false
+        let held = try XCTUnwrap(reader.model(for: ids[1]) as? Episode)
+        held.inboxDismissed = true
+        writer.delete(rows[0])
+        try writer.save()
+
+        let resolved = try await resolveInboxEpisodes(ids, in: reader)
+        XCTAssertEqual(resolved.map(\.persistentModelID), Array(ids.dropFirst()))
+        XCTAssertTrue(resolved.first === held)
+        XCTAssertTrue(held.inboxDismissed)
+        XCTAssertTrue(reader.hasChanges)
+        XCTAssertEqual(InboxRepository.currentEpisodes(resolved, in: reader).map(\.persistentModelID),
+                       Array(ids.dropFirst(2)))
+    }
+
+    func testWarmSnapshotReusesOnlyLiveRequestedRowsAndMergesNewIDsInOrder() async throws {
+        let context = TestStore.freshContext()
+        let show = podcast(context, "Warm")
+        let rows = (0..<5).map { episode(context, String($0), podcast: show) }
+        try context.save()
+        let ids = rows.map(\.persistentModelID)
+        let previous = try await resolveInboxEpisodes(Array(ids.prefix(4)), in: context)
+        context.delete(rows[0])
+        try context.save()
+        let next = try await resolveInboxEpisodes(
+            [ids[3], ids[4], ids[1]], in: context, reusing: previous
+        )
+        XCTAssertEqual(next.map(\.persistentModelID), [ids[3], ids[4], ids[1]])
+        XCTAssertTrue(next.first === rows[3])
+    }
+
     func testCancelledInboxResolutionCannotPublish() async throws {
         let context = TestStore.freshContext()
         let item = episode(context, "cancel", podcast: podcast(context, "Cancelled"))
