@@ -29,6 +29,31 @@ final class IdentityRepairServiceTests: XCTestCase {
         XCTAssertTrue(try ListeningPlacesPublicFeedApproval.approvedKeys(in: context).isEmpty)
     }
 
+    func testPendingIntentLookupIncludesUnsavedChangesAndRejectsUnrelatedKeys() throws {
+        let context = TestStore.freshContext()
+        let prefix = SettingsKey.pendingCloudUnfollowPrefix
+        let first = "00000000-0000-0000-0000-000000000001"
+        let second = "00000000-0000-0000-0000-000000000002"
+        for index in 0..<576 {
+            context.insert(AppSetting(key: "unrelated_\(index)", value: "off"))
+        }
+        let feed = "https://example.test/feed"
+        context.insert(AppSetting(key: prefix + second, value: feed))
+        context.insert(AppSetting(key: prefix + "invalid", value: feed))
+        context.insert(AppSetting(key: SettingsKey.pendingCloudFollowPrefix + first, value: feed))
+        try context.save()
+        context.insert(AppSetting(key: prefix + first, value: "HTTPS://EXAMPLE.TEST:443/feed#alias"))
+        let intents = try PendingCloudUnfollowIntent.intents(in: context)
+        XCTAssertEqual(intents.map(\.token), [first, second])
+        XCTAssertEqual(intents.map(\.feed), [feed, feed])
+        try PendingCloudUnfollowIntent.clear(feedURL: feed, matching: second, in: context)
+        XCTAssertEqual(try PendingCloudUnfollowIntent.intents(in: context).map(\.token), [first])
+        try context.save()
+        let fresh = ModelContext(context.container)
+        XCTAssertEqual(try PendingCloudFollowIntent.tokens(feedURL: feed, in: fresh), [first])
+        XCTAssertEqual(try PendingCloudUnfollowIntent.intents(in: fresh).map(\.token), [first])
+    }
+
     func testInboxCapNamespaceLookupStillMergesLegacyAliases() throws {
         let context = TestStore.freshContext()
         let prefix = SettingsKey.podcastInboxCapPrefix
