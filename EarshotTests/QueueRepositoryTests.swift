@@ -612,6 +612,32 @@ final class QueueRepositoryTests: XCTestCase {
         XCTAssertEqual(groups[1].episodes.map(\.title), ["Ep b1"])
     }
 
+    func testLargeGroupedQueueRetainsEveryPodcastIDAndEpisodeOrderAcrossContexts() throws {
+        let context = TestStore.freshContext()
+        let shows = (1...36).map { makePodcast(context, String(format: "Podcast %02d", $0)) }
+        // Interleave all 36 shows so a single run of consecutive rows cannot
+        // accidentally pass for correct grouping.
+        for position in 0..<835 {
+            let episode = makeEpisode(context, "row-\(position)", podcast: shows[position % shows.count])
+            episode.status = .inQueue
+            episode.inboxDismissed = true
+            context.insert(QueueItem(episode: episode, position: position))
+        }
+        try context.save()
+        let expectedIDs = shows.map { QueueGroup.Kind.podcast($0.persistentModelID) }
+        for reader in [context, ModelContext(context.container)] {
+            let repository = QueueRepository(context: reader)
+            let groups = repository.groupedQueue()
+            XCTAssertEqual(groups.map(\.id), expectedIDs)
+            XCTAssertEqual(groups.map(\.title), shows.map(\.title))
+            for (offset, group) in groups.enumerated() {
+                let expected = stride(from: offset, to: 835, by: shows.count).map { "row-\($0)" }
+                XCTAssertEqual(group.episodes.map(\.guid), expected)
+            }
+            XCTAssertEqual(repository.queue().map(\.guid), (0..<835).map { "row-\($0)" })
+        }
+    }
+
     func testSameTitleQueueHeadingsRetainDistinctPodcastIdentities() throws {
         let context = TestStore.freshContext()
         let shows = [
