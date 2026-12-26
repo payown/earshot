@@ -1,0 +1,59 @@
+
+extension EarshotUITests {
+    func testActive364() throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires VoiceOver service") }
+        for mode in ["changed", "304", "unchanged", "failures"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+                "-previewPagingTest", "-high", "-heldRefreshUITest", "-changedFeedsUITest", "-mode", mode]
+            app.launch()
+            let tabs = app.tabBars.buttons
+            let library = tabs["Library"]
+            XCTAssertTrue(library.waitForExistence(timeout: 150))
+            func inbox(_ visit: String) {
+                let t = ProcessInfo.processInfo.systemUptime
+                tabs["Inbox"].tap()
+                let first = app.buttons.matching(NSPredicate(format:
+                    "label CONTAINS 'Audio ' OR label CONTAINS 'Refresh arrival'")).firstMatch
+                XCTAssertTrue(first.waitForExistence(timeout: 20))
+                XCTAssertTrue(first.isHittable)
+                print("ROW364", mode, visit, t*1000, (ProcessInfo.processInfo.systemUptime-t)*1000)
+            }
+            inbox("first")
+            for phase in ["idle", "refresh"] {
+                library.tap()
+                let refresh = app.buttons["Refresh library"].firstMatch
+                XCTAssertTrue(refresh.waitForExistence(timeout: 20))
+                if phase == "refresh" {
+                    refresh.tap()
+                    XCTAssertTrue(app.buttons["Refreshing library"].firstMatch.waitForExistence(timeout: 12))
+                }
+                tabs["Settings"].tap()
+                XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15))
+                let vo = XCUIDevice.shared.voiceOverService
+                try vo.enable()
+                do {
+                    defer { try? vo.disable() }
+                    var names = [String]()
+                    for step in 0..<(phase == "idle" ? 14 : 72) {
+                        let forward = step < 5 || step.isMultiple(of: 2)
+                        let start = ProcessInfo.processInfo.systemUptime*1000
+                        let value = try (forward ? vo.moveForward() : vo.moveBackward()).utterance
+                        let elapsed = ProcessInfo.processInfo.systemUptime*1000-start
+                        XCTAssertFalse(value.isEmpty)
+                        if step < 5 { names.append(value) }
+                        let expected = names[step < 5 ? step : (forward ? 4 : 3)]
+                        let result = value == expected ? "ok" :
+                            (value.hasPrefix("Library refresh") ? "completion" : "different")
+                        print("FOCUS364", mode, phase, step, start, elapsed, result)
+                        Thread.sleep(forTimeInterval: 0.06)
+                    }
+                }
+                inbox(phase)
+            }
+            library.tap()
+            XCTAssertTrue(app.buttons["Refresh library"].firstMatch.waitForExistence(timeout: 100))
+            app.terminate()
+        }
+    }
+}
