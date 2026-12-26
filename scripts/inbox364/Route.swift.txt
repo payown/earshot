@@ -1,0 +1,55 @@
+
+extension EarshotUITests {
+    func testInbox364Matrix() throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires VoiceOver service") }
+        for mode in ["sync", "both", "feed", "idle"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+                "-previewPagingTest", "-high", "-heldRefreshUITest", "-changedFeedsUITest", "-mode", mode]
+            app.launch()
+            let tabs = app.tabBars.buttons
+            let library = tabs["Library"]
+            XCTAssertTrue(library.waitForExistence(timeout: 150))
+            let first = app.buttons.matching(NSPredicate(format:
+                "label CONTAINS 'Audio ' OR label CONTAINS 'Refresh arrival'")).firstMatch
+            tabs["Inbox"].tap()
+            XCTAssertTrue(first.waitForExistence(timeout: 25))
+            library.tap()
+            let refresh = app.buttons["Refresh library"].firstMatch
+            XCTAssertTrue(refresh.waitForExistence(timeout: 20))
+            if mode == "feed" || mode == "both" {
+                refresh.tap()
+                XCTAssertTrue(app.buttons["Refreshing library"].firstMatch.waitForExistence(timeout: 10))
+            }
+            tabs["Inbox"].tap()
+            XCTAssertTrue(first.waitForExistence(timeout: 20))
+            XCTAssertTrue(first.isHittable)
+            let vo = XCUIDevice.shared.voiceOverService
+            try vo.enable()
+            do {
+                defer { try? vo.disable() }
+                var heard = [String]()
+                for step in 0..<46 {
+                    let forward = heard.count < 5 || step.isMultiple(of: 2)
+                    let start = ProcessInfo.processInfo.systemUptime*1000
+                    let value = try (forward ? vo.moveForward() : vo.moveBackward()).utterance
+                    let ms = ProcessInfo.processInfo.systemUptime*1000-start
+                    let row = value.contains("Audio ") || value.contains("Refresh arrival")
+                    XCTAssertFalse(value.isEmpty)
+                    if row { heard.append(value) }
+                    print("MOVE364", mode, step, start, ms, row ? "row" :
+                        (value.hasPrefix("Library refresh") ? "completion" : "other"))
+                }
+                XCTAssertGreaterThanOrEqual(Set(heard).count, 5)
+            }
+            tabs["Settings"].tap()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 20))
+            library.tap()
+            XCTAssertTrue(refresh.waitForExistence(timeout: 90))
+            tabs["Inbox"].tap()
+            XCTAssertTrue(first.waitForExistence(timeout: 20))
+            XCTAssertTrue(first.isHittable)
+            app.terminate()
+        }
+    }
+}

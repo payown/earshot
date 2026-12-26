@@ -1,0 +1,65 @@
+
+extension Audit {
+    @MainActor static var pair: (ModelContainer, ModelContainer)?
+    @MainActor static var visits = 0
+
+    @MainActor static func seedProjection(_ writer: ModelContext, old: Date) {
+        let schema = Schema([CloudPodcastProjection.self, CloudEpisodeStateProjection.self,
+            CloudQueueItemProjection.self, CloudSettingProjection.self, CloudBookmarkProjection.self,
+            CloudListeningSessionProjection.self, CloudFolderProjection.self])
+        let config = ModelConfiguration("Projection", schema: schema,
+            url: URL.temporaryDirectory.appending(path: UUID().uuidString + ".store"), cloudKitDatabase: .none)
+        let cloud = try! ModelContainer(for: schema, configurations: config)
+        let c = ModelContext(cloud)
+        for i in 0..<288 {
+            let row = CloudPodcastProjection()
+            row.feedURL = "https://audit.invalid/\(i)"
+            row.title = String(format: "Show %03d", i)
+            row.createdAt = old
+            row.lastSeenPubDate = old
+            row.modifiedAt = old
+            row.sourceDeviceID = "fixture"
+            c.insert(row)
+            for j in 0..<2 {
+                let state = CloudEpisodeStateProjection()
+                state.feedURL = row.feedURL
+                state.episodeGUID = "\(i)-\(j)"
+                state.sourceDeviceID = "fixture"
+                state.positionSeconds = 12
+                state.positionUpdatedAt = old
+                state.modifiedAt = old
+                c.insert(state)
+            }
+            for j in 0..<4 {
+                let history = CloudListeningSessionProjection()
+                history.sessionID = "s-\(i)-\(j)"
+                history.feedURL = row.feedURL
+                history.episodeGUID = "\(i)-\(j)"
+                history.durationSeconds = 30
+                history.speed = 1
+                history.date = old.addingTimeInterval(Double(i*4+j))
+                history.modifiedAt = old.addingTimeInterval(Double((i*13+j)%83))
+                history.sourceDeviceID = "fixture"
+                c.insert(history)
+            }
+        }
+        for i in 0..<576 { writer.insert(AppSetting(key: "audit.unrelated.\(i)", value: "off")) }
+        try! writer.save()
+        try! c.save()
+        pair = (writer.container, cloud)
+    }
+
+    @MainActor static func enteredInbox() {
+        visits += 1
+        guard visits == 2, let pair else { return }
+        mark("trial")
+        guard ["sync", "both"].contains(CommandLine.arguments.last!) else { return }
+        Task.detached(priority: .utility) {
+            let worker = await CloudProjectionCoordinator.makeForTesting(
+                applicationContainer: pair.0, projectionContainer: pair.1, deviceID: "audit-local")
+            mark("syncStart")
+            do { try await worker.reconcile(); mark("syncEnd") }
+            catch { mark("syncError") }
+        }
+    }
+}
