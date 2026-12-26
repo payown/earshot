@@ -551,7 +551,7 @@ struct RootView: View {
     private func legacyTabs(_ tabSelection: Binding<RootTab>) -> some View {
         TabView(selection: tabSelection) {
             NavigationStack {
-                InboxScreen(isActive: currentTab == .inbox)
+                InboxFolderSource(isActive: currentTab == .inbox)
             }
             .modifier(TabChrome())
             .tabItem { Label("Inbox", systemImage: "tray") }
@@ -569,7 +569,8 @@ struct RootView: View {
             SubscriptionsView(
                 selectedPodcast: $selectedLibraryPodcast,
                 folderDestination: $libraryFolderDestination,
-                isReady: rootServicesActivated
+                isReady: rootServicesActivated,
+                isActive: currentTab == .library
             )
             .modifier(TabChrome())
             .tabItem { Label("Library", systemImage: "books.vertical") }
@@ -970,7 +971,10 @@ private struct PreviewRootTabs: View {
     private func tabContent(_ tab: PreviewTab) -> some View {
         switch tab {
         case .library:
-            SubscriptionsView(selectedPodcast: $selectedPodcast, folderDestination: $folder, isReady: isReady)
+            SubscriptionsView(
+                selectedPodcast: $selectedPodcast, folderDestination: $folder,
+                isReady: isReady, isActive: selected == .library
+            )
         case .navigate:
             NavigationStack {
                 List {
@@ -1022,7 +1026,8 @@ private struct PreviewRootTabs: View {
     @ViewBuilder
     private func screen(_ tab: PreviewTab) -> some View {
         switch tab {
-        case .inbox: InboxScreen(isActive: selected == .inbox || (selected == .navigate && detail == .inbox))
+        case .inbox:
+            InboxFolderSource(isActive: selected == .inbox || (selected == .navigate && detail == .inbox))
         case .queue: QueueScreen()
         case .downloads: DownloadsScreen()
         case .settings: SettingsScreen()
