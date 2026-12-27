@@ -1,0 +1,67 @@
+
+#if targetEnvironment(simulator) && DEBUG
+// Staged simulator app entry point only. Isolated stores, no services, no account.
+@main struct Storage367: App {
+    init() {
+        let args = CommandLine.arguments
+        precondition(args.contains("-synthetic367"))
+        let root = URL.documentsDirectory.appending(path: "storage367")
+        let files = root.appending(path: "Downloads")
+        let file = files.appending(path: "sample.mp3")
+        let seed = args.contains("-seed367")
+        if seed {
+            precondition(!FileManager.default.fileExists(atPath: root.path))
+            try! FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        }
+        let a = ModelConfiguration("FutureMirrored", schema: Schema(EarshotSchemaV14.mirroredModels),
+            url: root.appending(path: "a.store"), cloudKitDatabase: .none)
+        let b = ModelConfiguration("DeviceLocal", schema: Schema(EarshotSchemaV14.localModels),
+            url: root.appending(path: "b.store"), cloudKitDatabase: .none)
+        let container = try! ModelContainer(for: Schema(versionedSchema: EarshotSchemaV14.self), configurations: a,b)
+        let data = Data((0...255).map(UInt8.init))
+        if seed {
+            let writer = ModelContext(container)
+            for i in 0..<36 {
+                let show = Podcast(feedURL: "https://fixture.invalid/\(i)", title: "Podcast \(i)")
+                writer.insert(show)
+                for j in 0..<(i < 7 ? 24 : 23) {
+                    let n = i * 23 + min(i, 7) + j
+                    let e = Episode(guid: "\(n)", title: "Episode \(n)", audioURL: "https://fixture.invalid/\(n).mp3")
+                    e.podcast = show
+                    e.positionSeconds = 611 + n
+                    e.status = .inQueue
+                    writer.insert(e)
+                    writer.insert(QueueItem(episode: e, position: n))
+                    if n == 0 {
+                        writer.insert(LocalEpisodeState(podcastFeedURL: show.feedURL, episodeGUID: e.guid,
+                            downloadStatus: .downloaded, downloadPath: file.lastPathComponent))
+                        try! data.write(to: file, options: .withoutOverwriting)
+                    }
+                }
+            }
+            AppSettingsStore(context: writer).setQueueGrouping(.podcast)
+            try! writer.save()
+        }
+        let reader = ModelContext(container)
+        let queue = QueueRepository(context: reader)
+        let rows = queue.queue()
+        precondition(queue.groupedQueue().count == 36 && rows.count == 835)
+        precondition(AppSettingsStore(context: reader).queueGrouping() == .podcast)
+        for (index, e) in rows.enumerated() {
+            precondition(e.guid == String(index) && e.positionSeconds == 611 + index)
+        }
+        let local = try! reader.fetch(FetchDescriptor<LocalEpisodeState>())
+        precondition(local.count == 1 && local[0].downloadPath == file.lastPathComponent &&
+            local[0].downloadStatus == .downloaded && local[0].episodeGUID == rows[0].guid &&
+            local[0].podcastFeedURL == rows[0].podcast?.feedURL)
+        precondition(try! Data(contentsOf: file) == data)
+        let version = Bundle.main.infoDictionary!["CFBundleVersion"] as! String
+        let ids = rows.map { $0.persistentModelID }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        try! encoder.encode(ids).write(to: root.appending(path: version + ".json"), options: .withoutOverwriting)
+        print("STORAGE367 OK", version, rows.count)
+    }
+    var body: some Scene { WindowGroup { Text("Synthetic storage check") } }
+}
+#endif

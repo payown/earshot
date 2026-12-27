@@ -1,0 +1,86 @@
+
+extension EarshotSpeechTests {
+    func testTable25() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver service") }
+        try await headings366(25, layout: true)
+    }
+    func testTableTouch() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver service") }
+        try await headings366(4, touch: true, layout: true)
+    }
+    func testTableControls() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver service") }
+        for duplicate in [true, false] {
+            let success = try await verifyKeyboardControl366(second: true, duplicate: duplicate)
+            XCTAssertTrue(success)
+        }
+    }
+}
+
+extension EarshotSpeechTests {
+    func testTableKeys() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver service") }
+        for n in [15,25,30] { try await headings366(n, layout: true) }
+    }
+    func testTableSwipes() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver service") }
+        for n in [15,25,30] { try await headings366(n, touch: true, layout: true) }
+    }
+}
+
+extension EarshotUITests {
+    func testTableRefresh() throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver service") }
+        let app = XCUIApplication()
+        let vo = XCUIDevice.shared.voiceOverService
+        let initial = vo.isEnabled
+        defer {
+            if initial { try? vo.enable() } else { try? vo.disable() }
+            app.terminate()
+        }
+        if initial { try vo.disable() }
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+            "-previewPagingTest", "-high", "-largeQueue366", "-group367", "-heldRefreshUITest",
+            "-changedFeedsUITest", "-focusWindow", "-mode", "changed"]
+        app.launch()
+        let library = app.tabBars.buttons["Library"]
+        let queue = app.tabBars.buttons["Queue"]
+        let refresh = app.buttons["Refresh library"].firstMatch
+        let heading = app.staticTexts["Show 000, 3 episodes"].firstMatch
+        guard refresh.waitForExistence(timeout: 160) else { return XCTFail("No Library toolbar") }
+        func clock() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+        try vo.enable()
+        Thread.sleep(forTimeInterval: 2)
+        func activate(_ button: XCUIElement, check: XCUIElement) {
+            button.tap()
+            if !check.waitForExistence(timeout: 1) { button.doubleTap() }
+        }
+        for phase in ["idle", "active", "settled"] {
+            if phase == "active" {
+                activate(library, check: refresh)
+                XCTAssertTrue(refresh.waitForExistence(timeout: 8))
+                let running = app.buttons["Refreshing library"].firstMatch
+                activate(refresh, check: running)
+                guard running.waitForExistence(timeout: 6) else { return XCTFail("Refresh did not start") }
+            }
+            if phase != "settled" {
+                let start = clock()
+                activate(queue, check: heading)
+                guard heading.waitForExistence(timeout: 14) else { return XCTFail("Missing grouped queue") }
+                print("ENTER367", phase, start, clock() - start)
+                heading.tap()
+                Thread.sleep(forTimeInterval: 0.8)
+            }
+            print("HOLD367", phase, clock(), try vo.currentSpeech().utterance.prefix(72))
+            Thread.sleep(forTimeInterval: 2)
+            for i in 0..<(phase == "active" ? 64 : 16) {
+                let t = clock()
+                let text = try (i.isMultiple(of: 2) ? vo.moveForward() : vo.moveBackward()).utterance
+                print("STEP367", phase, i, t, clock()-t, text.prefix(66))
+                XCTAssertFalse(text.isEmpty)
+                Thread.sleep(forTimeInterval: 0.14)
+            }
+            if phase == "active" { Thread.sleep(forTimeInterval: 28) }
+        }
+    }
+}
