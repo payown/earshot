@@ -1,0 +1,30 @@
+name: ActivateProbe
+options: {deploymentTarget: {iOS: "18.0"}}
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTED_PLATFORMS: iphonesimulator
+targets:
+  ActivateProbe:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: local.activateprobe367
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  ActivateProbeUI:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UI]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: local.activateprobe367.ui
+      TEST_TARGET_NAME: ActivateProbe
+    dependencies: [{target: ActivateProbe}]
+schemes:
+  ActivateProbe:
+    build: {targets: {ActivateProbe: all}}
+    test: {targets: [ActivateProbeUI]}
