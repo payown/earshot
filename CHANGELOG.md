@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Standard builds now use the native headings from build 369 when browsing a grouped Queue with VoiceOver. Selection and editing keep their existing lists.
+
 ## [1.3.2 (369)] - TestFlight beta
 
 [TestFlight instructions](docs/testing/369-tester-notes.md) and [release evidence](docs/testing/release-369.md).

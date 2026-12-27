@@ -60,10 +60,8 @@ enum QueuePickedItem: Equatable {
 /// podcast or folder. Group headings move entire groups. Pick-up/drop actions
 /// support exact placement while preserving group membership.
 struct QueueScreen: View {
-    #if EARSHOT_GROUPED_TABLE_PREVIEW
     @Environment(\.accessibilityVoiceOverEnabled) private var useVoiceOver
     @State private var tableMove: GroupTableBridge.MoveFocus?
-    #endif
     @Environment(AppRuntime.self) private var runtime
     @Environment(\.modelContext) private var context
     @Environment(PlayerService.self) private var player
@@ -517,7 +515,6 @@ struct QueueScreen: View {
         moveMode: QueueMoveMode,
         folderGrouping: QueueFolderGrouping?
     ) -> some View {
-        #if EARSHOT_GROUPED_TABLE_PREVIEW
         if useVoiceOver && !selection.isSelecting && queueEditMode != .active,
            let presentation = GroupTableState(groups: groups, mode: moveMode, picked: pickedItem,
                detail: selectedDetailEpisode?.persistentModelID, order: quickActions.queueActions, size: dynamicTypeSize) {
@@ -534,9 +531,6 @@ struct QueueScreen: View {
         } else {
             swiftUIGroupList(groups: groups, moveMode: moveMode, folderGrouping: folderGrouping)
         }
-        #else
-        swiftUIGroupList(groups: groups, moveMode: moveMode, folderGrouping: folderGrouping)
-        #endif
     }
 
     private func swiftUIGroupList(groups: [QueueGroup], moveMode: QueueMoveMode,
@@ -670,9 +664,7 @@ struct QueueScreen: View {
     }
 
     private func refocusMovedGroup(_ kind: QueueGroup.Kind) {
-        #if EARSHOT_GROUPED_TABLE_PREVIEW
         if useVoiceOver { tableMove = .init(kind: kind) }
-        #endif
         focusedGroup = kind
     }
 

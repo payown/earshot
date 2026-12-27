@@ -1,4 +1,3 @@
-#if EARSHOT_GROUPED_TABLE_PREVIEW
 import XCTest
 import SwiftUI
 import SwiftData
@@ -133,4 +132,3 @@ import SwiftData
         XCTAssertEqual(repo.groupedQueueByFolder().groups.first?.kind, .unfiled)
     }
 }
-#endif

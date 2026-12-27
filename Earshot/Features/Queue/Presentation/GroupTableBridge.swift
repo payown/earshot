@@ -1,4 +1,3 @@
-#if EARSHOT_GROUPED_TABLE_PREVIEW
 import SwiftData
 import SwiftUI
 import UIKit
@@ -196,4 +195,3 @@ final class GroupTableController: UITableViewController {
         }
     }
 }
-#endif
