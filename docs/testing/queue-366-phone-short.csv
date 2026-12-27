@@ -1,0 +1,16 @@
+distance,direction,expected,returnedSpeech,callMs,matchedFocusMs,midY,object,focusSequence,lifecycle
+4,start,1,"Podcast 01, 24 episodes Heading Actions available",0.0,,190.2,2,Select episodes@-7946.8#1 / Podcast 01@-5033.0#2,+01
+4,next,2,"Podcast 02, 24 episodes Heading",5549.5,399.2,683.8,3,Podcast 02@399.2#3 / Podcast 02@435.5#3,-01 +02
+4,next,3,"Podcast 03, 24 episodes Heading",5685.6,554.1,683.8,4,Podcast 03@554.1#4,-02 +03
+4,next,4,"Podcast 04, 24 episodes Heading",5658.6,555.4,683.8,5,Podcast 04@555.4#5,-03 +04
+4,next,5,"Podcast 05, 24 episodes Heading",5624.9,550.7,683.8,6,Podcast 05@550.7#6,-04 +05
+4,back,4,Queue Heading,5612.3,1245.4,84.0,8,Podcast 05@827.5#7 / Queue@1245.4#8,-05 +04 -04 +03 -03 +02 -02 +01 -01 +05 -05 +04 -04 +03 -03 +02 -02 +01 -01 +05
+4,start,1,"Podcast 01, 1 episode Heading Actions available",0.0,,190.2,2,Select episodes@-7979.0#1 / Podcast 01@-5037.7#2,+05 +04 +03 +02 +01
+4,next,2,"Podcast 02, 1 episode Heading",5506.4,300.4,335.2,3,Podcast 02@300.4#3 / Podcast 02@315.1#3,
+4,next,3,"Podcast 03, 1 episode Heading",5518.9,312.6,479.8,4,Podcast 03@312.6#4 / Podcast 03@339.4#4,
+4,next,4,"Podcast 04, 1 episode Heading",5530.5,315.6,624.8,5,Podcast 04@315.6#5 / Podcast 04@332.5#5,
+4,next,5,"Podcast 05, 1 episode Heading",5541.2,319.5,769.5,6,Podcast 05@319.5#6 / Podcast 05@334.0#6,
+4,back,4,"Podcast 04, 1 episode Heading",5508.6,300.1,624.8,5,Podcast 04@300.1#5 / Podcast 04@315.0#5,
+4,back,3,"Podcast 03, 1 episode Heading",5519.4,302.4,479.8,4,Podcast 03@302.4#4 / Podcast 03@324.0#4,
+4,back,2,"Podcast 02, 1 episode Heading",5534.2,323.8,335.2,3,Podcast 02@323.8#3 / Podcast 02@349.7#3,
+4,back,1,"Podcast 01, 1 episode Heading",5509.4,299.4,190.2,2,Podcast 01@299.4#2 / Podcast 01@325.6#2,

@@ -1,0 +1,144 @@
+distance,direction,ordinal,heading,returnedSpeech,callMs,firstMatchedFocusMs,midY,object,group,lifecycle
+15,start,1,1,"Podcast 01, 1 episode Heading Actions available",0.0,,214.2,1,01,+07 +06 +05 +04 +03 +02 +01
+15,next,2,1,"Podcast 02, 1 episode Heading",553.8,289.6,359.8,2,02,
+15,next,3,1,"Podcast 03, 1 episode Heading",497.3,271.5,505.2,3,03,
+15,next,4,1,"Podcast 04, 1 episode Heading",501.3,288.3,650.8,4,04,
+15,next,5,1,"Podcast 05, 1 episode Heading",528.3,267.2,796.2,5,05,
+15,next,6,1,"Podcast 06, 1 episode Heading",514.0,268.7,941.8,6,06,
+15,next,7,1,"Podcast 07, 1 episode Heading",516.0,267.5,1087.2,7,07,
+15,next,8,1,"Podcast 08, 1 episode Heading",537.0,314.6,1082.2,8,08,+17 +16 +15 +14 +13 +12 +11 +10 +09 +08
+15,next,9,1,"Podcast 09, 1 episode Heading",686.9,390.6,1049.8,9,09,+18
+15,next,10,1,"Podcast 10, 1 episode Heading",598.2,338.9,1049.8,10,10,+19
+15,next,11,1,"Podcast 11, 1 episode Heading",585.0,378.9,1049.8,11,11,+20
+15,next,12,1,"Podcast 12, 1 episode Heading",666.6,359.1,1049.8,12,12,+21
+15,next,13,1,"Podcast 13, 1 episode Heading",664.7,371.4,1049.8,13,13,+22
+15,next,14,1,"Podcast 14, 1 episode Heading",676.3,370.8,1049.8,14,14,+23
+15,next,15,1,"Podcast 15, 1 episode Heading",688.0,376.6,1049.8,15,15,+24
+15,next,16,1,"Podcast 16, 1 episode Heading",570.1,378.4,1049.8,16,16,+25
+15,back,15,1,"Podcast 15, 1 episode Heading",654.2,387.9,904.2,15,15,
+15,back,14,1,"Podcast 14, 1 episode Heading",613.7,430.7,758.8,14,14,
+15,back,13,1,"Podcast 13, 1 episode Heading",557.4,379.9,613.2,13,13,
+15,back,12,1,"Podcast 12, 1 episode Heading",687.3,386.5,467.8,12,12,
+15,back,11,1,"Podcast 11, 1 episode Heading",678.9,376.9,322.2,11,11,
+15,back,10,1,"Podcast 10, 1 episode Heading",669.5,378.4,254.2,10,10,
+15,back,9,1,"Podcast 09, 1 episode Heading",693.9,376.2,254.2,9,09,-25
+15,back,8,1,"Podcast 08, 1 episode Heading",670.9,363.4,254.2,8,08,-24
+15,back,7,1,"Podcast 07, 1 episode Heading",557.6,360.6,254.2,7,07,-23
+15,back,6,1,"Podcast 06, 1 episode Heading",567.2,367.3,254.2,6,06,-22
+15,back,5,1,"Podcast 05, 1 episode Heading",654.2,351.0,254.2,5,05,-21
+15,back,4,1,"Podcast 04, 1 episode Heading",627.6,345.5,254.2,4,04,-20
+15,back,3,1,"Podcast 03, 1 episode Heading",617.2,325.9,254.2,3,03,-19
+15,back,2,1,"Podcast 02, 1 episode Heading",533.9,329.7,254.2,2,02,-18
+15,back,1,1,"Podcast 01, 1 episode Heading",533.6,333.5,214.2,1,01,-17
+25,start,1,1,"Podcast 01, 1 episode Heading Actions available",0.0,,214.2,1,01,+07 +06 +05 +04 +03 +02 +01
+25,next,2,1,"Podcast 02, 1 episode Heading",518.0,270.4,359.8,2,02,
+25,next,3,1,"Podcast 03, 1 episode Heading",515.4,262.2,505.2,3,03,
+25,next,4,1,"Podcast 04, 1 episode Heading",526.9,263.9,650.8,4,04,
+25,next,5,1,"Podcast 05, 1 episode Heading",491.9,260.2,796.2,5,05,
+25,next,6,1,"Podcast 06, 1 episode Heading",517.1,283.1,941.8,6,06,
+25,next,7,1,"Podcast 07, 1 episode Heading",544.7,288.7,1087.2,7,07,
+25,next,8,1,"Podcast 08, 1 episode Heading",539.9,312.7,1082.2,8,08,+17 +16 +15 +14 +13 +12 +11 +10 +09 +08
+25,next,9,1,"Podcast 09, 1 episode Heading",666.5,382.9,1049.8,9,09,+18
+25,next,10,1,"Podcast 10, 1 episode Heading",625.9,345.9,1049.8,10,10,+19
+25,next,11,1,"Podcast 11, 1 episode Heading",638.9,355.1,1049.8,11,11,+20
+25,next,12,1,"Podcast 12, 1 episode Heading",549.4,349.1,1049.8,12,12,+21
+25,next,13,1,"Podcast 13, 1 episode Heading",642.7,349.9,1049.8,13,13,+22
+25,next,14,1,"Podcast 14, 1 episode Heading",612.4,362.9,1049.8,14,14,+23
+25,next,15,1,"Podcast 15, 1 episode Heading",678.1,433.4,1049.8,15,15,+24
+25,next,16,1,"Podcast 16, 1 episode Heading",731.0,424.8,1049.8,16,16,+25
+25,next,17,1,"Podcast 17, 1 episode Heading",686.6,387.1,1049.8,17,17,-01 +26
+25,next,18,1,"Podcast 18, 1 episode Heading",695.2,392.4,1049.8,18,18,-02 +27
+25,next,19,1,"Podcast 19, 1 episode Heading",641.2,382.4,1049.8,19,19,-03 +28
+25,next,20,1,"Podcast 20, 1 episode Heading",753.2,443.2,1049.8,20,20,-04 +29
+25,next,21,1,"Podcast 21, 1 episode Heading",648.5,385.8,1049.8,21,21,-05 +30
+25,next,22,1,"Podcast 22, 1 episode Heading",758.1,446.9,1049.8,22,22,-06 +31
+25,next,23,1,"Podcast 23, 1 episode Heading",681.5,377.2,1049.8,23,23,-07 +32
+25,next,24,1,"Podcast 24, 1 episode Heading",635.4,386.2,1049.8,24,24,-08
+25,next,25,1,"Podcast 25, 1 episode Heading",746.9,451.0,1049.8,25,25,-09
+25,next,26,1,"Podcast 26, 1 episode Heading",690.6,389.7,1049.8,26,26,-10
+25,back,25,1,"Podcast 25, 1 episode Heading",705.8,390.4,904.2,25,25,
+25,back,24,1,"Podcast 24, 1 episode Heading",647.5,374.5,758.8,24,24,
+25,back,23,1,"Podcast 23, 1 episode Heading",750.5,445.2,613.2,23,23,
+25,back,22,1,"Podcast 22, 1 episode Heading",625.8,385.0,467.8,22,22,
+25,back,21,1,"Podcast 21, 1 episode Heading",740.6,433.4,322.2,21,21,
+25,back,20,1,"Podcast 20, 1 episode Heading",688.2,385.3,254.2,20,20,+10
+25,back,19,1,"Podcast 19, 1 episode Heading",683.3,384.1,254.2,19,19,+09
+25,back,18,1,"Podcast 18, 1 episode Heading",644.1,375.9,254.2,18,18,+08
+25,back,17,1,"Podcast 17, 1 episode Heading",748.1,435.8,254.2,17,17,+07
+25,back,16,1,"Podcast 16, 1 episode Heading",686.5,391.2,254.2,16,16,-32 +06
+25,back,15,1,"Podcast 15, 1 episode Heading",696.8,383.0,254.2,15,15,-31 +05
+25,back,14,1,"Podcast 14, 1 episode Heading",634.3,378.6,254.2,14,14,-30 +04
+25,back,13,1,"Podcast 13, 1 episode Heading",743.1,440.6,254.2,13,13,-29 +03
+25,back,12,1,"Podcast 12, 1 episode Heading",678.6,376.4,254.2,12,12,-28 +02
+25,back,11,1,"Podcast 11, 1 episode Heading",688.4,376.7,254.2,11,11,-27 +01
+25,back,10,1,"Podcast 10, 1 episode Heading",687.2,376.3,254.2,10,10,-26
+25,back,9,1,"Podcast 09, 1 episode Heading",669.7,371.3,254.2,9,09,-25
+25,back,8,1,"Podcast 08, 1 episode Heading",663.8,364.2,254.2,8,08,-24
+25,back,7,1,"Podcast 07, 1 episode Heading",651.5,349.2,254.2,27,07,-23
+25,back,6,1,"Podcast 06, 1 episode Heading",617.8,350.3,254.2,28,06,-22
+25,back,5,1,"Podcast 05, 1 episode Heading",685.2,388.4,254.2,29,05,-21
+25,back,4,1,"Podcast 04, 1 episode Heading",625.9,326.8,254.2,30,04,-20
+25,back,3,1,"Podcast 03, 1 episode Heading",601.1,323.6,254.2,31,03,-19
+25,back,2,1,"Podcast 02, 1 episode Heading",619.6,332.4,254.2,32,02,-18
+25,back,1,1,"Podcast 01, 1 episode Heading",608.9,315.3,214.2,33,01,-17
+30,start,1,1,"Podcast 01, 1 episode Heading Actions available",0.0,,214.2,1,01,+07 +06 +05 +04 +03 +02 +01
+30,next,2,1,"Podcast 02, 1 episode Heading",532.8,270.6,359.8,2,02,
+30,next,3,1,"Podcast 03, 1 episode Heading",517.3,272.4,505.2,3,03,
+30,next,4,1,"Podcast 04, 1 episode Heading",470.3,265.7,650.8,4,04,
+30,next,5,1,"Podcast 05, 1 episode Heading",528.7,262.6,796.2,5,05,
+30,next,6,1,"Podcast 06, 1 episode Heading",501.3,264.2,941.8,6,06,
+30,next,7,1,"Podcast 07, 1 episode Heading",536.1,271.5,1087.2,7,07,
+30,next,8,1,"Podcast 08, 1 episode Heading",539.6,318.7,1082.2,8,08,+17 +16 +15 +14 +13 +12 +11 +10 +09 +08
+30,next,9,1,"Podcast 09, 1 episode Heading",670.5,382.5,1049.8,9,09,+18
+30,next,10,1,"Podcast 10, 1 episode Heading",626.1,339.3,1049.8,10,10,+19
+30,next,11,1,"Podcast 11, 1 episode Heading",600.4,338.0,1049.8,11,11,+20
+30,next,12,1,"Podcast 12, 1 episode Heading",695.2,397.0,1049.8,12,12,+21
+30,next,13,1,"Podcast 13, 1 episode Heading",654.5,352.8,1049.8,13,13,+22
+30,next,14,1,"Podcast 14, 1 episode Heading",667.6,361.6,1049.8,14,14,+23
+30,next,15,1,"Podcast 15, 1 episode Heading",561.3,375.4,1049.8,15,15,+24
+30,next,16,1,"Podcast 16, 1 episode Heading",567.1,374.2,1049.8,16,16,+25
+30,next,17,1,"Podcast 17, 1 episode Heading",653.2,393.9,1049.8,17,17,-01 +26
+30,next,18,1,"Podcast 18, 1 episode Heading",761.2,456.7,1049.8,18,18,-02 +27
+30,next,19,1,"Podcast 19, 1 episode Heading",716.8,409.6,1049.8,19,19,-03 +28
+30,next,20,1,"Podcast 20, 1 episode Heading",762.0,463.9,1049.8,20,20,-04 +29
+30,next,21,1,"Podcast 21, 1 episode Heading",707.2,384.0,1049.8,21,21,-05 +30
+30,next,22,1,"Podcast 22, 1 episode Heading",684.2,389.9,1049.8,22,22,-06 +31
+30,next,23,1,"Podcast 23, 1 episode Heading",581.3,384.0,1049.8,23,23,-07 +32
+30,next,24,1,"Podcast 24, 1 episode Heading",701.5,385.8,1049.8,24,24,-08
+30,next,25,1,"Podcast 25, 1 episode Heading",690.9,391.0,1049.8,25,25,-09
+30,next,26,1,"Podcast 26, 1 episode Heading",573.8,381.7,1049.8,26,26,-10
+30,next,27,1,"Podcast 27, 1 episode Heading",700.4,386.8,1049.8,27,27,-11
+30,next,28,1,"Podcast 28, 1 episode Heading",701.1,388.7,1049.8,28,28,-12
+30,next,29,1,"Podcast 29, 1 episode Heading",654.0,385.9,1049.8,29,29,-13
+30,next,30,1,"Podcast 30, 1 episode Heading",644.0,444.6,1049.8,30,30,-14
+30,next,31,1,"Podcast 31, 1 episode Heading",694.0,386.2,1049.8,31,31,-15
+30,back,30,1,"Podcast 30, 1 episode Heading",708.7,379.4,904.2,30,30,
+30,back,29,1,"Podcast 29, 1 episode Heading",636.7,374.2,758.8,29,29,
+30,back,28,1,"Podcast 28, 1 episode Heading",744.5,425.5,613.2,28,28,
+30,back,27,1,"Podcast 27, 1 episode Heading",679.5,375.9,467.8,27,27,
+30,back,26,1,"Podcast 26, 1 episode Heading",569.9,377.6,322.2,26,26,
+30,back,25,1,"Podcast 25, 1 episode Heading",694.5,378.8,254.2,25,25,+15
+30,back,24,1,"Podcast 24, 1 episode Heading",689.4,369.8,254.2,24,24,+14
+30,back,23,1,"Podcast 23, 1 episode Heading",568.3,374.5,254.2,23,23,+13
+30,back,22,1,"Podcast 22, 1 episode Heading",674.0,387.6,254.2,22,22,+12
+30,back,21,1,"Podcast 21, 1 episode Heading",690.9,377.5,254.2,21,21,+11
+30,back,20,1,"Podcast 20, 1 episode Heading",671.8,378.3,254.2,20,20,+10
+30,back,19,1,"Podcast 19, 1 episode Heading",679.6,376.8,254.2,19,19,+09
+30,back,18,1,"Podcast 18, 1 episode Heading",566.6,369.6,254.2,18,18,+08
+30,back,17,1,"Podcast 17, 1 episode Heading",682.0,372.5,254.2,17,17,+07
+30,back,16,1,"Podcast 16, 1 episode Heading",693.6,382.1,254.2,16,16,-32 +06
+30,back,15,1,"Podcast 15, 1 episode Heading",689.4,382.0,254.2,15,15,-31 +05
+30,back,14,1,"Podcast 14, 1 episode Heading",686.5,382.5,254.2,14,14,-30 +04
+30,back,13,1,"Podcast 13, 1 episode Heading",687.8,389.0,254.2,13,13,-29 +03
+30,back,12,1,"Podcast 12, 1 episode Heading",691.1,384.7,254.2,12,12,-28 +02
+30,back,11,1,"Podcast 11, 1 episode Heading",584.1,385.3,254.2,11,11,-27 +01
+30,back,10,1,"Podcast 10, 1 episode Heading",616.1,383.4,254.2,10,10,-26
+30,back,9,1,"Podcast 09, 1 episode Heading",722.2,425.3,254.2,9,09,-25
+30,back,8,1,"Podcast 08, 1 episode Heading",676.7,365.7,254.2,8,08,-24
+30,back,7,1,"Podcast 07, 1 episode Heading",648.2,352.0,254.2,32,07,-23
+30,back,6,1,"Podcast 06, 1 episode Heading",552.9,354.5,254.2,33,06,-22
+30,back,5,1,"Podcast 05, 1 episode Heading",603.3,343.9,254.2,34,05,-21
+30,back,4,1,"Podcast 04, 1 episode Heading",662.2,374.6,254.2,35,04,-20
+30,back,3,1,"Podcast 03, 1 episode Heading",536.0,335.8,254.2,36,03,-19
+30,back,2,1,"Podcast 02, 1 episode Heading",567.8,323.7,254.2,37,02,-18
+30,back,1,1,"Podcast 01, 1 episode Heading",638.4,351.7,214.2,38,01,-17

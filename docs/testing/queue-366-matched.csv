@@ -1,0 +1,55 @@
+distance,direction,expected,returnedSpeech,callMs,matchedFocusMs,midY,object,focusSequence,lifecycle,driver,startDeltaMs,realizedFrames
+25,start,1,"Podcast 01, 24 episodes Heading Actions available",0.0,,190.2,2,Select episodes@-8008.2#1 / Podcast 01@-5041.8#2,+01,keyboard,,01@180.0..200.3
+25,next,2,"Podcast 02, 24 episodes Heading",440.0,310.3,683.8,3,Podcast 02@310.3#3 / Podcast 02@349.8#3,-01 +02,keyboard,,02@673.7..694.0
+25,next,3,"Podcast 03, 24 episodes Heading",607.1,491.3,683.8,4,Podcast 03@491.3#4,-02 +03,keyboard,6553.6,03@673.7..694.0
+25,next,4,"Podcast 04, 24 episodes Heading",612.1,550.8,683.8,5,Podcast 04@550.8#5,-03 +04,keyboard,6597.6,04@673.7..694.0
+25,next,5,"Podcast 05, 24 episodes Heading",542.8,463.7,683.8,6,Podcast 05@463.7#6,-04 +05,keyboard,6537.8,05@673.7..694.0
+25,next,6,"Podcast 06, 24 episodes Heading",540.7,474.6,683.8,7,Podcast 06@474.6#7,-05 +06,keyboard,6502.2,06@673.7..694.0
+25,next,7,"Podcast 07, 24 episodes Heading",530.5,450.6,683.8,8,Podcast 07@450.6#8,-06 +07,keyboard,6559.7,07@673.7..694.0
+25,next,8,"Podcast 08, 23 episodes Heading",553.6,477.1,683.8,9,Podcast 08@477.1#9,-07 +08,keyboard,6503.1,08@673.7..694.0
+25,next,9,"Podcast 09, 23 episodes Heading",555.2,482.4,683.8,10,Podcast 09@482.4#10,-08 +09,keyboard,6521.8,09@673.7..694.0
+25,next,10,"Podcast 10, 23 episodes Heading",556.2,493.6,683.8,11,Podcast 10@493.6#11,-09 +10,keyboard,6567.2,10@673.7..694.0
+25,next,11,"Podcast 11, 23 episodes Heading",574.8,514.7,683.8,12,Podcast 11@514.7#12,-10 +11,keyboard,6533.8,11@673.7..694.0
+25,next,12,"Podcast 12, 23 episodes Heading",543.9,477.4,684.2,13,Podcast 12@477.4#13,-11 +12,keyboard,6577.8,12@674.0..694.3
+25,next,13,"Podcast 13, 23 episodes Heading",541.4,475.0,683.8,14,Podcast 13@475.0#14,-12 +13,keyboard,6586.6,13@673.7..694.0
+25,next,14,"Podcast 14, 23 episodes Heading",566.2,492.9,683.8,15,Podcast 14@492.9#15,-13 +14,keyboard,6574.7,14@673.7..694.0
+25,next,15,"Podcast 15, 23 episodes Heading",528.2,446.7,683.8,16,Podcast 15@446.7#16,-14 +15,keyboard,6540.0,15@673.7..694.0
+25,next,16,"Podcast 16, 23 episodes Heading",537.5,461.1,683.8,17,Podcast 16@461.1#17,-15 +16,keyboard,6541.4,16@673.7..694.0
+25,next,17,"Podcast 17, 23 episodes Heading",544.2,454.5,683.8,18,Podcast 17@454.5#18,-16 +17,keyboard,6570.9,17@673.7..694.0
+25,next,18,"Podcast 18, 23 episodes Heading",523.6,441.1,683.8,19,Podcast 18@441.1#19,-17 +18,keyboard,6605.7,18@673.7..694.0
+25,next,19,"Podcast 19, 23 episodes Heading",557.8,471.0,683.8,17,Podcast 19@471.0#17,-18 +19,keyboard,6524.8,19@673.7..694.0
+25,next,20,"Podcast 20, 23 episodes Heading",547.6,467.3,683.8,20,Podcast 20@467.3#20,-19 +20,keyboard,6565.2,20@673.7..694.0
+25,next,21,"Podcast 21, 23 episodes Heading",545.5,476.8,683.8,21,Podcast 21@476.8#21,-20 +21,keyboard,6589.9,21@673.7..694.0
+25,next,22,"Podcast 22, 23 episodes Heading",526.0,445.2,683.8,22,Podcast 22@445.2#22,-21 +22,keyboard,6530.6,22@673.7..694.0
+25,next,23,"Podcast 23, 23 episodes Heading",527.4,448.4,683.8,23,Podcast 23@448.4#23,-22 +23,keyboard,6549.7,23@673.7..694.0
+25,next,24,"Podcast 24, 23 episodes Heading",554.4,488.5,683.8,24,Podcast 24@488.5#24,-23 +24,keyboard,6548.9,24@673.7..694.0
+25,next,25,"Podcast 25, 23 episodes Heading",555.9,479.6,683.8,25,Podcast 25@479.6#25,-24 +25,keyboard,6554.3,25@673.7..694.0
+25,next,26,"Podcast 26, 23 episodes Heading",535.4,450.8,683.8,26,Podcast 26@450.8#26,-25 +26,keyboard,6501.1,26@673.7..694.0
+25,back,25,Queue Heading,4025.1,3978.9,84.0,28,Podcast 26@2330.2#27 / Queue@3978.9#28,-26 +25 -25 +24 -24 +23 -23 +22 -22 +21 -21 +20 -20 +19 -19 +18 -18 +17 -17 +16 -16 +15 -15 +14 -14 +13 -13 +12 -12 +11 -11 +10 -10 +09 -09 +08 -08 +07 -07 +06 -06 +05 -05 +04 -04 +03 -03 +02 -02 +01 -01 +26 -26 +25 -25 +24 -24 +23 -23 +22 -22 +21 -21 +20 -20 +19 -19 +18 -18 +17 -17 +16 -16 +15 -15 +14 -14 +13 -13 +12 -12 +11 -11 +10 -10 +09 -09 +08 -08 +07 -07 +06 -06 +05 -05 +04 -04 +03 -03 +02 -02 +01 -01 +26,keyboard,8543.7,26@673.7..694.0
+25,start,1,"Podcast 01, 24 episodes Heading Actions available",0.0,,190.2,2,Select episodes@-7996.5#1 / Podcast 01@-5038.7#2,+01,touch,,01@180.0..200.3
+25,next,2,"Podcast 02, 24 episodes Heading",5523.5,406.1,683.8,3,Podcast 02@406.1#3 / Podcast 02@451.1#3,-01 +02,touch,,02@673.7..694.0
+25,next,3,"Podcast 03, 24 episodes Heading",5673.3,557.5,683.8,4,Podcast 03@557.5#4,-02 +03,touch,6510.3,03@673.7..694.0
+25,next,4,"Podcast 04, 24 episodes Heading",5695.9,628.3,683.8,5,Podcast 04@628.3#5,-03 +04,touch,6501.1,04@673.7..694.0
+25,next,5,"Podcast 05, 24 episodes Heading",5611.9,532.8,683.8,6,Podcast 05@532.8#6,-04 +05,touch,6512.2,05@673.7..694.0
+25,next,6,"Podcast 06, 24 episodes Heading",5658.5,561.7,683.8,7,Podcast 06@561.7#7,-05 +06,touch,6508.0,06@673.7..694.0
+25,next,7,"Podcast 07, 24 episodes Heading",5664.9,585.1,683.8,8,Podcast 07@585.1#8,-06 +07,touch,6517.6,07@673.7..694.0
+25,next,8,"Podcast 08, 23 episodes Heading",5617.7,544.8,683.8,9,Podcast 08@544.8#9,-07 +08,touch,6500.5,08@673.7..694.0
+25,next,9,"Podcast 09, 23 episodes Heading",5618.2,548.0,683.8,10,Podcast 09@548.0#10,-08 +09,touch,6519.3,09@673.7..694.0
+25,next,10,"Podcast 10, 23 episodes Heading",5616.8,552.4,683.8,11,Podcast 10@552.4#11,-09 +10,touch,6500.3,10@673.7..694.0
+25,next,11,"Podcast 11, 23 episodes Heading",5620.5,527.9,683.8,12,Podcast 11@527.9#12,-10 +11,touch,6503.0,11@673.7..694.0
+25,next,12,"Podcast 12, 23 episodes Heading",5651.5,565.5,684.2,13,Podcast 12@565.5#13,-11 +12,touch,6506.1,12@674.0..694.3
+25,next,13,"Podcast 13, 23 episodes Heading",5609.5,512.8,683.8,14,Podcast 13@512.8#14,-12 +13,touch,6507.6,13@673.7..694.0
+25,next,14,"Podcast 14, 23 episodes Heading",5605.1,538.6,683.8,15,Podcast 14@538.6#15,-13 +14,touch,6506.9,14@673.7..694.0
+25,next,15,"Podcast 15, 23 episodes Heading",5640.5,567.0,683.8,16,Podcast 15@567.0#16,-14 +15,touch,6515.0,15@673.7..694.0
+25,next,16,"Podcast 16, 23 episodes Heading",5618.8,560.2,683.8,17,Podcast 16@560.2#17,-15 +16,touch,6501.2,16@673.7..694.0
+25,next,17,"Podcast 17, 23 episodes Heading",5626.2,553.3,683.8,18,Podcast 17@553.3#18,-16 +17,touch,6503.0,17@673.7..694.0
+25,next,18,"Podcast 18, 23 episodes Heading",5652.5,562.9,683.8,19,Podcast 18@562.9#19,-17 +18,touch,6508.4,18@673.7..694.0
+25,next,19,"Podcast 19, 23 episodes Heading",5618.3,527.8,683.8,20,Podcast 19@527.8#20,-18 +19,touch,6514.9,19@673.7..694.0
+25,next,20,"Podcast 20, 23 episodes Heading",5615.0,580.2,683.8,21,Podcast 20@580.2#21,-19 +20,touch,6516.4,20@673.7..694.0
+25,next,21,"Podcast 21, 23 episodes Heading",5624.9,549.1,683.8,22,Podcast 21@549.1#22,-20 +21,touch,6518.7,21@673.7..694.0
+25,next,22,"Podcast 22, 23 episodes Heading",5606.9,513.2,683.8,23,Podcast 22@513.2#23,-21 +22,touch,6506.3,22@673.7..694.0
+25,next,23,"Podcast 23, 23 episodes Heading",5628.2,526.3,683.8,24,Podcast 23@526.3#24,-22 +23,touch,6500.5,23@673.7..694.0
+25,next,24,"Podcast 24, 23 episodes Heading",5621.6,519.7,683.8,25,Podcast 24@519.7#25,-23 +24,touch,6506.3,24@673.7..694.0
+25,next,25,"Podcast 25, 23 episodes Heading",5630.5,549.1,683.8,26,Podcast 25@549.1#26,-24 +25,touch,6504.1,25@673.7..694.0
+25,next,26,"Podcast 26, 23 episodes Heading",5635.4,550.9,683.8,27,Podcast 26@550.9#27,-25 +26,touch,6513.2,26@673.7..694.0
+25,back,25,Queue Heading,5628.2,3993.3,84.0,29,Podcast 26@2284.0#28 / Queue@3993.3#29,-26 +25 -25 +24 -24 +23 -23 +22 -22 +21 -21 +20 -20 +19 -19 +18 -18 +17 -17 +16 -16 +15 -15 +14 -14 +13 -13 +12 -12 +11 -11 +10 -10 +09 -09 +08 -08 +07 -07 +06 -06 +05 -05 +04 -04 +03 -03 +02 -02 +01 -01 +26 -26 +25 -25 +24 -24 +23 -23 +22 -22 +21 -21 +20 -20 +19 -19 +18 -18 +17 -17 +16 -16 +15 -15 +14 -14 +13 -13 +12 -12 +11 -11 +10 -10 +09 -09 +08 -08 +07 -07 +06 -06 +05 -05 +04 -04 +03 -03 +02 -02 +01 -01 +26,touch,8512.5,26@673.7..694.0
