@@ -1,0 +1,19 @@
+distance,direction,expected,returnedSpeech,callMs,matchedFocusMs,midY,object,focusSequence,lifecycle
+4,start,1,"Podcast 01, 24 episodes Heading Actions available",0.0,,214.2,2,Select episodes@-8066.2#1 / Podcast 01@-5031.8#2,+01
+4,next,2,"Podcast 02, 24 episodes Heading",5562.1,458.9,1082.2,3,Podcast 02@458.9#3 / Podcast 02@508.0#3,+02
+4,next,3,"Podcast 03, 24 episodes Heading",5744.0,634.6,1082.2,4,Podcast 03@634.6#4 / Podcast 03@671.8#4,-01 +03
+4,next,4,"Podcast 04, 24 episodes Heading",5734.1,664.7,1082.2,5,Podcast 04@664.7#5 / Podcast 04@710.8#5,-02 +04
+4,next,5,"Podcast 05, 24 episodes Heading",5710.5,657.4,1082.2,6,Podcast 05@657.4#6 / Podcast 05@710.9#6,-03 +05
+4,back,4,"Podcast 04, 24 episodes Heading",5667.3,461.8,254.2,5,Podcast 04@461.8#5 / Podcast 04@498.9#5,
+4,back,3,"Podcast 03, 24 episodes Heading",5671.5,496.4,254.2,7,Podcast 03@496.4#7 / Podcast 03@562.5#7,-05 +03
+4,back,2,"Podcast 02, 24 episodes Heading",5675.0,601.2,254.2,8,Podcast 02@601.2#8 / Podcast 02@674.1#8,-04 +02
+4,back,1,"Podcast 01, 24 episodes Heading",5683.6,545.4,214.2,9,Podcast 01@545.4#9 / Podcast 01@608.4#9,-03 +01
+4,start,1,"Podcast 01, 1 episode Heading Actions available",0.0,,214.2,2,Select episodes@-7965.4#1 / Podcast 01@-5049.1#2,+07 +06 +05 +04 +03 +02 +01
+4,next,2,"Podcast 02, 1 episode Heading",5546.9,347.6,359.8,3,Podcast 02@347.6#3 / Podcast 02@373.7#3,
+4,next,3,"Podcast 03, 1 episode Heading",5560.9,353.2,505.2,4,Podcast 03@353.2#4 / Podcast 03@378.1#4,
+4,next,4,"Podcast 04, 1 episode Heading",5570.2,362.3,650.8,5,Podcast 04@362.3#5 / Podcast 04@388.1#5,
+4,next,5,"Podcast 05, 1 episode Heading",5563.4,367.0,796.2,6,Podcast 05@367.0#6 / Podcast 05@392.5#6,
+4,back,4,"Podcast 04, 1 episode Heading",5567.0,363.1,650.8,5,Podcast 04@363.1#5 / Podcast 04@379.8#5,
+4,back,3,"Podcast 03, 1 episode Heading",5555.8,350.4,505.2,4,Podcast 03@350.4#4 / Podcast 03@367.2#4,
+4,back,2,"Podcast 02, 1 episode Heading",5569.7,364.5,359.8,3,Podcast 02@364.5#3 / Podcast 02@390.8#3,
+4,back,1,"Podcast 01, 1 episode Heading",5560.1,364.4,214.2,2,Podcast 01@364.4#2 / Podcast 01@378.0#2,
