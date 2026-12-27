@@ -1,0 +1,147 @@
+
+extension EarshotUITests {
+    func testRefresh366Inbox() throws { try compare366("Inbox") }
+    func testRefresh366Library() throws { try compare366("Library") }
+    func testRefresh366Settings() throws { try compare366("Settings") }
+
+    func testRows366Inbox() throws { try compare366("Inbox", rows: true) }
+    func testAuto366Inbox() throws { try compare366("Inbox", rows: true, auto: true) }
+    func testAuto366Library() throws { try compare366("Library", rows: true, auto: true) }
+    func testAuto366Settings() throws { try compare366("Settings", rows: true, auto: true) }
+
+    private func compare366(_ screen: String, rows: Bool = false, auto: Bool = false) throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver service requires iOS 27") }
+        let tag = auto ? "Auto" + screen : (rows ? "Rows" + screen : screen)
+        let app = XCUIApplication()
+        let vo = XCUIDevice.shared.voiceOverService
+        let initial = vo.isEnabled
+        defer {
+            if initial { try? vo.enable() } else { try? vo.disable() }
+            app.terminate()
+        }
+        if initial { try vo.disable() }
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+            "-previewPagingTest", "-high", "-heldRefreshUITest", "-changedFeedsUITest", "-mode", "changed"]
+        if rows { app.launchArguments.insert("-largeQueue366", at: 0) }
+        if auto { app.launchArguments.insert("-auto366", at: 0) }
+        app.launch()
+        let tabs = app.tabBars.buttons
+        let library = tabs["Library"]
+        let refresh = app.buttons["Refresh library"].firstMatch
+        let first = app.buttons.matching(NSPredicate(format:
+            "label CONTAINS 'Audio ' OR label CONTAINS 'Refresh arrival'")).firstMatch
+        func clock() -> Double { ProcessInfo.processInfo.systemUptime*1000 }
+        guard library.waitForExistence(timeout: 150) else { return XCTFail("No tabs") }
+        let cold = clock()
+        tabs["Inbox"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        XCTAssertTrue(first.isHittable)
+        print("COLD366", tag, cold, clock()-cold)
+        for phase in ["idle", "active", "settled"] {
+            if phase != "active" || screen != "Library" { library.tap() }
+            guard refresh.waitForExistence(timeout: 100) else { return XCTFail("Refresh not ready") }
+            let start = clock()
+            if phase == "active" {
+                refresh.tap()
+                XCTAssertTrue(app.buttons["Refreshing library"].firstMatch.waitForExistence(timeout: 12))
+            }
+            if screen != "Library" { tabs[screen].tap() }
+            if screen == "Inbox" { XCTAssertTrue(first.waitForExistence(timeout: 20)) }
+            if screen == "Settings" { XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15)) }
+            print("NAV366", tag, phase, start, clock()-start)
+            try vo.enable()
+            defer { try? vo.disable() }
+            if rows && screen == "Inbox" {
+                var found = 0
+                for _ in 0..<16 {
+                    let value = try vo.moveForward().utterance
+                    print("SEEK366", phase, value.prefix(40))
+                    if value.hasPrefix("Audio ") || value.hasPrefix("Refresh arrival") { found += 1 }
+                    if found == 2 { break }
+                }
+                guard found == 2 else { return XCTFail("Missing episode pair") }
+            }
+            for step in 0..<(phase == "active" ? 72 : 18) {
+                let forward = (!(rows && screen == "Inbox") && step < 6) || !step.isMultiple(of: 2)
+                let t = clock()
+                let value = try (forward ? vo.moveForward() : vo.moveBackward()).utterance
+                let elapsed = clock()-t
+                print("MOVE366", tag, phase, step, t, elapsed, value.replacingOccurrences(of: "\n", with: " "))
+                XCTAssertFalse(value.isEmpty)
+                Thread.sleep(forTimeInterval: 0.06)
+            }
+        }
+    }
+}
+
+extension EarshotUITests {
+    func testContinuous366Auto() throws { try continuous366(auto: true) }
+    func testContinuous366Rows() throws { try continuous366(auto: false) }
+
+    private func continuous366(auto: Bool) throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
+        let vo = XCUIDevice.shared.voiceOverService
+        let initial = vo.isEnabled
+        let app = XCUIApplication()
+        defer {
+            if initial { try? vo.enable() } else { try? vo.disable() }
+            app.terminate()
+        }
+        if initial { try vo.disable() }
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+            "-previewPagingTest", "-high", "-largeQueue366", "-heldRefreshUITest", "-changedFeedsUITest",
+            "-mode", "changed"]
+        if auto { app.launchArguments.insert("-auto366", at: 0) }
+        app.launch()
+        let refresh = app.buttons["Refresh library"].firstMatch
+        guard refresh.waitForExistence(timeout: 150) else { return XCTFail("No Library toolbar") }
+        try vo.enable()
+        func waitForSpeech(_ prefix: String) throws -> String {
+            let until = ProcessInfo.processInfo.systemUptime + 8
+            repeat {
+                if let label = try? vo.currentSpeech().utterance, !label.isEmpty, label.hasPrefix(prefix) {
+                    return label
+                }
+                Thread.sleep(forTimeInterval: 0.1)
+            } while ProcessInfo.processInfo.systemUptime < until
+            throw NSError(domain: "Missing simulator focus " + prefix, code: 366)
+        }
+        _ = try waitForSpeech("")
+        refresh.tap()
+        let running = app.buttons["Refreshing library"].firstMatch
+        if !running.waitForExistence(timeout: 2) && refresh.exists { refresh.doubleTap() }
+        guard running.waitForExistence(timeout: 5) else { return XCTFail("Check did not start") }
+        let inbox = app.tabBars.buttons["Inbox"]
+        inbox.tap()
+        if !inbox.isSelected { inbox.doubleTap() }
+        let rows = app.buttons.matching(NSPredicate(format:
+            "label BEGINSWITH 'Audio ' OR label BEGINSWITH 'Refresh arrival'"))
+        guard inbox.isSelected, rows.firstMatch.waitForExistence(timeout: 12) else { return XCTFail("Missing Inbox") }
+        for i in 0..<3 {
+            let row = rows.element(boundBy: i)
+            print("FRAME366", auto, i, row.label.prefix(32), row.frame, row.isHittable)
+        }
+        let status = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Refreshing podcasts.'")).firstMatch
+        let heading = app.staticTexts.matching(NSPredicate(format:
+            "label BEGINSWITH 'Inbox,' AND label ENDSWITH ' episodes'")).firstMatch
+        guard heading.waitForExistence(timeout: 3) else { return XCTFail("Missing Inbox heading") }
+        heading.tap()
+        print("START366", auto, status.exists, try waitForSpeech("Inbox,").prefix(48))
+        XCTAssertTrue(status.exists)
+        var targets = [String]()
+        for i in 0..<16 {
+            let t = ProcessInfo.processInfo.systemUptime*1000
+            let value = try vo.moveForward().utterance
+            print("CONT366", auto, i, t, ProcessInfo.processInfo.systemUptime*1000-t, value.prefix(60))
+            if value.hasPrefix("Audio ") || value.hasPrefix("Refresh arrival") { targets.append(value) }
+            if targets.count == 2 { break }
+        }
+        guard targets.count == 2, targets[0] != targets[1] else { return XCTFail("Could not reach distinct rows") }
+        for i in 0..<16 {
+            let t = ProcessInfo.processInfo.systemUptime*1000
+            let value = try (i.isMultiple(of: 2) ? vo.moveBackward() : vo.moveForward()).utterance
+            print("PAIR366", auto, i, t, ProcessInfo.processInfo.systemUptime*1000-t, value.prefix(60))
+            XCTAssertEqual(value, targets[i%2])
+        }
+    }
+}

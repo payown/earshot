@@ -1,0 +1,57 @@
+
+extension EarshotSpeechTests {
+    func testSystemRotorRotation366() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator VoiceOver service") }
+        var confirmed = false
+        try await session("queue", args: ["-speechMatrix", "-keyboard366", "-headingPair", "-distinctHeadings"]) { app in
+            let vo = XCUIDevice.shared.voiceOverService
+            let first = app.staticTexts["Double Tap, 1 episode"].firstMatch
+            guard first.waitForExistence(timeout: 25) else { return XCTFail("Missing Queue heading") }
+            try await activateSpeech("queue")
+            first.tap()
+            @MainActor func speech() -> String { (try? vo.currentSpeech().utterance) ?? "(no current speech)" }
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !speech().hasPrefix("Double Tap, 1 episode Heading"), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard speech().hasPrefix("Double Tap, 1 episode Heading") else { return XCTFail("No initial header") }
+            let opening = try vo.moveForward().utterance
+            let back = try vo.moveBackward().utterance
+            print("ROTOR366 control", opening, back)
+            guard opening.hasPrefix("Opening,"), back.hasPrefix("Double Tap, 1 episode Heading") else {
+                return XCTFail("Sequential control failed")
+            }
+            for i in 0..<6 {
+                let t = ProcessInfo.processInfo.systemUptime
+                app.rotate(.pi/18, withVelocity: 1.25)
+                let immediate = speech()
+                try await Task.sleep(for: .milliseconds(300))
+                let settled = speech()
+                print("ROTOR366 turn", i, ProcessInfo.processInfo.systemUptime-t, immediate, "|", settled)
+                if settled == "Headings" {
+                    app.swipeDown()
+                    try await Task.sleep(for: .milliseconds(350))
+                    let next = speech()
+                    print("ROTOR366 down", next)
+                    guard next.hasPrefix("Disney, 2 episodes Heading") else {
+                        return XCTFail("Headings selected but did not reach Disney directly")
+                    }
+                    app.swipeUp()
+                    try await Task.sleep(for: .milliseconds(350))
+                    let previous = speech()
+                    print("ROTOR366 up", previous)
+                    confirmed = previous.hasPrefix("Double Tap, 1 episode Heading")
+                    XCTAssertTrue(confirmed)
+                    return
+                }
+            }
+            XCTFail("No confirmed Headings selection from rotation")
+        }
+        guard confirmed else { return }
+        if ProcessInfo.processInfo.environment["EARSHOT_SHORT"] == "1" {
+            for even in [true, false] { try await headings366(4, touch: true, layout: even) }
+        } else {
+            for distance in [15, 25, 30] { try await headings366(distance, touch: true) }
+        }
+    }
+}

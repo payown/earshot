@@ -1,0 +1,23 @@
+
+        // Main thread CPU time and elapsed time since the last main-queue sample.
+        Task.detached {
+            while !Task.isCancelled {
+                try await Task.sleep(for: .milliseconds(50))
+                let queued = ProcessInfo.processInfo.systemUptime
+                await MainActor.run {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let cpu = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
+                    mark("cpu \(cpu) \((now - queued)*1000)")
+                }
+            }
+        }
+        @MainActor final class Focus366: NSObject {
+            static let shared = Focus366()
+            @objc func focused(_ event: Notification) {
+                guard let element = event.userInfo?[UIAccessibility.focusedElementUserInfoKey] as? NSObject else { return }
+                let frame = element.accessibilityFrame
+                Audit.mark("ax \(ObjectIdentifier(element)) \(frame.midY) \(element.accessibilityLabel ?? "-")")
+            }
+        }
+        NotificationCenter.default.addObserver(Focus366.shared, selector: #selector(Focus366.focused(_:)),
+            name: UIAccessibility.elementFocusedNotification, object: nil)
