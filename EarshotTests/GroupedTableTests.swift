@@ -91,6 +91,11 @@ import SwiftData
         var log = [String]()
         GroupTableController.record = { log.append($0) }
         defer { GroupTableController.record = nil }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
         func render() throws {
             let state = try XCTUnwrap(GroupTableState(groups: groups))
             XCTAssertEqual(state.episodes.count, 835)
