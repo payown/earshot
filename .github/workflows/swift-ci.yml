@@ -36,7 +36,7 @@ jobs:
     # match the labels the runner registers with (default self-hosted + the
     # OS/arch labels the runner auto-applies).
     runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
