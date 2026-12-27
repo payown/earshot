@@ -1,0 +1,44 @@
+
+extension EarshotSpeechTests {
+    func testQueue366Fifteen() async throws { try await numbered366(15) }
+    func testQueue366TwentyFive() async throws { try await numbered366(25) }
+    func testQueue366Thirty() async throws { try await numbered366(30) }
+
+    private func numbered366(_ distance: Int) async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver requires iOS 27") }
+        try await session("queue", args: ["-speechMatrix", "-numbered366"]) { app in
+            let start = app.staticTexts["Podcast 01, 1 episode"].firstMatch
+            guard start.waitForExistence(timeout: 30) else { return XCTFail("Missing numbered Queue") }
+            try await activateSpeech("queue")
+            start.tap()
+            let vo = XCUIDevice.shared.voiceOverService
+            let deadline = ContinuousClock.now + .seconds(8)
+            var first = ""
+            repeat {
+                first = try vo.currentSpeech().utterance
+                if first.hasPrefix("Podcast 01, 1 episode") && first.contains("Heading") { break }
+                try await Task.sleep(for: .milliseconds(120))
+            } while ContinuousClock.now < deadline
+            guard first.hasPrefix("Podcast 01, 1 episode"), first.contains("Heading") else {
+                return XCTFail("Wrong initial focus \(first)")
+            }
+            print("QUEUE366", distance, "start", 1, ProcessInfo.processInfo.systemUptime*1000, 0, first)
+            for reverse in [false, true] {
+                for index in 1...distance {
+                    let opening = reverse ? distance + 1 - index : index
+                    let heading = reverse ? opening : opening + 1
+                    for header in [false, true] {
+                        let t = ProcessInfo.processInfo.systemUptime*1000
+                        let speech = try (reverse ? vo.moveBackward() : vo.moveForward()).utterance
+                        let elapsed = ProcessInfo.processInfo.systemUptime*1000-t
+                        print("QUEUE366", distance, reverse ? "back" : "next", header ? heading : opening, t, elapsed, speech)
+                        let name = header ? String(format: "Podcast %02d, 1 episode", heading) : String(format: "Opening %02d", opening)
+                        guard speech.contains(name), speech.contains("Heading") == header else {
+                            return XCTFail("Expected \(name) at \(index), heard \(speech)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

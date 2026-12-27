@@ -1,0 +1,193 @@
+
+extension EarshotSpeechTests {
+    func testPadKeyboard366() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("VoiceOver service needs iPadOS 27") }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return XCTFail("Run only on disposable iPad") }
+        guard try await verifyKeyboardControl366() else { return XCTFail("Rotor control missing") }
+        for distance in [15, 25, 30] { try await headings366(distance) }
+    }
+
+    func testPadAdjacent366() async throws {
+        guard #available(iOS 27, *), UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPadOS 27") }
+        for duplicate in [false, true] {
+            guard try await verifyKeyboardControl366(second: true, duplicate: duplicate) else {
+                return XCTFail("Adjacent rotor control failed")
+            }
+        }
+    }
+
+    @available(iOS 27, *)
+    private func verifyKeyboardControl366(second: Bool = false, duplicate: Bool = false) async throws -> Bool {
+        var passed = false
+        let args = ["-speechMatrix", "-keyboard366", "-headingPair"] + (duplicate ? [] : ["-distinctHeadings"])
+        try await session("queue", args: args) { app in
+            let vo = XCUIDevice.shared.voiceOverService
+            let start = app.staticTexts["Double Tap, 1 episode"].firstMatch
+            guard start.waitForExistence(timeout: 30) else {
+                print("PAD366 missing heading", app.debugDescription.prefix(1800))
+                return XCTFail("No initial Queue heading")
+            }
+            XCTAssertTrue(app.staticTexts["Disney, 2 episodes"].exists)
+            let third = duplicate ? "Disney" : "Adventure"
+            XCTAssertTrue(app.staticTexts[third + ", 2 episodes"].exists)
+            if duplicate { XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Disney, 2 episodes")).count, 2) }
+            print("PAD366 frame", start.frame)
+            try vo.enable()
+            guard vo.isEnabled else { return XCTFail("Simulator VoiceOver did not enable") }
+            try await Task.sleep(for: .seconds(2))
+            start.tap()
+            let deadline = ContinuousClock.now + .seconds(20)
+            var first = ""
+            repeat {
+                first = (try? vo.currentSpeech().utterance) ?? ""
+                if first.hasPrefix("Double Tap, 1 episode Heading") { break }
+                try await Task.sleep(for: .milliseconds(120))
+            } while ContinuousClock.now < deadline
+            print("PAD366 start", first)
+            guard first.hasPrefix("Double Tap, 1 episode Heading") else { return XCTFail("Incorrect initial focus") }
+            @MainActor func send(_ label: String, _ issue: () -> Void) async throws -> String {
+                let begin = ProcessInfo.processInfo.systemUptime
+                print("PAD366 send", label, begin)
+                issue()
+                var latest = ""
+                for _ in 0..<8 {
+                    let speech = (try? vo.currentSpeech().utterance) ?? "<no speech>"
+                    if latest != speech {
+                        print("PAD366 observed", label, (ProcessInfo.processInfo.systemUptime - begin)*1000, speech)
+                        latest = speech
+                    }
+                    try await Task.sleep(for: .milliseconds(120))
+                }
+                return latest
+            }
+            let right = try await send("VO-Right") { app.typeKey(.rightArrow, modifierFlags: [.control, .option]) }
+            let left = try await send("VO-Left") { app.typeKey(.leftArrow, modifierFlags: [.control, .option]) }
+            let control = right.hasPrefix("Opening") && left.hasPrefix("Double Tap, 1 episode Heading")
+            print("PAD366 key control", control)
+            if left != first { return XCTFail("Control did not leave the initial heading") }
+            var confirmed = false
+            for pass in 1...15 {
+                let label = try await send("VO-Command-Right \(pass)") { app.typeKey(.rightArrow, modifierFlags: [.control, .option, .command]) }
+                if label.lowercased().split(whereSeparator: { !$0.isLetter }).contains("headings") {
+                    confirmed = true
+                    break
+                }
+                if pass >= 3 && label == first {
+                    let other = try await send("VO-Command-Left") { app.typeKey(.leftArrow, modifierFlags: [.control, .option, .command]) }
+                    confirmed = other.lowercased().split(whereSeparator: { !$0.isLetter }).contains("headings")
+                    break
+                }
+            }
+            guard confirmed else {
+                print("PAD366 service forward", try vo.moveForward().utterance)
+                print("PAD366 service backward", try vo.moveBackward().utterance)
+                return XCTFail("No spoken Headings selection from keyboard")
+            }
+            let down = try await send("VO-Down") { app.typeKey(.downArrow, modifierFlags: [.control, .option]) }
+            guard down.hasPrefix("Disney, 2 episodes Heading") else { return XCTFail("No direct jump to Disney") }
+            if second {
+                let far = try await send("Down2") { app.typeKey(.downArrow, modifierFlags: [.control, .option]) }
+                XCTAssertTrue(far.hasPrefix(third + ", 2 episodes Heading"))
+                let near = try await send("Up1") { app.typeKey(.upArrow, modifierFlags: [.control, .option]) }
+                XCTAssertTrue(near.hasPrefix("Disney, 2 episodes Heading"))
+                let row = try await send("Check") { app.typeKey(.rightArrow, modifierFlags: [.control, .option]) }
+                XCTAssertTrue(row.hasPrefix("Harbor lights, Disney"))
+                passed = control && row.hasPrefix("Harbor lights, Disney")
+                return
+            }
+            let up = try await send("VO-Up") { app.typeKey(.upArrow, modifierFlags: [.control, .option]) }
+            XCTAssertTrue(up.hasPrefix("Double Tap, 1 episode Heading"))
+            XCTAssertTrue(control)
+            passed = control && up.hasPrefix("Double Tap, 1 episode Heading")
+        }
+        return passed
+    }
+
+    func testPhoneKeyboard366() async throws {
+        guard #available(iOS 27, *), UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone 27") }
+        guard try await verifyKeyboardControl366() else { return XCTFail("Keyboard did not deliver Headings") }
+        try await headings366(25, layout: true, paced: true)
+    }
+
+    func testPhoneSwipe366() async throws {
+        guard #available(iOS 27, *), UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone 27") }
+        try await headings366(25, touch: true, layout: true, paced: true)
+    }
+
+    @available(iOS 27, *)
+    private func headings366(_ distance: Int, touch: Bool = false, layout: Bool? = nil, paced: Bool = false) async throws {
+        let even = layout ?? (touch || ProcessInfo.processInfo.environment["EARSHOT_EVEN"] == "1")
+        let args = ["-speechMatrix", "-numbered366"] + (even ? ["-even366"] : [])
+        let first = even ? "Podcast 01, 24 episodes" : "Podcast 01, 1 episode"
+        try await session("queue", args: args) { app in
+            let vo = XCUIDevice.shared.voiceOverService
+            let start = app.staticTexts[first].firstMatch
+            guard start.waitForExistence(timeout: 30) else { return XCTFail("Missing numbered Queue") }
+            if ProcessInfo.processInfo.environment["EARSHOT_SHORT"] == "1" {
+                let search = app.searchFields.firstMatch
+                print("VIEW366", app.frame, app.navigationBars.firstMatch.frame, search.exists ? search.frame : .zero)
+            }
+            try vo.enable()
+            guard vo.isEnabled else { return XCTFail("No VoiceOver service") }
+            try await Task.sleep(for: .seconds(2))
+            start.tap()
+            @MainActor func read(_ previous: String) async throws -> String {
+                let deadline = ContinuousClock.now + .seconds(previous.isEmpty ? 15 : 2)
+                var label = ""
+                repeat {
+                    label = (try? vo.currentSpeech().utterance) ?? ""
+                    if !label.isEmpty && label != previous &&
+                        (!previous.isEmpty || label.hasPrefix(first + " Heading")) { break }
+                    try await Task.sleep(for: .milliseconds(60))
+                } while ContinuousClock.now < deadline
+                return label
+            }
+            var speech = try await read("")
+            guard speech.hasPrefix(first + " Heading") else { return XCTFail("Initial focus \(speech)") }
+            print("ROUTE366", distance, "start", 1, ProcessInfo.processInfo.systemUptime*1000, 0, speech)
+            for _ in 0..<12 {
+                if touch { app.rotate(.pi/18, withVelocity: 1.25) }
+                else { app.typeKey(.rightArrow, modifierFlags: [.control, .option, .command]) }
+                speech = try await read(speech)
+                print(touch ? "PHONE366 rotor" : "PAD366 rotor", distance, speech)
+                if speech == "Headings" { break }
+            }
+            guard speech == "Headings" else { return XCTFail("Missing Headings") }
+            let driver = touch ? "touch" : "keyboard"
+            var previousStart: Double?
+            for reverse in [false, true] {
+                for i in 1...distance {
+                    let expected = reverse ? distance + 1 - i : i + 1
+                    if paced, let previousStart {
+                        let remaining = previousStart + 6500 - ProcessInfo.processInfo.systemUptime*1000
+                        if remaining > 0 { try await Task.sleep(for: .milliseconds(remaining)) }
+                        if reverse && i == 1 {
+                            try await Task.sleep(for: .seconds(2))
+                            let stable = try vo.currentSpeech().utterance
+                            print("STABLE366", driver, "before", ProcessInfo.processInfo.systemUptime*1000, stable)
+                            guard stable.hasPrefix("Podcast 26, 23 episodes Heading") else { return XCTFail("Unsettled at 26") }
+                        }
+                    }
+                    let t = ProcessInfo.processInfo.systemUptime * 1000
+                    previousStart = t
+                    if touch {
+                        if reverse { app.swipeUp() } else { app.swipeDown() }
+                    } else {
+                        app.typeKey(reverse ? .upArrow : .downArrow, modifierFlags: [.control, .option])
+                    }
+                    speech = try await read(speech)
+                    let elapsed = ProcessInfo.processInfo.systemUptime*1000 - t
+                    print("ROUTE366", distance, reverse ? "back" : "next", expected, t, elapsed, speech)
+                    if paced && reverse && i == 1 {
+                        try await Task.sleep(for: .milliseconds(650))
+                        print("STABLE366", driver, "after", ProcessInfo.processInfo.systemUptime*1000, try vo.currentSpeech().utterance)
+                    }
+                    let count = even ? (expected <= 7 ? "24 episodes" : "23 episodes") : "1 episode"
+                    let label = String(format: "Podcast %02d, ", expected) + count + " Heading"
+                    XCTAssertTrue(speech.hasPrefix(label), "Expected \(label), returned \(speech)")
+                    if !speech.hasPrefix("Podcast ") || (reverse && speech.hasPrefix("Podcast 01,")) { break }
+                }
+            }
+        }
+    }
+}
