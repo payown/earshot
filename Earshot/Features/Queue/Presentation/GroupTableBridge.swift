@@ -89,7 +89,7 @@ final class GroupTableController: UITableViewController {
         super.viewDidLoad()
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "queue")
         tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 87
+        tableView.estimatedRowHeight = UIFontMetrics(forTextStyle: .body).scaledValue(for: 87)
         tableView.estimatedSectionHeaderHeight = 0
         tableView.estimatedSectionFooterHeight = 0
         tableView.sectionHeaderTopPadding = 0
