@@ -1,0 +1,2 @@
+// Local experiment only. The normal preview and distribution configs do not include this file.
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) EARSHOT_NAVIGATION_PREVIEW EARSHOT_GROUPED_TABLE_PREVIEW

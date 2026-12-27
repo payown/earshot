@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Standard builds now use the native headings from build 369 when browsing a grouped Queue with VoiceOver. Selection and editing keep their existing lists.
+
+## [1.3.2 (369)] - TestFlight beta
+
+[TestFlight instructions](docs/testing/369-tester-notes.md) and [release evidence](docs/testing/release-369.md).
+
+### Changed
+
+- This beta uses native group headings when browsing a grouped Queue with VoiceOver. Please check backward movement across long groups and the Actions rotor. The standard release configuration is unchanged.
+- When new episodes go directly to Queue without affecting Inbox, refresh can skip repeated Inbox and badge reloads. The first and final Inbox updates remain in place.
+
 ## [1.3.2 (366)] - 2026-12-25
 
 [TestFlight checklist](docs/testing/366-tester-notes.md) and [release evidence](docs/testing/release-366.md).

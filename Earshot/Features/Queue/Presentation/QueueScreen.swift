@@ -49,7 +49,7 @@ private enum QueueLineupRequest: Identifiable {
     }
 }
 
-private enum QueuePickedItem: Equatable {
+enum QueuePickedItem: Equatable {
     case episode(PersistentIdentifier, QueueGroup.Kind?)
     case group(QueueGroup.Kind)
 }
@@ -60,6 +60,8 @@ private enum QueuePickedItem: Equatable {
 /// podcast or folder. Group headings move entire groups. Pick-up/drop actions
 /// support exact placement while preserving group membership.
 struct QueueScreen: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var useVoiceOver
+    @State private var tableMove: GroupTableBridge.MoveFocus?
     @Environment(AppRuntime.self) private var runtime
     @Environment(\.modelContext) private var context
     @Environment(PlayerService.self) private var player
@@ -507,11 +509,32 @@ struct QueueScreen: View {
         }
     }
 
+    @ViewBuilder
     private func groupedList(
         groups: [QueueGroup],
         moveMode: QueueMoveMode,
         folderGrouping: QueueFolderGrouping?
     ) -> some View {
+        if useVoiceOver && !selection.isSelecting && queueEditMode != .active,
+           let presentation = GroupTableState(groups: groups, mode: moveMode, picked: pickedItem,
+               detail: selectedDetailEpisode?.persistentModelID, order: quickActions.queueActions, size: dynamicTypeSize) {
+            GroupTableBridge(
+                moveFocus: tableMove, state: presentation,
+                actions: { groupHeaderActions($0, folderGrouping: folderGrouping) },
+                content: { episode, kind in
+                    AnyView(row(episode, position: nil, total: nil, moveMode: moveMode,
+                                displayedGroups: groups, groupKind: kind)
+                        .environment(runtime).environment(settings).environment(quickActions)
+                        .environment(player).environment(downloads).environment(\.modelContext, context)
+                        .environment(\.dynamicTypeSize, dynamicTypeSize))
+                })
+        } else {
+            swiftUIGroupList(groups: groups, moveMode: moveMode, folderGrouping: folderGrouping)
+        }
+    }
+
+    private func swiftUIGroupList(groups: [QueueGroup], moveMode: QueueMoveMode,
+                                  folderGrouping: QueueFolderGrouping?) -> some View {
         // Filter within each group and hide groups the search empties (#457).
         // The header's "N episodes" count then reflects the visible rows, which
         // is what a VoiceOver user is about to traverse.
@@ -584,25 +607,25 @@ struct QueueScreen: View {
                 // (group already first / last) must stay silent.
                 if moveGroupUp(group, folderGrouping: folderGrouping) {
                     Announcer.announce("Moved \((group.podcast?.displayName ?? group.title)) up")
-                    focusedGroup = group.kind
+                    refocusMovedGroup(group.kind)
                 }
             },
             QuickActionItem(id: "moveGroupDown", label: "Move Group Down", isDestructive: false) {
                 if moveGroupDown(group, folderGrouping: folderGrouping) {
                     Announcer.announce("Moved \((group.podcast?.displayName ?? group.title)) down")
-                    focusedGroup = group.kind
+                    refocusMovedGroup(group.kind)
                 }
             },
             QuickActionItem(id: "moveGroupToTop", label: "Move Group to Top", isDestructive: false) {
                 if moveGroupToTop(group, folderGrouping: folderGrouping) {
                     Announcer.announce("Moved \(group.title) to top")
-                    focusedGroup = group.kind
+                    refocusMovedGroup(group.kind)
                 }
             },
             QuickActionItem(id: "moveGroupToBottom", label: "Move Group to Bottom", isDestructive: false) {
                 if moveGroupToBottom(group, folderGrouping: folderGrouping) {
                     Announcer.announce("Moved \(group.title) to bottom")
-                    focusedGroup = group.kind
+                    refocusMovedGroup(group.kind)
                 }
             },
             QuickActionItem(id: "sortNewest", label: "Sort Newest First", isDestructive: false) {
@@ -640,12 +663,17 @@ struct QueueScreen: View {
         return actions
     }
 
+    private func refocusMovedGroup(_ kind: QueueGroup.Kind) {
+        if useVoiceOver { tableMove = .init(kind: kind) }
+        focusedGroup = kind
+    }
+
     private func dropGroup(_ source: QueueGroup.Kind, on destination: QueueGroup,
                            after: Bool, folderGrouping: QueueFolderGrouping?) {
         if repo.moveGroup(source, relativeTo: destination.kind,
                           resolution: folderGrouping?.resolution, after: after) {
             pickedItem = nil
-            focusedGroup = source
+            refocusMovedGroup(source)
             Announcer.announce("Moved group \(after ? "after" : "before") \(destination.title)")
         }
     }
