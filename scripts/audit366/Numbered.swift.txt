@@ -1,0 +1,22 @@
+if args.contains("-numbered366") {
+                var position = 0
+                for i in 1...36 {
+                    let key = String(format: "%02d", i)
+                    let show = Podcast(feedURL: "https://fixture.invalid/\(key)", title: "Podcast \(key)")
+                    context.insert(show)
+                    let count = args.contains("-even366") ? (i <= 7 ? 24 : 23) : (i <= 31 ? 1 : (i == 36 ? 160 : 161))
+                    for j in 0..<count {
+                        let episode = Episode(guid: "\(i)-\(j)", title: j == 0 ? "Opening \(key)" : "Extra \(key) \(j)",
+                            audioURL: "https://fixture.invalid/\(position).mp3", pubDate: Date(timeIntervalSince1970: 1700000000))
+                        episode.podcast = show
+                        context.insert(episode)
+                        enqueue(episode, at: position, in: context)
+                        position += 1
+                    }
+                }
+                precondition(position == 835)
+                try! context.save()
+                Audit.probe()
+                return
+            }
+            if args.contains("-keyboard366") { Audit.probe() }
