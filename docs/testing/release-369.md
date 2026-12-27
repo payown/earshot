@@ -30,3 +30,18 @@ Review covered the original heading label, count, header trait, individual row s
 - On the warmed disposable simulator the identical speech fixture, original assertions and same preview flag passed all four selected cases. Detail duration disabled took 31.14 seconds and flat Queue duration disabled 22.89 seconds. Duplicate headings immediate and Queue controls passed again. This leaves six native audit failures and no outstanding functional misses on recheck. The first-run misses remain part of the result. Simulator utterances do not prove audible speech timing.
 
 The release review also reran the strict focus and utterance cross-check on the saved [835-episode controls](grouped-table-367.md). The 15, 25 and 30 forward and reverse routes matched every one of 280 commands across keyboard and swipes. This matrix preceded the one-line Dynamic Type estimate change. On final product inputs the 25-forward and 25-back check matched all 50 destinations and all 24 revisited intermediate identities. One more up reached Queue, then down returned to Podcast 01. These are simulator checks. The device report on 367 covered a smaller Queue.
+
+## CI result
+
+[Attempt 2](https://github.com/payown/earshot/actions/runs/52059566301/attempts/2) on fdfdc6ab completed successfully in 39 minutes 12 seconds. The regular configuration ran 3,081 unit cases with 39 skipped and no failures. UI logged 176 executions including 84 skips and two failed attempts. Both were testDiscoverDescriptionInteractiveDismissal waiting five seconds for the description sheet to close after a downward swipe. The unmodified third attempt passed in 20.41 seconds. Xcode reported TEST SUCCEEDED and GitHub concluded success. This same case passed on its first local beta attempt in 22.35 seconds. No CI exclusions were added. The local unit run used no command-line exclusions.
+
+## TestFlight receipt
+
+App Store Connect recorded one iOS 1.3.2 (369) upload at 03:47:59 Pacific on December 27, 2026. Apple build and beta review submission ID `d665dc03-9941-4e50-a594-7510bec8c528`. A separate read at 03:49 Pacific verified VALID, unexpired, usesNonExemptEncryption false, beta review APPROVED and internal and external states both IN_BETA_TESTING. The 2,289-character en-US What to Test text matched the saved [notes](369-tester-notes.md) exactly, including Chapter 145.
+
+The complete build access list returned exactly two groups.
+
+- Internal Testing Group (`0d4027e4-f63b-4798-a882-5c8c29b16d89`) has access to all builds.
+- Public Testers (`9a7512e9-a451-4917-9554-51931777c252`) was explicitly assigned.
+
+Automatic notifications were enabled. The publish receipt reported auto_notify_enabled and no separate manual notification. This does not establish individual delivery, installation or tester participation. Build 366 remained unexpired and active for the same two groups with its full Chapter 144 notes intact. No Performance Pilot assignment, new testers, direct email, App Store submission, main merge or device change. The release notes were committed separately at 4c10cf890ec2818838734d78f3f3745f37cedd0c.
