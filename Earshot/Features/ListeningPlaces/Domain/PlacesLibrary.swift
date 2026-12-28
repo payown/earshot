@@ -10,6 +10,8 @@ struct PlacesOptions: Codable, Equatable, Sendable {
     var automaticFollows = false
     var automaticUnfollows = false
     var reviewed = false
+    // A previous publication may still need withdrawing while review is pending.
+    var pendingExpansion: Bool?
 }
 
 /// Only the typed projection can cross back into a shared file.
@@ -143,6 +145,7 @@ struct PlacesEvent: Codable, Equatable, Identifiable, Sendable {
     static func scan(_ files: [ListeningPlacesOtherDeviceRead.File], own: String, now: Date) -> Scan {
         var result = Scan()
         var winners = [String: Self]()
+        var uncertain = Set<String>()
         for file in files {
             let peer = String(file.fileName.dropLast(5))
             guard peer != own, peer.wholeMatch(of: /[a-f0-9]{8}/) != nil,
@@ -155,10 +158,28 @@ struct PlacesEvent: Codable, Equatable, Identifiable, Sendable {
                 continue
             }
             guard !parsed.isStale else { result.stale += 1; continue }
-            let events = records.compactMap { PlacesRow.decode($0, now: now, written: parsed.writtenAt) }
+            var events = [PlacesRow]()
+            var incomplete = false
+            for record in records {
+                guard let fields = record as? [String: Any] else { continue }
+                let kind = fields["kind"] as? String
+                let id = fields["id"] as? String ?? ""
+                guard id.hasPrefix("sub:") || id.hasPrefix("folder:")
+                    || kind == "subscription" || kind == "folder" else { continue }
+                guard let row = PlacesRow.decode(record, now: now, written: parsed.writtenAt) else {
+                    // A rejected follow can be newer than another writer's removal.
+                    // Never choose an older event by default, even in reverse file order.
+                    uncertain.insert(id)
+                    incomplete = true
+                    continue
+                }
+                events.append(row)
+            }
+            if incomplete { result.invalid += 1 }
             for (id, rows) in Dictionary(grouping: events, by: \.id) {
                 guard let newest = rows.max(by: { $0.time < $1.time }),
                       !rows.contains(where: { $0.time == newest.time && $0 != newest }) else {
+                    uncertain.insert(id)
                     result.conflicts += 1
                     continue
                 }
@@ -166,7 +187,7 @@ struct PlacesEvent: Codable, Equatable, Identifiable, Sendable {
                 if event.beats(winners[id]) { winners[id] = event }
             }
         }
-        result.events = winners.values.sorted { $0.id < $1.id }
+        result.events = winners.values.filter { !uncertain.contains($0.id) }.sorted { $0.id < $1.id }
         return result
     }
 }

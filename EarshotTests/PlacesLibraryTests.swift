@@ -756,3 +756,357 @@ extension PlacesLibraryTests {
         #expect(first.library.reviewed && !second.library.enabled)
     }
 }
+
+extension PlacesLibraryTests {
+    private func reviewedPhone(_ context: ModelContext, root: URL) async throws -> ListeningPlacesService {
+        try approve(context)
+        let show = Podcast(feedURL: url, title: "Synthetic", createdAt: Date.now.addingTimeInterval(-600))
+        context.insert(show)
+        let episode = Episode(guid: "local", title: "Local", audioURL: url + "/sample", positionSeconds: 65)
+        episode.podcast = show
+        context.insert(episode)
+        context.insert(QueueItem(episode: episode, position: 0))
+        context.insert(Bookmark(episode: episode, positionSeconds: 17))
+        context.insert(ListeningSession(episode: episode, podcast: show, durationSeconds: 65))
+        try context.save()
+        episode.downloadPath = "synthetic"
+        ActiveDownload.setDownloadStatus(.downloaded, on: episode, in: context)
+        try context.save()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let service = ListeningPlacesService()
+        service.configure(context: context)
+        await service.chooseFolder(root, enableSharing: false)
+        await service.changeLibrary(\.enabled, to: true)
+        await service.changeLibrary(\.automaticUnfollows, to: true)
+        await service.syncLibrary()
+        await service.syncLibrary(finishReview: true)
+        try #require(service.library.reviewed)
+        return service
+    }
+
+    private func checkLocalState(_ context: ModelContext, followed: Bool) throws {
+        let read = ModelContext(context.container)
+        #expect(try PodcastQuery.followedCount(in: read) == (followed ? 1 : 0))
+        let item = try #require(read.fetch(FetchDescriptor<QueueItem>()).first)
+        #expect(item.position == 0)
+        #expect(item.episode?.positionSeconds == 65)
+        #expect(item.episode?.bookmarks?.first?.positionSeconds == 17)
+        #expect(try read.fetchCount(FetchDescriptor<ListeningSession>()) == 1)
+        let state = try #require(read.fetch(FetchDescriptor<LocalEpisodeState>()).first)
+        #expect(state.downloadPath == "synthetic")
+        #expect(state.downloadStatus == .downloaded)
+    }
+
+    @Test func invalidFollowCannotExposeOlderRemoval() async throws {
+        let context = TestStore.freshContext()
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = try await reviewedPhone(context, root: root)
+        defer { service.releasePersistence() }
+        let devices = root.appending(path: "Listening Places/devices")
+        let id = "sub:09157359a856586c"
+        let at = Date.now
+        func file(_ writer: String, _ row: [String: Any]) throws -> ListeningPlacesOtherDeviceRead.File {
+            let base = try ListeningPlacesFormat.encodedDeviceFile(deviceID: writer, appVersion: "test",
+                                                                  writtenAt: at, records: [])
+            var doc = try #require(JSONSerialization.jsonObject(with: base) as? [String: Any])
+            doc["records"] = [row]
+            return .init(fileName: writer + ".json", data: try JSONSerialization.data(withJSONObject: doc))
+        }
+        let older = try file("aa112233", ["id": id, "deleted": true, "updated_at": PlacesRow.stamp(at.addingTimeInterval(-120))])
+        var follow: [String: Any] = ["id": id, "kind": "subscription", "private": false, "feed_url": url,
+                                      "updated_at": PlacesRow.stamp(at.addingTimeInterval(-60))]
+        try older.data.write(to: devices.appending(path: older.fileName))
+        for field in ["prefs", "updated_at", "feed_url"] {
+            var broken = follow
+            if field == "prefs" { broken[field] = ["speed": 4.5] }
+            else { broken[field] = field == "updated_at" ? "bad-date" : "https://invalid.test/feed?token=secret" }
+            let newer = try file("bb112233", broken)
+            for files in [[older, newer], [newer, older]] {
+                let scan = PlacesEvent.scan(files, own: own, now: at)
+                #expect(scan.invalid > 0)
+                #expect(!scan.events.contains { $0.id == id })
+            }
+            try newer.data.write(to: devices.appending(path: newer.fileName))
+            await service.receiveAtLaunch { nil }
+            try checkLocalState(context, followed: true)
+            await service.syncLibrary()
+            #expect(service.libraryStatus.contains("Removals and first sharing are paused"))
+            #expect(!service.review.contains { $0.event.row.removed })
+            try checkLocalState(context, followed: true)
+        }
+        follow["prefs"] = ["speed": 1.25]
+        let repaired = try file("bb112233", follow)
+        try repaired.data.write(to: devices.appending(path: repaired.fileName))
+        let scan = PlacesEvent.scan([older, repaired], own: own, now: at)
+        #expect(scan.invalid == 0 && scan.events.first?.row.prefs?.speed == 1.25)
+        await service.syncLibrary()
+        #expect(!service.libraryStatus.contains("paused"))
+        try checkLocalState(context, followed: true)
+    }
+
+    @Test func disconnectCannotExportAnEarlierRemoval() async throws {
+        let context = TestStore.freshContext()
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = try await reviewedPhone(context, root: root.appending(path: "A"))
+        defer { service.releasePersistence() }
+        let current = ModelContext(context.container)
+        let show = try #require(current.fetch(FetchDescriptor<Podcast>()).first)
+        try #require(SubscriptionRepository(context: current).unsubscribe(show))
+        await service.syncLibrary()
+        let a = root.appending(path: "A/Listening Places/devices")
+        let file = try #require(FileManager.default.contentsOfDirectory(at: a, includingPropertiesForKeys: nil).first)
+        let previous = try Data(contentsOf: file)
+        try #require(String(decoding: previous, as: UTF8.self).contains("deleted"))
+        await service.forgetUnavailableFolder()
+        let other = root.appending(path: "B")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        await service.chooseFolder(other, enableSharing: false)
+        await service.changeLibrary(\.enabled, to: true)
+        await service.syncLibrary()
+        #expect(service.preview.isEmpty)
+        await service.syncLibrary(finishReview: true)
+        #expect(service.library.reviewed)
+        let b = other.appending(path: "Listening Places/devices")
+        for next in try FileManager.default.contentsOfDirectory(at: b, includingPropertiesForKeys: nil) {
+            #expect(next.lastPathComponent != file.lastPathComponent)
+            #expect(try !String(decoding: Data(contentsOf: next), as: UTF8.self).contains("sub:"))
+        }
+        #expect(try PlacesLedger.keptAfterUnfollow(url, in: ModelContext(context.container)))
+        #expect(try Data(contentsOf: file) == previous)
+        try checkLocalState(context, followed: false)
+    }
+
+    @Test func addedFolderConsentRequiresFreshReview() async throws {
+        let context = TestStore.freshContext()
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = try await reviewedPhone(context, root: root)
+        defer { service.releasePersistence() }
+        let folder = PodcastFolder(name: "Private shelf")
+        let excluded = Podcast(feedURL: "https://private.invalid/feed?token=exclude", title: "Never export")
+        excluded.subscriptionStateRaw = PodcastSubscriptionState.catalogOnly.rawValue
+        context.insert(folder)
+        context.insert(excluded)
+        context.insert(FolderMembership(folder: folder, podcast: excluded))
+        try context.save()
+        let devices = root.appending(path: "Listening Places/devices")
+        let mine = try #require(FileManager.default.contentsOfDirectory(at: devices, includingPropertiesForKeys: nil).first)
+        let before = try Data(contentsOf: mine)
+        await service.changeLibrary(\.folders, to: true)
+        #expect(!service.library.reviewed)
+        #expect(try Data(contentsOf: mine) == before)
+        await service.receiveAtLaunch { nil }
+        #expect(service.preview.contains { $0.name == "Private shelf" })
+        #expect(try Data(contentsOf: mine) == before)
+        await service.syncLibrary(finishReview: true)
+        #expect(service.library.reviewed)
+        let after = try String(decoding: Data(contentsOf: mine), as: UTF8.self)
+        #expect(after.contains("Private shelf"))
+        #expect(!after.contains("private.invalid") && !after.contains("Never export"))
+        try checkLocalState(context, followed: true)
+    }
+}
+
+extension PlacesLibraryTests {
+    @Test func reselectSameFolderKeepsRemovalButSwitchingQuarantinesIt() async throws {
+        let context = TestStore.freshContext()
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let first = root.appending(path: "A")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = try await reviewedPhone(context, root: first)
+        defer { service.releasePersistence() }
+        let local = ModelContext(context.container)
+        let show = try #require(local.fetch(FetchDescriptor<Podcast>()).first)
+        try #require(SubscriptionRepository(context: local).unsubscribe(show))
+        await service.syncLibrary()
+        await service.chooseFolder(first, enableSharing: false)
+        await service.changeLibrary(\.enabled, to: true)
+        await service.syncLibrary()
+        #expect(service.preview.contains { $0.removed })
+        let other = root.appending(path: "B")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        await service.chooseFolder(other, enableSharing: false)
+        await service.changeLibrary(\.enabled, to: true)
+        await service.syncLibrary()
+        #expect(service.preview.isEmpty)
+        #expect(try PlacesLedger.keptAfterUnfollow(url, in: ModelContext(context.container)))
+        try checkLocalState(context, followed: false)
+    }
+
+    @Test func expandingReviewSurvivesRelaunchAndCanBeWithdrawn() async throws {
+        let context = TestStore.freshContext()
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = try await reviewedPhone(context, root: root)
+        let devices = root.appending(path: "Listening Places/devices")
+        let mine = try #require(FileManager.default.contentsOfDirectory(at: devices, includingPropertiesForKeys: nil).first)
+        let before = try Data(contentsOf: mine)
+        await service.changeLibrary(\.titles, to: true)
+        service.releasePersistence()
+        let restarted = ListeningPlacesService()
+        let fresh = ModelContext(context.container)
+        restarted.configure(context: fresh)
+        defer { restarted.releasePersistence() }
+        await restarted.receiveAtLaunch { nil }
+        #expect(!restarted.library.reviewed)
+        #expect(restarted.preview.contains { $0.title == "Synthetic" })
+        #expect(try Data(contentsOf: mine) == before)
+        await restarted.syncLibrary(finishReview: true)
+        #expect(restarted.library.reviewed)
+        await restarted.changeLibrary(\.speeds, to: true)
+        #expect(!restarted.library.reviewed)
+        await restarted.syncLibrary()
+        await restarted.syncLibrary(finishReview: true)
+        #expect(restarted.library.reviewed)
+        await restarted.changeLibrary(\.deviceLabel, to: true)
+        #expect(!restarted.library.reviewed)
+        await restarted.changeLibrary(\.enabled, to: false)
+        #expect(try !String(decoding: Data(contentsOf: mine), as: UTF8.self).contains("sub:"))
+        try checkLocalState(context, followed: true)
+    }
+}
+
+extension PlacesLibraryTests {
+    @Test func oldUnboundLedgerDoesNotJoinANewReview() throws {
+        let context = TestStore.freshContext()
+        try approve(context)
+        let id = "sub:09157359a856586c"
+        let kept = Podcast(feedURL: url, title: "Kept")
+        kept.subscriptionStateRaw = PodcastSubscriptionState.catalogOnly.rawValue
+        context.insert(kept)
+        let event = PlacesEvent(row: PlacesRow(id: id, updated_at: PlacesRow.stamp(now), deleted: true), source: "1234abcd")
+        var legacy = PlacesLedger()
+        legacy.events[id] = event
+        legacy.lastPolicy = options
+        legacy.dismissed[id] = event
+        legacy.aliases["sub:0000000000000000"] = id
+        legacy.waitingMemberships[id] = ["folder:1234abcd"]
+        try PlacesLedger.save(legacy, key: PlacesLedger.key, in: context)
+        try LocalAppSettingIdentity.setValue(PlacesRow.stamp(now), for: PlacesLedger.deletion + id, in: context)
+        try context.save()
+        let graph = try PlacesLibraryStore(context, options: PlacesOptions(enabled: true), own: own)
+        #expect(try graph.snapshot().isEmpty)
+        try context.save()
+        let fresh = ModelContext(context.container)
+        let saved = try PlacesLedger.load(PlacesLedger.self, key: PlacesLedger.key, in: fresh)
+        let ledger = try #require(saved)
+        #expect(ledger.events.isEmpty && ledger.aliases.isEmpty && ledger.dismissed.isEmpty)
+        #expect(ledger.waitingMemberships.isEmpty)
+        #expect(try PlacesLedger.keptAfterUnfollow(url, in: fresh))
+        #expect(try fresh.fetchCount(FetchDescriptor<Podcast>()) == 1)
+    }
+
+    @Test func invalidLibraryRowDoesNotHideValidSiblingsOrTreatPlaybackAsAFollow() throws {
+        let base = try ListeningPlacesFormat.encodedDeviceFile(deviceID: "aa112233", appVersion: "test",
+                                                              writtenAt: now, records: [])
+        var doc = try #require(JSONSerialization.jsonObject(with: base) as? [String: Any])
+        let folder: [String: Any] = ["kind": "folder", "id": "folder:1234abcd", "name": "News",
+                                     "updated_at": PlacesRow.stamp(now)]
+        let unrelated: [String: Any] = ["kind": "file", "id": "file:test"]
+        func scan(_ rows: [[String: Any]]) throws -> PlacesEvent.Scan {
+            doc["records"] = rows
+            let file = ListeningPlacesOtherDeviceRead.File(fileName: "aa112233.json",
+                data: try JSONSerialization.data(withJSONObject: doc))
+            return PlacesEvent.scan([file], own: own, now: now)
+        }
+        #expect(try scan([folder, unrelated]).invalid == 0)
+        let result = try scan([folder, unrelated, ["kind": "subscription", "updated_at": "bad"]])
+        #expect(result.invalid == 1)
+        #expect(result.events.map(\.id) == ["folder:1234abcd"])
+    }
+}
+
+extension PlacesLibraryTests {
+    private func speedAndPendingFolder(_ context: ModelContext, root: URL,
+                                       playback: Bool = false) async throws -> (ListeningPlacesService, URL) {
+        let service = try await reviewedPhone(context, root: root)
+        let local = ModelContext(context.container)
+        let episode = try #require(local.fetch(FetchDescriptor<Episode>()).first)
+        episode.podcast?.speedOverride = 1.75
+        local.insert(PodcastFolder(name: "Not yet approved"))
+        let writer = LocalAppSettingIdentity.value(for: SettingsKey.listeningPlacesDeviceID, in: local)
+        try ListeningPlacesEventJournal.stageLocalMutation(of: episode, in: local, deviceID: try #require(writer))
+        try local.save()
+        if playback { await service.setEnabled(true) }
+        await service.changeLibrary(\.speeds, to: true)
+        await service.syncLibrary()
+        await service.syncLibrary(finishReview: true)
+        let devices = root.appending(path: "Listening Places/devices")
+        let mine = try #require(FileManager.default.contentsOfDirectory(at: devices, includingPropertiesForKeys: nil).first)
+        let before = try String(contentsOf: mine, encoding: .utf8)
+        try #require(before.contains("sub:") && before.contains("1.75"))
+        if playback { try #require(before.contains("65000")) }
+        await service.changeLibrary(\.folders, to: true)
+        await service.receiveAtLaunch { nil }
+        try #require(service.preview.contains { $0.name == "Not yet approved" })
+        #expect(try String(contentsOf: mine, encoding: .utf8) == before)
+        return (service, mine)
+    }
+
+    @Test func deviceOnlyWithdrawsWhileAwaitingReview() async throws {
+        let context = TestStore.freshContext()
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (service, mine) = try await speedAndPendingFolder(context, root: root)
+        defer { service.releasePersistence() }
+        await service.deviceOnly(url, enabled: true)
+        let result = try String(contentsOf: mine, encoding: .utf8)
+        #expect(!result.contains("sub:") && !result.contains("Not yet approved"))
+        #expect(!service.library.reviewed && !service.hasLibraryPreview)
+        await service.syncLibrary()
+        #expect(!service.preview.contains { !$0.folder })
+        try checkLocalState(context, followed: true)
+    }
+
+    @Test func speedWithdrawalPreservesIndependentPlayback() async throws {
+        for playback in [false, true] {
+            let context = TestStore.freshContext()
+            let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let (service, mine) = try await speedAndPendingFolder(context, root: root, playback: playback)
+            defer { service.releasePersistence() }
+            await service.changeLibrary(\.speeds, to: false)
+            let result = try String(contentsOf: mine, encoding: .utf8)
+            #expect(!result.contains("speed") && !result.contains("Not yet approved"))
+            #expect(result.contains("65000") == playback)
+            #expect(!service.library.reviewed && !service.hasLibraryPreview)
+            try checkLocalState(context, followed: true)
+        }
+    }
+
+    @Test func failedPendingWithdrawalRetriesOnRestartBeforeReview() async throws {
+        let context = TestStore.freshContext()
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (first, mine) = try await speedAndPendingFolder(context, root: root)
+        first.releasePersistence()
+        let original = try Data(contentsOf: mine)
+        let blocked = ListeningPlacesService(replaceObservedDeviceFile: { _, _, _, _ in
+            throw CocoaError(.fileWriteNoPermission)
+        })
+        let second = ModelContext(context.container)
+        blocked.configure(context: second)
+        await blocked.changeLibrary(\.speeds, to: false)
+        #expect(blocked.withdrawing)
+        #expect(!blocked.library.reviewed)
+        #expect(try Data(contentsOf: mine) == original)
+        await blocked.syncLibrary(finishReview: true)
+        #expect(blocked.withdrawing && !blocked.library.reviewed && !blocked.hasLibraryPreview)
+        blocked.releasePersistence()
+        let restarted = ListeningPlacesService()
+        let fresh = ModelContext(context.container)
+        restarted.configure(context: fresh)
+        defer { restarted.releasePersistence() }
+        await restarted.receiveAtLaunch { nil }
+        let result = try String(contentsOf: mine, encoding: .utf8)
+        #expect(!result.contains("speed") && !result.contains("Not yet approved"))
+        #expect(!restarted.withdrawing && !restarted.library.reviewed)
+        #expect(restarted.preview.contains { $0.name == "Not yet approved" })
+        await restarted.syncLibrary(finishReview: true)
+        let approved = try String(contentsOf: mine, encoding: .utf8)
+        #expect(!approved.contains("speed") && approved.contains("Not yet approved"))
+        try checkLocalState(context, followed: true)
+    }
+}

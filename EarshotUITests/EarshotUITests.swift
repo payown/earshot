@@ -46,6 +46,21 @@ final class EarshotUITests: XCTestCase {
         finish.tap()
         XCTAssertTrue(finish.waitForNonExistence(timeout: 10), app.debugDescription)
         app.navigationBars.buttons.firstMatch.tap()
+        let folders = app.switches["Share folder names and memberships"].firstMatch
+        for _ in 0..<4 where !folders.isHittable { app.swipeDown() }
+        XCTAssertTrue(folders.isHittable)
+        folders.switches.firstMatch.tap()
+        XCTAssertEqual(folders.value as? String, "1")
+        reveal(sync)
+        sync.tap()
+        let added = app.buttons["Review changes, 0 incoming"].firstMatch
+        reveal(added)
+        added.tap()
+        XCTAssertTrue(finish.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Folder, Empty shelf"].waitForExistence(timeout: 8))
+        finish.tap()
+        XCTAssertTrue(finish.waitForNonExistence(timeout: 10))
+        app.navigationBars.buttons.firstMatch.tap()
         let disconnect = app.buttons["Disconnect Without Removing File"].firstMatch
         reveal(disconnect)
         disconnect.tap()
@@ -5502,15 +5517,25 @@ extension EarshotUITests {
     }
 
     func testLibraryCategoryVoiceOverReturn() async throws {
+        try await checkCategoryReturn(lateDescriptions: false)
+    }
+
+    func testLibraryCategoryLateDescriptionReturn() async throws {
+        try await checkCategoryReturn(lateDescriptions: true)
+    }
+
+    private func checkCategoryReturn(lateDescriptions: Bool) async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
         let vo = XCUIDevice.shared.voiceOverService
         if vo.isEnabled { try vo.disable() }
+        if lateDescriptions { try vo.enable() }
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
                                "-previewPagingTest", "-categoryReturnTest"]
+        if lateDescriptions { app.launchArguments.append("-lateChartDescriptions") }
         app.launch()
         XCTAssertTrue(app.buttons["Discover podcasts"].firstMatch.waitForExistence(timeout: 20))
-        try vo.enable()
+        if !lateDescriptions { try vo.enable() }
         addTeardownBlock { @MainActor in try? XCUIDevice.shared.voiceOverService.disable() }
         _ = try await waitForShowSpeech { _ in true }
         func open(_ label: String) {
@@ -5550,8 +5575,16 @@ extension EarshotUITests {
                 XCTAssertTrue(app.navigationBars[category].waitForExistence(timeout: 8))
                 print("CHART back", category, i, pop.duration(to: .now), try vo.currentSpeech().utterance)
                 _ = try await waitForShowSpeech { $0.contains(name) }
+                if lateDescriptions {
+                    try await Task.sleep(for: .seconds(3))
+                    let settled = try vo.currentSpeech().utterance
+                    print("CHART settled", category, i, settled)
+                    XCTAssertTrue(settled.contains(name), settled)
+                    if i == 16 { XCTAssertTrue((row.value as? String)?.contains("Late synthetic") == true) }
+                }
                 XCTAssertEqual(row.frame.midY, y, accuracy: 5)
                 speech = try vo.moveForward().utterance
+                print("CHART next", category, i, speech)
                 XCTAssertTrue(speech.contains("Fixture show \(i + 1)"), speech)
             }
             back.tap()

@@ -443,6 +443,9 @@ final class ListeningPlacesService {
     private var publishing: Bool { enabled || sharingLibrary || withdrawing }
     private var sharingLibrary: Bool { library.enabled && library.reviewed }
     private(set) var withdrawing = false
+    // Increment only when the guarded writer (or a verified, unchanged
+    // snapshot) confirms a file without the withdrawn library tier.
+    @ObservationIgnored private var completedWithdrawals = 0
     private static let withdrawalKey = PlacesLedger.key + "_withdraw"
     @ObservationIgnored private var libraryObservers = [NSObjectProtocol]()
     @ObservationIgnored private var policyGeneration = UUID()
@@ -693,11 +696,18 @@ final class ListeningPlacesService {
                 relativeTo: nil
             )
             try await prepareFolder(bookmark)
+            let sameFolder: Bool
+            if let previous = bookmarkData, let context,
+               try PlacesLedger.load(PlacesLedger.self, key: PlacesLedger.key, in: ModelContext(context.container)) != nil {
+                sameFolder = (try? await refersToSameFolder(previous, bookmark)) == true
+            } else {
+                sameFolder = false
+            }
             guard generation == writeGeneration else { return }
             receiveConsentGeneration += 1
             if let context {
                 try ListeningPlacesPlaybackReceiveConsent.setEnabled(false, in: context)
-                try resetLibrary(in: context)
+                try resetLibrary(in: context, keepLedger: sameFolder)
             }
             bindingID = UUID()
             olderFileObservation = nil
@@ -921,13 +931,17 @@ final class ListeningPlacesService {
         pendingWriteTask?.cancel()
         pendingWriteTask = nil
         let generation = policyGeneration
+        let previous = completedWithdrawals
         await writeSnapshot()
-        guard generation == policyGeneration, withdrawing, let context else { return }
+        guard generation == policyGeneration, withdrawing, let context,
+              completedWithdrawals != previous else { return }
         switch status {
         case .ready, .lastWritten:
             do {
                 let local = ModelContext(context.container)
-                let message = "Subscription exchange is off."
+                let message = library.enabled
+                    ? "Previous subscription details withdrawn. Choose Sync Now to review sharing."
+                    : "Subscription exchange is off."
                 try LocalAppSettingIdentity.setValue("0", for: Self.withdrawalKey, in: local)
                 try LocalAppSettingIdentity.setValue(message, for: Self.statusKey, in: local)
                 try local.save()
@@ -1223,6 +1237,7 @@ final class ListeningPlacesService {
                     guard generation == writeGeneration, bindingID == capturedBindingID else { return }
                     guard observed == prior else { throw ListeningPlacesFileError.deviceFileChanged }
                 }
+                if withdrawing && !exportLibrary { completedWithdrawals += 1 }
                 removeConsumedPendingZeros(capturedPendingZeroSnapshots)
                 hasVerifiedPriorRecordAttribution = true
                 status = .ready
@@ -1299,6 +1314,7 @@ final class ListeningPlacesService {
             hasObservedDeviceFile = true
             diskMayDifferFromKnownSnapshot = false
             removeConsumedPendingZeros(capturedPendingZeroSnapshots)
+            if withdrawing && !exportLibrary { completedWithdrawals += 1 }
             status = .lastWritten(prepared.writtenAt)
         } catch {
             guard generation == writeGeneration,
@@ -1486,6 +1502,7 @@ extension ListeningPlacesSnapshotLoader {
         let changedDuringReview = finish && reviewedRows != ordered
         if finish && !changedDuringReview && graph.pending.isEmpty && skipped == 0 && !holdRemovals {
             next.reviewed = true
+            next.pendingExpansion = nil
         }
         let summary = "\(rows.count) eligible records. \(graph.excludedCount) shows excluded. \(graph.applied.count) applied. \(graph.pending.count) for review. \(graph.deferred) deferred. \(skipped) files unavailable or skipped."
             + (changedDuringReview ? " The sharing list changed. Check the new list before finishing." : "")
@@ -1531,9 +1548,10 @@ extension ListeningPlacesService {
         else { throw ListeningPlacesFileError.deviceFileChanged }
     }
 
-    private func resetLibrary(in context: ModelContext) throws {
+    private func resetLibrary(in context: ModelContext, keepLedger: Bool = true) throws {
         policyGeneration = UUID()
         let local = ModelContext(context.container)
+        if !keepLedger { try PlacesLedger.retire(in: local) }
         try PlacesLedger.save(PlacesOptions(), key: PlacesLedger.config, in: local)
         try LocalAppSettingIdentity.setValue("0", for: Self.withdrawalKey, in: local)
         try LocalAppSettingIdentity.setValue("Subscription exchange is off.", for: Self.statusKey, in: local)
@@ -1550,16 +1568,27 @@ extension ListeningPlacesService {
         guard let context, bookmarkData != nil, !removingDeviceFile else { return }
         var next = library
         next[keyPath: key] = value
+        if library.reviewed && ((next.folders && !library.folders) || (next.titles && !library.titles)
+            || (next.speeds && !library.speeds) || (next.deviceLabel && !library.deviceLabel)) {
+            next.reviewed = false
+            next.pendingExpansion = true
+        }
         if !next.enabled { next = PlacesOptions() }
         let generation = UUID()
         policyGeneration = generation
         writeGeneration += 1
-        let wasSharing = sharingLibrary
+        let wasSharing = sharingLibrary || library.pendingExpansion == true
         do {
             let local = ModelContext(context.container)
             try PlacesLedger.save(next, key: PlacesLedger.config, in: local)
-            let withdraw = (wasSharing || withdrawing) && !next.enabled
-            let message = withdraw ? "Exchange stopped. The previous file may still be readable. Retry Write Now or remove your file in Files."
+            // A pending preview has no permission to publish the new fields.
+            // On revocation, withdraw the old library tier instead of rewriting
+            // it with that preview. Playback retains its own consent.
+            let narrowed = (library.folders && !next.folders) || (library.speeds && !next.speeds)
+                || (library.titles && !next.titles) || (library.deviceLabel && !next.deviceLabel)
+            let withdraw = withdrawing || (wasSharing && !next.enabled)
+                || (library.pendingExpansion == true && narrowed)
+            let message = withdraw ? "Previous subscription details may still be readable. Retry Write Now."
                 : (next.enabled ? "Choose Sync Now to review changes." : "Subscription exchange is off.")
             try LocalAppSettingIdentity.setValue(withdraw ? "1" : "0", for: Self.withdrawalKey, in: local)
             try LocalAppSettingIdentity.setValue(message, for: Self.statusKey, in: local)
@@ -1569,9 +1598,9 @@ extension ListeningPlacesService {
             preview = []
             hasLibraryPreview = false
             libraryStatus = message
+            withdrawing = withdraw
             await waitForInFlightFileWrites()
             guard generation == policyGeneration else { return }
-            withdrawing = withdraw
             if withdrawing || sharingLibrary { await writeNow() }
         } catch {
             libraryStatus = "Could not save the sharing choice. Try again."
@@ -1581,6 +1610,7 @@ extension ListeningPlacesService {
     func receiveAtLaunch(loaded: @MainActor () -> PersistentIdentifier?) async {
         let binding = bindingID
         if library.enabled { await syncLibrary() }
+        else if withdrawing { await writeNow() }
         guard bindingID == binding else { return }
         if receivePlaybackEnabled { await syncPlaybackNow(loadedEpisodeID: loaded) }
     }
@@ -1595,6 +1625,10 @@ extension ListeningPlacesService {
         let generation = policyGeneration
         let binding = bindingID
         let own = deviceID
+        if withdrawing {
+            await writeNow()
+            guard !withdrawing, generation == policyGeneration, binding == bindingID else { return }
+        }
         libraryStatus = "Checking shared subscriptions."
         do {
             let result = try await readOtherDeviceFiles(bookmarkData, own)
@@ -1671,7 +1705,17 @@ extension ListeningPlacesService {
         do {
             if enabled { try ListeningPlacesFeedPrivacy.stageDeviceOnly(feedURL: feed, in: local) }
             else { try ListeningPlacesFeedPrivacy.clearForExplicitSharing(feedURL: feed, in: local) }
+            let withdraw = enabled && library.pendingExpansion == true
+            let message = "Previous subscription details may still be readable. Retry Write Now."
+            if withdraw {
+                try LocalAppSettingIdentity.setValue("1", for: Self.withdrawalKey, in: local)
+                try LocalAppSettingIdentity.setValue(message, for: Self.statusKey, in: local)
+            }
             try local.save()
+            if withdraw {
+                withdrawing = true
+                libraryStatus = message
+            }
             policyGeneration = UUID()
             writeGeneration += 1
             review = []
@@ -1719,6 +1763,7 @@ extension ListeningPlacesService {
             let local = ModelContext(context.container)
             let fresh = Self.makeDeviceID()
             try ListeningPlacesPlaybackReceiveConsent.stageEnabled(false, in: local)
+            try PlacesLedger.retire(in: local)
             try PlacesLedger.save(PlacesOptions(), key: PlacesLedger.config, in: local)
             try LocalAppSettingIdentity.setValue("0", for: Self.withdrawalKey, in: local)
             for (key, value) in [(SettingsKey.listeningPlacesEnabled, "false"),

@@ -77,6 +77,15 @@ The separate testListeningPlacesSubscriptionReview drives the listener-facing Se
 - Unknown subscription fields are limited to small reviewed numeric ordering hints. A maximum of four fields with simple names ending in _rank, _index or _order and values from 0 through 9,999 can be presented. Sensitive names and opaque payloads stay out. A new or changed hint requires explicit review even with automatic following enabled. The synthetic shelf_rank is a test input, not a new protocol field. A known Cast favorite and numeric folder sortOrder are carried separately. This is intentionally narrower than arbitrary passthrough.
 - Private feed proof, the free limit, collisions and independent sharing choices apply before publication. A removed peer record never authorizes deleting episodes, queue items or downloads. A folder removal cannot discard private members. Parent links and wire membership ordering are separate from the listener's native show ordering.
 
+## Build 371 safety checks
+
+Use disposable folders and synthetic shows. Do not reconnect a real shared folder to reproduce an earlier removal.
+
+- A recognized subscription or folder record that fails validation makes a scan incomplete. Ignore competing events for its ID in either file order. Hold removals and first sharing until the scan is complete. A valid unrelated follow can still reach review. Keep speed, clock and URL validation intact.
+- Switching folders or disconnecting retires prior exchange events, pending deletions and review decisions. Keep the local catalog protection used by private Apple sync. Verify both the new preview and the written file. Verify the old file is unchanged. Reselecting the same verified folder with the same writer preserves continuity.
+- After initial review, enabling folder names and memberships, titles and artwork, speed or the device label requires another review. Check the outgoing list before finishing. Folder names can include empty folders and folders with only excluded shows. Disabling exchange during a pending review still requests withdrawal of existing shared records.
+- A fix cannot retract files already read or infer what somebody previously followed. If a show went missing on 370, check the local Library before sharing again. Keep the app installed.
+
 ## Reproduction
 
 From the isolated worktree with the [pinned dependencies](listening-places-369.md) available, run the following commands.

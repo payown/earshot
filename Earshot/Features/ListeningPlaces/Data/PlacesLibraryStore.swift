@@ -13,6 +13,35 @@ struct PlacesLedger: Codable, Sendable {
     var waitingParents = [String: String]()
     var waitingMemberships = [String: [String]]()
 
+    var writer: String?
+    // Local Apple sync protection survives a change of sharing folder. These
+    // IDs are never converted back into events or included in a publication.
+    var retainedCatalog: Set<String>?
+
+    static func retire(in context: ModelContext) throws {
+        let old = try load(Self.self, key: key, in: context)
+        var retained = old?.retainedCatalog ?? []
+        if let old {
+            for event in old.events.values where event.row.removed && !event.row.folder {
+                retained.insert(event.id)
+            }
+        }
+        let prefix = deletion
+        let markers = try context.fetch(FetchDescriptor<LocalAppSetting>(
+            predicate: #Predicate { $0.key.starts(with: prefix) }
+        ))
+        for marker in markers {
+            let id = String(marker.key.dropFirst(prefix.count))
+            if id.hasPrefix("sub:") { retained.insert(id) }
+            context.delete(marker)
+        }
+        if old != nil || !markers.isEmpty {
+            var empty = Self()
+            if !retained.isEmpty { empty.retainedCatalog = retained }
+            try save(empty, key: key, in: context)
+        }
+    }
+
     static func load<T: Decodable>(_ type: T.Type, key: String, in context: ModelContext) throws -> T? {
         let rows = try LocalAppSettingIdentity.rows(for: key, in: context)
         guard rows.count <= 1 else { throw ListeningPlacesFileError.deviceFileChanged }
@@ -46,7 +75,8 @@ struct PlacesLedger: Codable, Sendable {
     static func keptAfterUnfollow(_ url: String, in context: ModelContext) throws -> Bool {
         guard let id = ListeningPlacesSubscriptionIdentity.shareableID(url) else { return false }
         if try !LocalAppSettingIdentity.rows(for: deletion + id, in: context).isEmpty { return true }
-        return try load(Self.self, key: key, in: context)?.events[id]?.row.removed == true
+        let ledger = try load(Self.self, key: key, in: context)
+        return ledger?.events[id]?.row.removed == true || ledger?.retainedCatalog?.contains(id) == true
     }
 
     static func folderKey(_ folder: PodcastFolder) -> String {
@@ -94,6 +124,15 @@ final class PlacesLibraryStore {
         self.own = own
         self.now = now
         ledger = try PlacesLedger.load(PlacesLedger.self, key: PlacesLedger.key, in: context) ?? PlacesLedger()
+        // Build 370 did not record the writer. A fresh opt-in cannot prove
+        // an unbound ledger belongs to this connection. A continuing reviewed
+        // connection keeps its folder IDs and normal same-folder recovery.
+        let foreign = ledger.writer.map { $0 != own } ?? (ledger.lastPolicy != nil && !options.reviewed)
+        if foreign {
+            try PlacesLedger.retire(in: context)
+            ledger = try PlacesLedger.load(PlacesLedger.self, key: PlacesLedger.key, in: context) ?? PlacesLedger()
+        }
+        ledger.writer = own
         approvals = try ListeningPlacesPublicFeedApproval.approvedKeys(in: context)
         excluded = try ListeningPlacesFeedPrivacy.deviceOnlyKeys(in: context)
         let all = try context.fetch(FetchDescriptor<Podcast>())
