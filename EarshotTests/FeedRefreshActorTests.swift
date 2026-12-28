@@ -1342,6 +1342,160 @@ final class FeedRefreshActorTests: XCTestCase {
     }
 
     // MARK: republished same-guid episodes (#397)
+    func testRepublishAcrossLargeHistoryKeepsAutomaticRefreshBounded() async throws {
+        let container = cleanContainer()
+        let context = ModelContext(container)
+        let url = "https://example.test/restamped"
+        let show = Podcast(feedURL: url, title: "Show", lastSeenPubDate: d2)
+        context.insert(show)
+        var items: [ParsedEpisode] = []
+        for i in 0..<5_000 {
+            let id = String(i)
+            let row = Episode(guid: id, title: id, audioURL: "https://x/\(id).mp3", pubDate: d1)
+            row.podcast = show
+            row.status = .played
+            row.inboxDismissed = true
+            context.insert(row)
+            items.append(parsedEpisode(id, d3.addingTimeInterval(-Double(i))))
+        }
+        try context.save()
+        let actor = FeedRefreshActor(modelContainer: container)
+        let fetcher = FakeFeed(parsedFeed(items))
+        for trigger in [FeedRefreshTrigger.foreground, .manualToolbar, .manualToolbar] {
+            let start = ContinuousClock.now
+            let report = await actor.refreshAllReport(
+                feed: fetcher, autoQueueEnabled: true, trigger: trigger,
+                isCancelled: { false }, onProgress: { _, _ in }
+            )
+            let result = try XCTUnwrap(report.results.first?.outcome)
+            print("REPUBLISH5000", trigger, start.duration(to: .now), result.metadataUpdatedCount)
+            XCTAssertEqual(result.added, 0)
+            XCTAssertTrue(result.inboxReentryEpisodeIDs.isEmpty)
+            XCTAssertNil(result.newestNewEpisodeGUID)
+            XCTAssertFalse(result.didAutoQueue)
+            XCTAssertTrue(result.correctedMedia.isEmpty)
+        }
+        let rows = try episodes(container)
+        XCTAssertEqual(rows.count, items.count)
+        XCTAssertEqual(rows.filter { $0.pubDate != d1 }.count, 50)
+        XCTAssertTrue(rows.allSatisfy { $0.isPlayed && $0.inboxDismissed })
+    }
+
+    func testStartedRepublishDoesNotDisturbPlaybackOrDownloadedFile() async throws {
+        let container = cleanContainer()
+        let context = ModelContext(container)
+        let url = "https://example.test/started"
+        let show = Podcast(feedURL: url, title: "Show", lastSeenPubDate: d2)
+        context.insert(show)
+        let row = Episode(guid: "a", title: "Original", audioURL: "https://x/a.mp3", pubDate: d1)
+        row.podcast = show
+        row.positionSeconds = 42
+        row.inboxDismissed = true
+        context.insert(row)
+        // Project download state under the permanent Episode identifier.
+        try context.save()
+        let name = "republished-\(UUID().uuidString).mp3"
+        let file = try DownloadPaths.downloadsDirectory().appending(path: name)
+        try Data("fixture".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        LocalStateStore.setDownloadStatus(.downloaded, on: row, in: context)
+        LocalStateStore.setDownloadPath(name, on: row, in: context)
+        try context.save()
+        let actor = FeedRefreshActor(modelContainer: container)
+        let before = try XCTUnwrap(try episodes(container).first)
+        XCTAssertEqual(before.downloadStatus, .downloaded)
+        XCTAssertEqual(before.downloadPath, name)
+        let report = await actor.refreshAllReport(
+            feed: FakeFeed(parsedFeed([parsedEpisode("a", d3)])), autoQueueEnabled: true,
+            trigger: .foreground, isCancelled: { false }, onProgress: { _, _ in }
+        )
+        let result = try XCTUnwrap(report.results.first?.outcome)
+        XCTAssertTrue(result.inboxReentryEpisodeIDs.isEmpty)
+        XCTAssertTrue(result.correctedMedia.isEmpty)
+        XCTAssertNil(result.newestNewEpisodeGUID)
+        XCTAssertEqual(result.added, 0)
+        let refreshed = try XCTUnwrap(try episodes(container).first)
+        XCTAssertEqual(refreshed.title, "Ep a")
+        XCTAssertEqual(refreshed.pubDate, d3)
+        for date in [d3, d1, Date.now.addingTimeInterval(86_400)] {
+            let item = date == d3 ? parsedEpisode("a", date)
+                : parsedEpisode("a", date, audioURL: "https://x/obsolete.mp3")
+            let outcome = try await actor.refreshOne(
+                feedURL: url, feed: FakeFeed(parsedFeed([item])), autoQueueEnabled: true
+            )
+            XCTAssertEqual(outcome?.correctedMedia.count, 0)
+            XCTAssertEqual(outcome?.metadataUpdatedCount, 0)
+            XCTAssertEqual(outcome?.inboxReentryEpisodeIDs.count, 0)
+            let read = ModelContext(container)
+            let saved = try XCTUnwrap(read.fetch(FetchDescriptor<Episode>()).first)
+            XCTAssertEqual(saved.pubDate, d3)
+            XCTAssertEqual(saved.podcast?.lastSeenPubDate, d3)
+            XCTAssertEqual(saved.positionSeconds, 42)
+            XCTAssertTrue(saved.inboxDismissed)
+            let local = try XCTUnwrap(ActiveDownload.rows(for: saved, in: read).first)
+            XCTAssertEqual(local.downloadStatus, .downloaded)
+            XCTAssertEqual(local.downloadPath, name)
+            XCTAssertEqual(saved.downloadStatus, .downloaded)
+            XCTAssertEqual(saved.downloadPath, name)
+            XCTAssertEqual(saved.audioURL, "https://x/a.mp3")
+            XCTAssertEqual(try Data(contentsOf: file), Data("fixture".utf8))
+        }
+    }
+
+    func testLinkedRepublishRepairsLibraryAfterMarkAdvanced() async throws {
+        for alreadyCorrected in [false, true] {
+            let container = cleanContainer()
+            let url = "https://example.test/feed"
+            let guid = "https://example.test/?p=22207"
+            let audio = "https://example.test/nt-1.mp3"
+            var item = parsedEpisode(guid, d3, audioURL: audio)
+            item.title = "Matthew 1; Luke 1"
+            let seed = ModelContext(container)
+            let show = Podcast(feedURL: url, title: "Show", lastSeenPubDate: d3)
+            show.autoQueue = true
+            seed.insert(show)
+            let older = Episode(guid: "other", title: "Malachi", audioURL: "https://example.test/m.mp3", pubDate: d2)
+            older.podcast = show
+            seed.insert(older)
+            let row = Episode(guid: guid, title: alreadyCorrected ? item.title : "Episode 184",
+                              audioURL: alreadyCorrected ? audio : "https://example.test/184.mp3", pubDate: d1)
+            row.podcast = show
+            row.status = .played
+            row.playedAt = d2
+            row.positionSeconds = 321
+            row.inboxDismissed = true
+            seed.insert(row)
+            seed.insert(Bookmark(episode: row, positionSeconds: 37))
+            try seed.save()
+            let actor = FeedRefreshActor(modelContainer: container)
+            for pass in 0..<2 {
+                let result = try await actor.refreshOne(
+                    feedURL: url, feed: FakeFeed(parsedFeed([item, item])), autoQueueEnabled: true
+                )
+                XCTAssertEqual(result?.added, 0)
+                XCTAssertEqual(result?.metadataUpdatedCount, pass == 0 ? 1 : 0)
+                XCTAssertNil(result?.newestNewEpisodeGUID)
+                XCTAssertEqual(result?.didAutoQueue, false)
+                let read = ModelContext(container)
+                let rows = try read.fetch(FetchDescriptor<Episode>(sortBy: EpisodeSortOrder.latestFirst.storeSortDescriptors))
+                XCTAssertEqual(rows.count, 2)
+                XCTAssertEqual(rows.first?.guid, guid)
+                let saved = try XCTUnwrap(rows.first { $0.guid == guid })
+                XCTAssertEqual(saved.persistentModelID, row.persistentModelID)
+                XCTAssertEqual(saved.pubDate, d3)
+                XCTAssertEqual(saved.audioURL, audio)
+                XCTAssertEqual(saved.positionSeconds, 321)
+                XCTAssertEqual(saved.bookmarks?.first?.positionSeconds, 37)
+                XCTAssertEqual(saved.playedAt, d2)
+                XCTAssertTrue(saved.inboxDismissed)
+                XCTAssertNil(saved.queueItem)
+                let label = EpisodeRowLabel.label(episodeTitle: saved.title, podcastName: nil,
+                                                  isPlayed: saved.isPlayed, pubDate: saved.pubDate)
+                XCTAssertEqual(label, "Matthew 1; Luke 1, Played, " + d3.formatted(date: .abbreviated, time: .omitted))
+            }
+        }
+    }
+
 
     /// A republished episode (same guid, newer pubDate) that is unplayed and not
     /// queued is re-surfaced: status flips back to `.newEpisode`, `inboxDismissed`
@@ -1376,7 +1530,7 @@ final class FeedRefreshActorTests: XCTestCase {
     }
 
     /// A played episode is never re-surfaced by a republish, even with a newer
-    /// pubDate — its pubDate and status are left untouched.
+    /// pubDate — only its Library metadata advances.
     func testActorRefreshDoesNotResurfacePlayedEpisode() async throws {
         let container = cleanContainer()
         do {
@@ -1397,7 +1551,7 @@ final class FeedRefreshActorTests: XCTestCase {
 
         let stored = try episodes(container)
         let a = try XCTUnwrap(stored.first { $0.guid == "a" })
-        XCTAssertEqual(a.pubDate, d1, "Played episode's pubDate is untouched")
+        XCTAssertEqual(a.pubDate, d3, "Played episode advances in the Library")
         XCTAssertEqual(a.status, .played, "Played status is untouched")
         XCTAssertTrue(a.inboxDismissed, "Not re-surfaced")
     }
@@ -1426,7 +1580,7 @@ final class FeedRefreshActorTests: XCTestCase {
 
         let stored = try episodes(container)
         let a = try XCTUnwrap(stored.first { $0.guid == "a" })
-        XCTAssertEqual(a.pubDate, d1, "Queued episode's pubDate is untouched")
+        XCTAssertEqual(a.pubDate, d3, "Queued episode advances in the Library")
         XCTAssertNotNil(a.queueItem, "Still queued")
         XCTAssertTrue(a.inboxDismissed, "Not re-surfaced")
     }
