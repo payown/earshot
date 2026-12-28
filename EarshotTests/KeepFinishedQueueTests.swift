@@ -215,6 +215,10 @@ final class KeepFinishedQueueTests: XCTestCase {
         service.configure(context: context)
         await service.chooseFolder(folder, enableSharing: false)
         service.setReceivePlaybackEnabled(true)
+        // A launch read defers a position for the loaded episode. When it
+        // becomes upcoming, Queue can use that cache without provider I/O.
+        await service.receiveAtLaunch { episodes[1].persistentModelID }
+        XCTAssertEqual(episodes[1].positionSeconds, 12, "never seek a loaded episode during launch")
         let player = PlayerService()
         player.configure(context: context)
         player.configureQueuePlaceService(service)

@@ -27,13 +27,36 @@ extension AppRuntime {
             await self.downloads.reconcileDownloadPaths()
             try Task.checkCancellation()
             self.settings.configure(context: context)
+            self.listeningPlaces.entitled = { [weak self] in self?.entitlements.isEntitled == true }
             self.listeningPlaces.configure(context: context)
+            #if DEBUG && targetEnvironment(simulator)
+            if ScreenshotHarness.isSeeding && CommandLine.arguments.contains("-placesReviewFixture") {
+                let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                await self.listeningPlaces.chooseFolder(root, enableSharing: false)
+                let feed = "https://example.invalid/demo"
+                try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(for: feed, in: context)
+                try context.save()
+                let stamp = PlacesRow.stamp(.now)
+                let row = PlacesRow(id: ListeningPlacesSubscriptionIdentity.shareableID(feed)!,
+                    updated_at: stamp, kind: "subscription", feed_url: feed, title: "Synthetic podcast",
+                    private: false, subscribed_at: stamp)
+                let base = try ListeningPlacesFormat.encodedDeviceFile(deviceID: "1234abcd",
+                    appVersion: "synthetic", writtenAt: .now, records: [])
+                try PlacesPublication.compose(base, rows: [row], label: false, prior: nil)?
+                    .write(to: root.appending(path: "Listening Places/devices/1234abcd.json"))
+            }
+            #endif
             self.player.configureQueuePlaceService(self.listeningPlaces)
             self.tips.configure(context: context)
             let capSettings = AppSettingsStore(context: context)
             let count = (try? PodcastQuery.followedCount(in: context)) ?? 0
             capSettings.introducePodcastCapGatingIfNeeded(currentPodcastCount: count)
             PlaybackStartup.restoreLastEpisode(into: self.player, context: context)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.listeningPlaces.receiveAtLaunch { self.player.nowPlayingEpisode?.persistentModelID }
+            }
             if !deferNoncriticalMaintenance {
                 await self.performNoncriticalRootMaintenance(container: container)
             }

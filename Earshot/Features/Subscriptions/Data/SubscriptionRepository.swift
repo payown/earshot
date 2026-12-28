@@ -493,7 +493,28 @@ final class SubscriptionRepository {
     /// announcing is the presentation layer's job.
     @discardableResult
     func unsubscribe(_ podcast: Podcast) -> Bool {
-        SubscriptionDeletionRepository(context: context).unsubscribe(podcast)
+        if let result = retainSharedCatalog(podcast) { return result }
+        return SubscriptionDeletionRepository(context: context).unsubscribe(podcast)
+    }
+
+    /// For a shared subscription, preserve the catalog and active player just
+    /// as we do for a peer unfollow. No private CloudKit delete intent.
+    private func retainSharedCatalog(_ podcast: Podcast) -> Bool? {
+        guard LocalAppSettingIdentity.value(for: PlacesLedger.config, in: context) != nil else { return nil }
+        do {
+            if context.hasChanges { try context.save() }
+            let transaction = ModelContext(context.container)
+            let id = podcast.persistentModelID
+            let matches = try transaction.fetch(FetchDescriptor<Podcast>(predicate: #Predicate {
+                $0.persistentModelID == id
+            }))
+            guard let show = matches.first, try PlacesLedger.retainSharedCatalog(show, in: transaction) else { return nil }
+            try transaction.save()
+            NotificationCenter.default.post(name: .earshotSubscriptionsDidChange, object: show.feedURL)
+            NotificationCenter.default.post(name: .earshotInboxDidChange, object: nil)
+            onMerge?()
+            return true
+        } catch { return false }
     }
 
     /// UI deletion must yield while the database scans and cascade save run.
@@ -527,6 +548,7 @@ final class SubscriptionRepository {
             await actor.invalidateSingleRefresh(id)
         }
         await BackgroundFeedRefresher.cancelAndWait()
+        if let result = retainSharedCatalog(podcast) { return result }
         let worker = await SubscriptionDeletionActor.makeBackground(container: context.container)
         if let prepareInboxRemoval {
             do {

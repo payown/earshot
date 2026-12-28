@@ -40,6 +40,8 @@ actor ListeningPlacesCatalogMatcher {
 enum ListeningPlacesPlaybackReceiver {
     struct Result {
         var applied = 0
+        var disagreements = 0
+        var retiredPlaces = 0
         var deferredLoaded = 0
         var deferred = 0
     }
@@ -123,16 +125,16 @@ enum ListeningPlacesPlaybackReceiver {
                 }
             }
         } else if let matchingGUIDs {
-            for id in remoteByID.keys {
-                for guid in matchingGUIDs[id] ?? [] {
-                    let rows = try context.fetch(FetchDescriptor<Episode>(
-                        predicate: #Predicate { $0.guid == guid }
-                    ))
-                    matches[id, default: []].append(contentsOf: rows.filter {
-                        ListeningPlacesFormat.episodeID(
-                            guid: $0.guid, enclosureURL: $0.audioURL
-                        ) == id
-                    })
+            // Avoid one full table query per inbound ID on the UI actor.
+            let guids = Array(Set(matchingGUIDs.values.flatMap { $0 }))
+            for start in stride(from: 0, to: guids.count, by: 256) {
+                let batch = Array(guids[start..<min(start + 256, guids.count)])
+                let rows = try context.fetch(FetchDescriptor<Episode>(
+                    predicate: #Predicate { batch.contains($0.guid) }
+                ))
+                for episode in rows {
+                    let id = ListeningPlacesFormat.episodeID(guid: episode.guid, enclosureURL: episode.audioURL)
+                    if remoteByID[id] != nil { matches[id, default: []].append(episode) }
                 }
             }
         } else {
@@ -195,6 +197,10 @@ enum ListeningPlacesPlaybackReceiver {
                         event, for: episode, in: context
                     )
                     staged.append((episode, event, feed))
+                    if ListeningPlacesMergePlanner.disagreement(local: local, accepted: event) {
+                        result.disagreements += 1
+                    }
+                    if event.isReset { result.retiredPlaces += 1 }
                     result.applied += 1
                 }
             }

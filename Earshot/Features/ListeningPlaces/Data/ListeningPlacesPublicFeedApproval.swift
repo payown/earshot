@@ -79,6 +79,11 @@ enum ListeningPlacesPublicFeedApproval {
         return requested
     }
 
+    static func isApproved(_ feed: String, in context: ModelContext) throws -> Bool {
+        let matches = try LocalAppSettingIdentity.rows(for: key(feed), in: context)
+        return matches.count == 1 && matches.first?.value == verifiedValue
+    }
+
     static func approvedKeys(in context: ModelContext) throws -> Set<String> {
         let prefix = Self.prefix
         let rows = try context.fetch(FetchDescriptor<LocalAppSetting>(predicate: #Predicate {

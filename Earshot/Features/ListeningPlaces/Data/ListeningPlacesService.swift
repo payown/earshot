@@ -75,7 +75,14 @@ actor ListeningPlacesSnapshotLoader {
     func restore(data: Data) throws -> ListeningPlacesRestoredSnapshot {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let file = try decoder.decode(ListeningPlacesDeviceFile.self, from: data)
+        guard data.count <= ListeningPlacesInboundParser.maximumFileBytes, PlacesJSONKeys.unambiguous(data),
+              var root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = root["records"] as? [[String: Any]] else { throw ListeningPlacesFileError.unrecognizedDeviceFile }
+        root["records"] = rows.filter { row in
+            guard let id = row["id"] as? String else { return true }
+            return !id.hasPrefix("sub:") && !id.hasPrefix("folder:")
+        }
+        let file = try decoder.decode(ListeningPlacesDeviceFile.self, from: JSONSerialization.data(withJSONObject: root))
         var signatures: [String: ListeningPlaceRecordSignature] = [:]
         var updatedAtByID: [String: Date] = [:]
         for record in file.records where record.deleted != true {
@@ -208,10 +215,10 @@ actor ListeningPlacesSnapshotLoader {
         // Check the union once, before capping or encoding. A GUID can be
         // shared by public and device-only episodes. Checking prior IDs alone
         // lets a newly generated collision reappear on every other export.
-        if !priorIDs.isEmpty || (!excludedPodcastIDs.isEmpty && !recordsByID.isEmpty) {
-            let candidates = excludedPodcastIDs.isEmpty ? priorIDs : priorIDs.union(recordsByID.keys)
+        if !priorIDs.isEmpty || !recordsByID.isEmpty {
+            let candidates = priorIDs.union(recordsByID.keys)
             let shareable = try attributableRecordIDs(
-                matching: candidates, excludedPodcastIDs: excludedPodcastIDs
+                matching: candidates, excludedPodcastIDs: excludedPodcastIDs, journal: journalValues
             )
             for id in candidates.subtracting(shareable) {
                 recordsByID.removeValue(forKey: id)
@@ -220,7 +227,15 @@ actor ListeningPlacesSnapshotLoader {
             }
         }
         let records = ListeningPlacesFormat.normalizedRecords(Array(recordsByID.values))
-        let data = records == previousRecords ? nil : try ListeningPlacesFormat.encodedDeviceFile(
+        // A restored file has second precision, even when the original
+        // journal event contained fractions. Compare what the encoder emits.
+        let same = records.elementsEqual(previousRecords) { a, b in
+            a.id == b.id && a.kind == b.kind && a.played == b.played && a.deleted == b.deleted
+                && a.positionMilliseconds == b.positionMilliseconds && a.durationMilliseconds == b.durationMilliseconds
+                && a.label == b.label && a.feed == b.feed
+                && floor(a.updatedAt.timeIntervalSince1970) == floor(b.updatedAt.timeIntervalSince1970)
+        }
+        let data = same ? nil : try ListeningPlacesFormat.encodedDeviceFile(
             deviceID: deviceID,
             appVersion: appVersion,
             writtenAt: now,
@@ -257,7 +272,7 @@ actor ListeningPlacesSnapshotLoader {
     }
 
     private func attributableRecordIDs(
-        matching candidateIDs: Set<String>, excludedPodcastIDs: Set<PersistentIdentifier>
+        matching candidateIDs: Set<String>, excludedPodcastIDs: Set<PersistentIdentifier>, journal: [String: String]
     ) throws -> Set<String> {
         guard !candidateIDs.isEmpty else { return [] }
         var shareable = Set<String>()
@@ -278,8 +293,14 @@ actor ListeningPlacesSnapshotLoader {
                 guard candidateIDs.contains(id), let podcast = episode.podcast else { continue }
                 if excludedPodcastIDs.contains(podcast.persistentModelID) {
                     privateMatches.insert(id)
-                } else {
-                    shareable.insert(id)
+                } else if case .event(let event) = ListeningPlacesEventJournal.read(
+                    for: episode, snapshotRawValues: journal
+                ), event.isReset {
+                    // Zero-valued rows are outside the active playback fetch.
+                    // A peer removal also retires the former owned place.
+                    privateMatches.insert(id)
+                } else if !shareable.insert(id).inserted {
+                    privateMatches.insert(id)
                 }
             }
             if episodes.count < 256 { break }
@@ -413,6 +434,21 @@ final class ListeningPlacesService {
         case failed(String)
     }
 
+    private(set) var library = PlacesOptions()
+    private(set) var review = [PlacesReview]()
+    private(set) var preview = [PlacesRow]()
+    private(set) var hasLibraryPreview = false
+    private(set) var libraryStatus = "Subscription exchange is off."
+    private(set) var syncingLibrary = false
+    private var publishing: Bool { enabled || sharingLibrary || withdrawing }
+    private var sharingLibrary: Bool { library.enabled && library.reviewed }
+    private(set) var withdrawing = false
+    private static let withdrawalKey = PlacesLedger.key + "_withdraw"
+    @ObservationIgnored private var libraryObservers = [NSObjectProtocol]()
+    @ObservationIgnored private var policyGeneration = UUID()
+    @ObservationIgnored var entitled: @MainActor () -> Bool = { false }
+    private static let digestKey = PlacesLedger.key + "_digest"
+    nonisolated fileprivate static let statusKey = PlacesLedger.key + "_status"
     private(set) var enabled = false
     private(set) var includeLabels = false
     private(set) var folderName: String?
@@ -444,7 +480,10 @@ final class ListeningPlacesService {
     @ObservationIgnored private var diskMayDifferFromKnownSnapshot = false
     @ObservationIgnored private var removingDeviceFile = false
     @ObservationIgnored private var hasVerifiedPriorRecordAttribution = false
-    @ObservationIgnored private var receiveConsentGeneration = 0
+    @ObservationIgnored private var cachedPeers = [(deviceID: String, file: ListeningPlacesInboundFile)]()
+    @ObservationIgnored private var receiveConsentGeneration = 0 {
+        didSet { cachedPeers.removeAll() }
+    }
     @ObservationIgnored private var receiveOperationID: UUID?
     // A switch-off is not acknowledged until the already-started owned-file
     // replacement returns. No new snapshot may start while this is true.
@@ -532,6 +571,16 @@ final class ListeningPlacesService {
         olderFileObservation = nil
         pendingOlderFileConfirmation = nil
         self.context = context
+        library = (try? PlacesLedger.load(PlacesOptions.self, key: PlacesLedger.config, in: context)) ?? PlacesOptions()
+        libraryStatus = LocalAppSettingIdentity.value(for: Self.statusKey, in: context) ?? "Choose Sync Now to check for changes."
+        withdrawing = LocalAppSettingIdentity.value(for: Self.withdrawalKey, in: context) == "1"
+        for name in [Notification.Name.earshotFoldersDidChange, .earshotSubscriptionsDidChange] {
+            libraryObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if self?.sharingLibrary == true { self?.scheduleWrite() }
+                }
+            })
+        }
         receiveConsentGeneration += 1
         receiveOperationID = nil
         receivePlaybackEnabled = ListeningPlacesPlaybackReceiveConsent.isEnabled(in: context)
@@ -574,12 +623,20 @@ final class ListeningPlacesService {
             }
         }
 
-        if enabled, bookmarkData != nil {
+        if enabled && !sharingLibrary, bookmarkData != nil {
             Task { @MainActor [weak self] in await self?.restoreExistingAndWrite() }
         }
     }
 
     func releasePersistence() {
+        libraryObservers.forEach(NotificationCenter.default.removeObserver)
+        libraryObservers = []
+        library = PlacesOptions()
+        policyGeneration = UUID()
+        review = []
+        preview = []
+        hasLibraryPreview = false
+        withdrawing = false
         receiveConsentGeneration += 1
         bindingID = UUID()
         olderFileObservation = nil
@@ -640,6 +697,7 @@ final class ListeningPlacesService {
             receiveConsentGeneration += 1
             if let context {
                 try ListeningPlacesPlaybackReceiveConsent.setEnabled(false, in: context)
+                try resetLibrary(in: context)
             }
             bindingID = UUID()
             olderFileObservation = nil
@@ -721,6 +779,7 @@ final class ListeningPlacesService {
             enabled = false
             sharingStopPending = false
             status = .off
+            if sharingLibrary { await writeSnapshot() }
             return
         }
         sharingStopPending = false
@@ -777,6 +836,11 @@ final class ListeningPlacesService {
             else {
                 return
             }
+            if peerRead.files.isEmpty && peerRead.skipped.contains(where: { $0.reason == .unavailable }) {
+                cachedPeers = []
+                receivePlaybackStatus = "Could not read playback places. Check the folder in Files, download unavailable files and try again."
+                return
+            }
             let files = peerRead.files.map { file in
                 (deviceID: String(file.fileName.dropLast(5)), data: file.data)
             }
@@ -803,11 +867,15 @@ final class ListeningPlacesService {
                 loadedEpisodeID: loadedEpisodeID,
                 matchingGUIDs: matchingGUIDs
             )
-            receivePlaybackStatus = "Read \(files.count) available device files. "
-                + "Skipped \(peerRead.skipped.count) unavailable or ineligible files. "
+            cachedPeers = result.deferredLoaded > 0 ? parsed : []
+            let skipped = peerRead.skipped.count + files.count - parsed.count
+            receivePlaybackStatus = "Read \(parsed.count) available device files. "
+                + "Skipped \(skipped) unavailable, invalid, stale or unsupported files. "
                 + "Applied \(result.applied) places; \(result.deferredLoaded) wait while loaded; "
                 + "\(result.deferred) could not be applied. "
+                + (result.disagreements > 0 ? "\(result.disagreements) places differed by at least five minutes. Kept the newer positions. " : "")
                 + "Your folder provider may need time to download newer files."
+            if result.retiredPlaces > 0 && enabled { await writeNow() }
         } catch {
             if bindingID == capturedBinding,
                receiveConsentGeneration == capturedConsentGeneration,
@@ -818,68 +886,22 @@ final class ListeningPlacesService {
         }
     }
 
-    /// Opportunistically refreshes just the upcoming Queue episode while the
-    /// current item is still playing. This never delays auto-advance: a slow or
-    /// unavailable folder simply leaves the durable local place unchanged.
-    /// Manual Sync Now remains available independently of this read.
+    /// Retry a deferred place from the last consented read. Auto-advance
+    /// must never initiate a provider read or wait for a download.
     func syncUpcomingQueueEpisode(
         _ episode: Episode,
         stillUpcoming: @MainActor () -> Bool,
         loadedEpisodeID: @MainActor () -> PersistentIdentifier?
     ) async {
-        guard receivePlaybackEnabled, let context, let bookmarkData,
-              !context.hasChanges, !episode.isDeleted,
-              episode.modelContext === context, stillUpcoming() else { return }
-        // A private, device-only or unverified next episode must not trigger
-        // even an automatic read of the shared provider.
-        guard let feed = episode.podcast?.feedURL,
-              episode.status != .expired,
-              let deviceOnly = try? ListeningPlacesFeedPrivacy.deviceOnlyKeys(in: context),
-              ListeningPlacesFeedPrivacy.mayShare(
-                feedURL: feed, deviceOnlyKeys: deviceOnly
-              ),
-              let approved = try? ListeningPlacesPublicFeedApproval.approvedKeys(in: context),
-              approved.contains(ListeningPlacesPublicFeedApproval.key(feed))
-        else { return }
-        let capturedBinding = bindingID
-        let capturedDeviceID = deviceID
-        let capturedConsentGeneration = receiveConsentGeneration
-        let capturedID = ListeningPlacesFormat.episodeID(
-            guid: episode.guid, enclosureURL: episode.audioURL
+        guard receivePlaybackEnabled, !cachedPeers.isEmpty, let context, bookmarkData != nil,
+              !context.hasChanges, !episode.isDeleted, episode.modelContext === context,
+              loadedEpisodeID() != episode.persistentModelID, stillUpcoming(), !Task.isCancelled else { return }
+        let cutoff = Date.now.addingTimeInterval(-180 * 86400)
+        let eligible = cachedPeers.filter { $0.file.writtenAt >= cutoff }
+        _ = try? ListeningPlacesPlaybackReceiver.applyParsed(
+            eligible, in: context, ownDeviceID: deviceID, loadedEpisodeID: loadedEpisodeID,
+            targetEpisode: episode
         )
-        do {
-            let peerRead = try await readOtherDeviceFiles(bookmarkData, capturedDeviceID)
-            let files = peerRead.files.map {
-                (deviceID: String($0.fileName.dropLast(5)), data: $0.data)
-            }
-            let parsed = await Task.detached(priority: .utility) {
-                ListeningPlacesPlaybackReceiver.parsePeerFiles(
-                    files, ownDeviceID: capturedDeviceID, now: .now
-                )
-            }.value
-            guard !Task.isCancelled,
-                  bindingID == capturedBinding,
-                  receiveConsentGeneration == capturedConsentGeneration,
-                  self.bookmarkData == bookmarkData,
-                  self.context === context,
-                  receivePlaybackEnabled,
-                  ListeningPlacesPlaybackReceiveConsent.isEnabled(in: context),
-                  !episode.isDeleted, episode.modelContext === context,
-                  ListeningPlacesFormat.episodeID(
-                    guid: episode.guid, enclosureURL: episode.audioURL
-                  ) == capturedID,
-                  loadedEpisodeID() != episode.persistentModelID,
-                  stillUpcoming()
-            else { return }
-            _ = try ListeningPlacesPlaybackReceiver.applyParsed(
-                parsed, in: context, ownDeviceID: capturedDeviceID,
-                loadedEpisodeID: loadedEpisodeID,
-                targetEpisode: episode
-            )
-        } catch {
-            // Playback never waits for a provider or changes its Queue policy.
-            // The explicit Sync Now control reports read failures to the user.
-        }
     }
 
     func setIncludeLabels(_ value: Bool) async {
@@ -898,7 +920,22 @@ final class ListeningPlacesService {
     func writeNow() async {
         pendingWriteTask?.cancel()
         pendingWriteTask = nil
+        let generation = policyGeneration
         await writeSnapshot()
+        guard generation == policyGeneration, withdrawing, let context else { return }
+        switch status {
+        case .ready, .lastWritten:
+            do {
+                let local = ModelContext(context.container)
+                let message = "Subscription exchange is off."
+                try LocalAppSettingIdentity.setValue("0", for: Self.withdrawalKey, in: local)
+                try LocalAppSettingIdentity.setValue(message, for: Self.statusKey, in: local)
+                try local.save()
+                withdrawing = false
+                libraryStatus = message
+            } catch { libraryStatus = "Retry Write Now to confirm removal." }
+        default: break
+        }
     }
 
     func stopSharingAndRemoveDeviceFile() async {
@@ -916,6 +953,7 @@ final class ListeningPlacesService {
                 || ListeningPlacesPlaybackReceiveConsent.isEnabled(in: configuredContext) {
                 try ListeningPlacesPlaybackReceiveConsent.setEnabled(false, in: configuredContext)
             }
+            try resetLibrary(in: configuredContext)
             receivePlaybackEnabled = false
             receivePlaybackStatus = "Receiving is off."
         } catch {
@@ -960,6 +998,7 @@ final class ListeningPlacesService {
                 }
                 if let observed {
                     let loader = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: context.container)
+                    try verifyDigest(observed, context: context)
                     let restored = try? await loader.restore(data: observed)
                     guard generation == writeGeneration,
                           self.bookmarkData == bookmarkData,
@@ -1055,7 +1094,7 @@ final class ListeningPlacesService {
         let capturedDeviceID = deviceID
         func stillOwnsRestoration() -> Bool {
             generation == writeGeneration
-                && enabled
+                && publishing
                 && self.bookmarkData == bookmarkData
                 && deviceID == capturedDeviceID
                 && bindingID == capturedBindingID
@@ -1079,6 +1118,7 @@ final class ListeningPlacesService {
                 guard let restored, restored.matchesDeviceFile(deviceID: capturedDeviceID) else {
                     throw ListeningPlacesFileError.unrecognizedDeviceFile
                 }
+                try verifyDigest(data, context: context)
                 observedDeviceFile = data
                 hasObservedDeviceFile = true
                 announcedDeviceFileConflict = false
@@ -1113,12 +1153,12 @@ final class ListeningPlacesService {
     }
 
     private func writeSnapshot() async {
-        guard enabled, !removingDeviceFile, !sharingStopPending else { return }
+        guard publishing, !removingDeviceFile, !sharingStopPending else { return }
         // Wait for an older file write before deciding whether this snapshot
         // matches the file. A stale write can still complete after its owner
         // was superseded by a privacy setting change.
         await waitForInFlightFileWrites()
-        guard enabled, !removingDeviceFile, !sharingStopPending,
+        guard publishing, !removingDeviceFile, !sharingStopPending,
               let context, let bookmarkData else { return }
         if !hasRestoredExisting {
             await restoreExistingAndWrite()
@@ -1140,7 +1180,10 @@ final class ListeningPlacesService {
             let loader = await ListeningPlacesSnapshotLoader.makeBackground(
                 modelContainer: context.container
             )
-            let prepared = try await loader.prepare(
+            let exportLibrary = sharingLibrary
+            let options = library
+            let prior = observedDeviceFile
+            let prepared = enabled ? try await loader.prepare(
                 pendingZeroSnapshots: Array(capturedPendingZeroSnapshots.values),
                 includeLabels: capturedIncludeLabels,
                 previousRecords: capturedRecords,
@@ -1148,23 +1191,26 @@ final class ListeningPlacesService {
                 previousUpdatedAtByID: capturedUpdatedAtByID,
                 deviceID: capturedDeviceID,
                 appVersion: "earshot/\(AppInfo.version)",
-                // Normal publishing has no trusted directory/anonymous-fetch
-                // provenance producer yet. Fail closed for every entry point,
-                // including manual Write Now and scheduled refreshes.
                 requirePublicApproval: true,
                 verifyLegacyRecordAttribution: !hasVerifiedPriorRecordAttribution
-            )
+            ) : ListeningPlacesPreparedSnapshot(records: [], signatures: [:], updatedAtByID: [:],
+                                                data: nil, writtenAt: .now, inspectedCount: 0)
+            let mixed = exportLibrary || withdrawing
+            let publication = mixed ? try await loader.libraryPublication(
+                prepared, options: options, device: capturedDeviceID, prior: prior,
+                version: AppInfo.version, includeLibrary: exportLibrary
+            ) : nil
             // Another waiter may have started a write while this snapshot was
             // being prepared. Recheck before comparing or replacing the file.
             await waitForInFlightFileWrites()
             try Task.checkCancellation()
-            guard generation == writeGeneration, enabled, !sharingStopPending,
+            guard generation == writeGeneration, publishing, !sharingStopPending,
                   self.bookmarkData == bookmarkData else {
                 return
             }
             signatures = prepared.signatures
             updatedAtByID = prepared.updatedAtByID
-            let data = try prepared.data ?? (diskMayDifferFromKnownSnapshot
+            let data = mixed ? publication : try prepared.data ?? (diskMayDifferFromKnownSnapshot
                 ? ListeningPlacesFormat.encodedDeviceFile(
                     deviceID: capturedDeviceID,
                     appVersion: "earshot/\(AppInfo.version)",
@@ -1172,10 +1218,18 @@ final class ListeningPlacesService {
                     records: prepared.records
                 ) : nil)
             guard let data else {
+                if let prior, replaceDeviceFile != nil {
+                    let observed = try await readObservedDeviceFile(bookmarkData, capturedDeviceID)
+                    guard generation == writeGeneration, bindingID == capturedBindingID else { return }
+                    guard observed == prior else { throw ListeningPlacesFileError.deviceFileChanged }
+                }
                 removeConsumedPendingZeros(capturedPendingZeroSnapshots)
                 hasVerifiedPriorRecordAttribution = true
                 status = .ready
                 return
+            }
+            guard data.count <= ListeningPlacesInboundParser.maximumFileBytes else {
+                throw ListeningPlacesInboundParseError.tooLarge
             }
             diskMayDifferFromKnownSnapshot = true
             let writeID = UUID()
@@ -1198,6 +1252,11 @@ final class ListeningPlacesService {
                 // Publish the successful CAS baseline before this tracked task
                 // completes. Waiters can then safely prepare a newer privacy
                 // snapshot even if this write's generation was superseded.
+                if let context = self.context {
+                    let local = ModelContext(context.container)
+                    try LocalAppSettingIdentity.setValue(PlacesPublication.digest(data), for: Self.digestKey + capturedDeviceID, in: local)
+                    try local.save()
+                }
                 self.observedDeviceFile = data
                 self.hasObservedDeviceFile = true
             }
@@ -1212,7 +1271,7 @@ final class ListeningPlacesService {
             do {
                 try await write.value
             } catch {
-                if !(error is CancellationError), generation == writeGeneration, enabled,
+                if !(error is CancellationError), generation == writeGeneration, publishing,
                    self.bookmarkData == bookmarkData {
                     logFailureStage("replace device file", error)
                     fail(error)
@@ -1231,7 +1290,7 @@ final class ListeningPlacesService {
                 olderFileObservation = nil
                 pendingOlderFileConfirmation = nil
             }
-            guard generation == writeGeneration, enabled, self.bookmarkData == bookmarkData else {
+            guard generation == writeGeneration, publishing, self.bookmarkData == bookmarkData else {
                 return
             }
             lastWrittenRecords = prepared.records
@@ -1243,7 +1302,7 @@ final class ListeningPlacesService {
             status = .lastWritten(prepared.writtenAt)
         } catch {
             guard generation == writeGeneration,
-                  enabled,
+                  publishing,
                   self.bookmarkData == bookmarkData else { return }
             if error is CancellationError {
                 status = .ready
@@ -1254,8 +1313,13 @@ final class ListeningPlacesService {
     }
 
     private func fail(_ error: Error) {
-        status = .failed(error.localizedDescription)
         let cocoaError = error as NSError
+        if (cocoaError.domain == NSCocoaErrorDomain && [NSFileWriteNoPermissionError, NSFileWriteVolumeReadOnlyError].contains(cocoaError.code))
+            || (cocoaError.domain == NSPOSIXErrorDomain && [Int(EROFS), Int(EACCES)].contains(cocoaError.code)) {
+            status = .failed("The folder is read-only or access was denied. Check write permission in Files or choose another folder.")
+        } else {
+            status = .failed(error.localizedDescription)
+        }
         AppLog.data.error(
             "Listening Places operation failed [\(cocoaError.domain, privacy: .public) \(cocoaError.code, privacy: .public)]"
         )
@@ -1395,4 +1459,288 @@ final class ListeningPlacesService {
     var isOlderConfirmationInFlightForTesting: Bool { olderConfirmationInFlight != nil }
     @ObservationIgnored private(set) var olderConfirmationDeliveriesForTesting = 0
 #endif
+}
+
+extension ListeningPlacesSnapshotLoader {
+    struct LibraryOutcome: Sendable {
+        let options: PlacesOptions
+        let status: String
+        let preview: [PlacesRow]
+        let pending: [PlacesReview]
+        let changed: Bool
+    }
+
+    func planLibrary(options: PlacesOptions, own: String, scan: PlacesEvent.Scan, accepting: [PlacesEvent],
+                     declining: [PlacesEvent], limit: Int, finish: Bool, reviewedRows: [PlacesRow]?, skipped: Int) throws -> LibraryOutcome {
+        modelContext.autosaveEnabled = false
+        let graph = try PlacesLibraryStore(modelContext, options: options, own: own)
+        // A missing newer follow can turn an older tombstone into a false winner.
+        // Keep valid non-destructive rows from otherwise readable peer files.
+        let holdRemovals = scan.invalid > 0 || scan.conflicts > 0
+        let events = scan.events.filter { !holdRemovals || !$0.row.removed }
+        for event in declining where events.contains(event) { graph.ledger.dismissed[event.id] = event }
+        try graph.merge(events, accepting: accepting, limit: limit)
+        let rows = try graph.snapshot()
+        var next = options
+        let ordered = rows.sorted { $0.id < $1.id }
+        let changedDuringReview = finish && reviewedRows != ordered
+        if finish && !changedDuringReview && graph.pending.isEmpty && skipped == 0 && !holdRemovals {
+            next.reviewed = true
+        }
+        let summary = "\(rows.count) eligible records. \(graph.excludedCount) shows excluded. \(graph.applied.count) applied. \(graph.pending.count) for review. \(graph.deferred) deferred. \(skipped) files unavailable or skipped."
+            + (changedDuringReview ? " The sharing list changed. Check the new list before finishing." : "")
+            + (skipped > 0 ? " Check access and download unavailable files in Files, then retry." : "")
+            + (holdRemovals ? " Removals and first sharing are paused. Correct the affected files and retry Sync Now." : "")
+            + (scan.stale > 0 ? " Ignored \(scan.stale) stale files." : "")
+            + (scan.invalid > 0 ? " Ignored \(scan.invalid) invalid or unsupported files. Check the other app’s export." : "")
+            + (scan.conflicts > 0 ? " Held \(scan.conflicts) conflicting records. Resolve duplicates on the other device." : "")
+            + (rows.count > 1000 ? " Only the newest 1,000 combined records fit." : "")
+            + (graph.deferred > 0 ? " Check private sync changes, free plan capacity, duplicate feeds and folder memberships." : "")
+            + (graph.applied.isEmpty ? "" : " " + graph.applied.prefix(5).joined(separator: ". "))
+        try LocalAppSettingIdentity.setValue(summary, for: ListeningPlacesService.statusKey, in: modelContext)
+        return LibraryOutcome(options: next, status: summary, preview: next.reviewed ? [] : ordered,
+                              pending: graph.pending, changed: !graph.applied.isEmpty)
+    }
+
+    func commitLibrary() throws {
+        try Task.checkCancellation()
+        try modelContext.save()
+    }
+
+    func libraryPublication(_ prepared: ListeningPlacesPreparedSnapshot, options: PlacesOptions,
+                            device: String, prior: Data?, version: String, includeLibrary: Bool) throws -> Data? {
+        var rows = [PlacesRow]()
+        if includeLibrary {
+            let library = try PlacesLibraryStore(modelContext, options: options, own: device)
+            rows = try library.snapshot()
+            try Task.checkCancellation()
+            if modelContext.hasChanges { try modelContext.save() }
+        }
+        let data = try ListeningPlacesFormat.encodedDeviceFile(deviceID: device, appVersion: "earshot/" + version,
+            writtenAt: prepared.writtenAt, records: prepared.records)
+        return try PlacesPublication.compose(data, rows: rows, label: includeLibrary && options.deviceLabel, prior: prior)
+    }
+}
+
+extension ListeningPlacesService {
+    private func verifyDigest(_ data: Data, context: ModelContext) throws {
+        guard replaceDeviceFile != nil else { return }
+        let local = ModelContext(context.container)
+        let saved = try LocalAppSettingIdentity.rows(for: Self.digestKey + deviceID, in: local)
+        guard saved.count == 1 && saved.first?.value == PlacesPublication.digest(data)
+        else { throw ListeningPlacesFileError.deviceFileChanged }
+    }
+
+    private func resetLibrary(in context: ModelContext) throws {
+        policyGeneration = UUID()
+        let local = ModelContext(context.container)
+        try PlacesLedger.save(PlacesOptions(), key: PlacesLedger.config, in: local)
+        try LocalAppSettingIdentity.setValue("0", for: Self.withdrawalKey, in: local)
+        try LocalAppSettingIdentity.setValue("Subscription exchange is off.", for: Self.statusKey, in: local)
+        try local.save()
+        library = PlacesOptions()
+        withdrawing = false
+        review = []
+        preview = []
+        hasLibraryPreview = false
+        libraryStatus = "Subscription exchange is off."
+    }
+
+    func changeLibrary(_ key: WritableKeyPath<PlacesOptions, Bool>, to value: Bool) async {
+        guard let context, bookmarkData != nil, !removingDeviceFile else { return }
+        var next = library
+        next[keyPath: key] = value
+        if !next.enabled { next = PlacesOptions() }
+        let generation = UUID()
+        policyGeneration = generation
+        writeGeneration += 1
+        let wasSharing = sharingLibrary
+        do {
+            let local = ModelContext(context.container)
+            try PlacesLedger.save(next, key: PlacesLedger.config, in: local)
+            let withdraw = (wasSharing || withdrawing) && !next.enabled
+            let message = withdraw ? "Exchange stopped. The previous file may still be readable. Retry Write Now or remove your file in Files."
+                : (next.enabled ? "Choose Sync Now to review changes." : "Subscription exchange is off.")
+            try LocalAppSettingIdentity.setValue(withdraw ? "1" : "0", for: Self.withdrawalKey, in: local)
+            try LocalAppSettingIdentity.setValue(message, for: Self.statusKey, in: local)
+            try local.save()
+            library = next
+            review = []
+            preview = []
+            hasLibraryPreview = false
+            libraryStatus = message
+            await waitForInFlightFileWrites()
+            guard generation == policyGeneration else { return }
+            withdrawing = withdraw
+            if withdrawing || sharingLibrary { await writeNow() }
+        } catch {
+            libraryStatus = "Could not save the sharing choice. Try again."
+        }
+    }
+
+    func receiveAtLaunch(loaded: @MainActor () -> PersistentIdentifier?) async {
+        let binding = bindingID
+        if library.enabled { await syncLibrary() }
+        guard bindingID == binding else { return }
+        if receivePlaybackEnabled { await syncPlaybackNow(loadedEpisodeID: loaded) }
+    }
+
+    func syncLibrary(accepting: [PlacesEvent] = [], finishReview: Bool = false,
+                     declining: [PlacesEvent] = []) async {
+        guard library.enabled, !syncingLibrary, let context, let bookmarkData, !removingDeviceFile else { return }
+        syncingLibrary = true
+        writeGeneration += 1
+        pendingWriteTask?.cancel()
+        defer { syncingLibrary = false }
+        let generation = policyGeneration
+        let binding = bindingID
+        let own = deviceID
+        libraryStatus = "Checking shared subscriptions."
+        do {
+            let result = try await readOtherDeviceFiles(bookmarkData, own)
+            guard generation == policyGeneration, binding == bindingID, library.enabled else { return }
+            guard result.skipped.isEmpty else {
+                // Do not apply a partial view or rewrite the owned file on a provider failure.
+                hasLibraryPreview = false
+                preview = []
+                review = []
+                libraryStatus = "Subscription sync paused. Could not read all device files. Check access, download unavailable files in Files and retry Sync Now."
+                let local = ModelContext(context.container)
+                try LocalAppSettingIdentity.setValue(libraryStatus, for: Self.statusKey, in: local)
+                try local.save()
+                return
+            }
+            let scan = await Task.detached(priority: .utility) {
+                PlacesEvent.scan(result.files, own: own, now: .now)
+            }.value
+            let urls = scan.events.flatMap { [$0.row.feed_url].compactMap { $0 } + ($0.row.alt_urls ?? []) }
+            await SubscriptionCapacityWriteGate.shared.acquire()
+            await PodcastIdentityWriteGate.shared.acquire(feedURLs: urls)
+            do {
+                try Task.checkCancellation()
+                if generation == policyGeneration, binding == bindingID, library.enabled {
+                    guard !context.hasChanges else { throw ListeningPlacesPlaybackReceiveConsent.ConsentError.unsavedChanges }
+                    let maximum = entitled() ? Int.max : PodcastCapPolicy.effectiveFreeLimit(
+                        grandfatheredCount: AppSettingsStore(context: context).grandfatheredPodcastCount())
+                    let worker = await ListeningPlacesSnapshotLoader.makeBackground(modelContainer: context.container)
+                    let outcome = try await worker.planLibrary(
+                        options: library, own: own, scan: scan, accepting: accepting, declining: declining,
+                        limit: maximum, finish: finishReview, reviewedRows: hasLibraryPreview ? preview : nil,
+                        skipped: result.skipped.count)
+                    guard generation == policyGeneration, binding == bindingID, library.enabled,
+                          !context.hasChanges else { throw CancellationError() }
+                    try await worker.commitLibrary()
+                    guard generation == policyGeneration, binding == bindingID else { throw CancellationError() }
+                    if outcome.options != library {
+                        let local = ModelContext(context.container)
+                        try PlacesLedger.save(outcome.options, key: PlacesLedger.config, in: local)
+                        try local.save()
+                    }
+                    preview = outcome.preview
+                    hasLibraryPreview = !outcome.options.reviewed
+                    review = outcome.pending
+                    library = outcome.options
+                    libraryStatus = outcome.status
+                    if outcome.changed {
+                        NotificationCenter.default.post(name: .earshotSubscriptionsDidChange, object: nil)
+                        NotificationCenter.default.post(name: .earshotFoldersDidChange, object: nil)
+                        NotificationCenter.default.post(name: .earshotInboxDidChange, object: nil)
+                    }
+                }
+            } catch {
+                await PodcastIdentityWriteGate.shared.release(feedURLs: urls)
+                await SubscriptionCapacityWriteGate.shared.release()
+                throw error
+            }
+            await PodcastIdentityWriteGate.shared.release(feedURLs: urls)
+            await SubscriptionCapacityWriteGate.shared.release()
+            if generation == policyGeneration, binding == bindingID, sharingLibrary { await writeNow() }
+        } catch {
+            guard generation == policyGeneration, binding == bindingID else { return }
+            libraryStatus = (error as? ListeningPlacesFileError)?.localizedDescription
+                ?? "Could not sync subscriptions. Let changes finish saving, download the folder in Files or choose it again, then retry."
+            let local = ModelContext(context.container)
+            try? LocalAppSettingIdentity.setValue(libraryStatus, for: Self.statusKey, in: local)
+            try? local.save()
+        }
+    }
+
+    func deviceOnly(_ feed: String, enabled: Bool) async {
+        guard let context else { return }
+        let local = ModelContext(context.container)
+        do {
+            if enabled { try ListeningPlacesFeedPrivacy.stageDeviceOnly(feedURL: feed, in: local) }
+            else { try ListeningPlacesFeedPrivacy.clearForExplicitSharing(feedURL: feed, in: local) }
+            try local.save()
+            policyGeneration = UUID()
+            writeGeneration += 1
+            review = []
+            preview = []
+            hasLibraryPreview = false
+            hasVerifiedPriorRecordAttribution = false
+            if publishing { await writeNow() }
+        } catch { libraryStatus = "Could not save the device-only choice. Try again." }
+    }
+}
+
+extension ListeningPlacesService {
+    func verify(feed: String, term: String) async -> Bool {
+        let generation = policyGeneration
+        guard let context, PlacesRow.safeURL(feed),
+              case .results(let results) = await ITunesSearchService().search(term),
+              let match = results.first(where: { $0.feedURL == feed }),
+              let directory = match.directoryResponseURL, generation == policyGeneration else { return false }
+        let verifier = AnonymousVerifiedDirectoryFeed(directoryResponseURL: directory, directoryFeedURL: feed,
+                                                      fallback: NoFallback())
+        let local = ModelContext(context.container)
+        do {
+            _ = try await verifier.fetch(feed)
+            guard let evidence = await verifier.verifiedEvidence(), generation == policyGeneration,
+                  try ListeningPlacesFeedPrivacy.mayShare(feedURL: feed, in: local) else { return false }
+            try ListeningPlacesPublicFeedApproval.stageVerifiedDirectoryEvidence(evidence, in: local)
+            try local.save()
+            if library.enabled { await syncLibrary() }
+            return true
+        } catch { return false }
+    }
+}
+
+extension ListeningPlacesService {
+    /// An unavailable provider cannot be required to cooperate with revocation.
+    /// Retire the old writer without claiming or deleting its file.
+    func forgetUnavailableFolder() async {
+        guard let context, !removingDeviceFile else { return }
+        writeGeneration += 1
+        receiveConsentGeneration += 1
+        policyGeneration = UUID()
+        pendingWriteTask?.cancel()
+        sharingStopPending = true
+        do {
+            let local = ModelContext(context.container)
+            let fresh = Self.makeDeviceID()
+            try ListeningPlacesPlaybackReceiveConsent.stageEnabled(false, in: local)
+            try PlacesLedger.save(PlacesOptions(), key: PlacesLedger.config, in: local)
+            try LocalAppSettingIdentity.setValue("0", for: Self.withdrawalKey, in: local)
+            for (key, value) in [(SettingsKey.listeningPlacesEnabled, "false"),
+                                 (SettingsKey.listeningPlacesBookmark, ""),
+                                 (SettingsKey.listeningPlacesFolderName, ""),
+                                 (SettingsKey.listeningPlacesDeviceID, fresh),
+                                 (SettingsKey.listeningPlacesIncludeLabels, "false"),
+                                 (Self.statusKey, "Disconnected. The previous file may still be readable in Files.")] {
+                try LocalAppSettingIdentity.setValue(value, for: key, in: local)
+            }
+            try local.save()
+            await waitForInFlightFileWrites()
+            guard self.context === context else { return }
+            releasePersistence()
+            enabled = false
+            folderName = nil
+            bookmarkData = nil
+            includeLabels = false
+            deviceID = fresh
+            configure(context: context)
+        } catch {
+            fail(error)
+        }
+    }
 }
