@@ -72,6 +72,7 @@ struct QueueScreen: View {
 
     @Query(sort: \QueueItem.position) private var items: [QueueItem]
 
+    @State private var positionCache = QueuePlaybackPositions.Cache()
     @State private var confirmingClearQueue = false
     @State private var showNotesEpisode: Episode?
     @State private var sharingEpisode: Episode?
@@ -424,31 +425,31 @@ struct QueueScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        if episodes.isEmpty {
+        let ordered = episodes
+        if ordered.isEmpty {
             ContentUnavailableView(
                 "Queue is empty",
                 systemImage: "list.bullet",
                 description: Text("Episodes you add to the queue appear here.")
             )
             .accessibilityFocused($focusEmptyQueue)
-        } else if searchActive && EpisodeSearchFilter.filter(episodes, query: searchText).isEmpty {
+        } else if searchActive && EpisodeSearchFilter.filter(ordered, query: searchText).isEmpty {
             // A search is active and nothing in the queue matches — covers both
             // flat and grouped modes (a group survives filtering only if one of
             // its episodes matches, so no-match overall means no groups either).
             NoSearchMatchesView(query: searchText)
         } else if settings.queueGrouping == .none {
-            flatList
+            flatList(ordered)
         } else {
-            groupedList
+            groupedList(positions: positionCache.positions(for: ordered))
         }
     }
 
     // MARK: Flat
 
-    private var flatList: some View {
+    private func flatList(_ queueEpisodes: [Episode]) -> some View {
         // Resolve relationships once per render, not once per realized row just
         // to count the queue. Keep this local so query changes rebuild it.
-        let queueEpisodes = episodes
         let total = queueEpisodes.count
         // Filter WITHOUT re-numbering: `index` stays each row's position in the
         // full queue, so a filtered row still speaks its true "position X of Y"
@@ -477,17 +478,17 @@ struct QueueScreen: View {
     // MARK: Grouped
 
     @ViewBuilder
-    private var groupedList: some View {
+    private func groupedList(positions: QueuePlaybackPositions) -> some View {
         if settings.queueGrouping == .folder {
             let folderGrouping = repo.groupedQueueByFolder()
             groupedList(
-                groups: filtered(folderGrouping.groups),
+                positions: positions, groups: filtered(folderGrouping.groups),
                 moveMode: .groupedByFolder(resolution: folderGrouping.resolution),
                 folderGrouping: folderGrouping
             )
         } else {
             groupedList(
-                groups: filtered(repo.groupedQueue()),
+                positions: positions, groups: filtered(repo.groupedQueue()),
                 moveMode: .grouped,
                 folderGrouping: nil
             )
@@ -511,29 +512,31 @@ struct QueueScreen: View {
 
     @ViewBuilder
     private func groupedList(
-        groups: [QueueGroup],
+        positions: QueuePlaybackPositions, groups: [QueueGroup],
         moveMode: QueueMoveMode,
         folderGrouping: QueueFolderGrouping?
     ) -> some View {
         if useVoiceOver && !selection.isSelecting && queueEditMode != .active,
            let presentation = GroupTableState(groups: groups, mode: moveMode, picked: pickedItem,
-               detail: selectedDetailEpisode?.persistentModelID, order: quickActions.queueActions, size: dynamicTypeSize) {
+               detail: selectedDetailEpisode?.persistentModelID, order: quickActions.queueActions, size: dynamicTypeSize,
+               positions: positions) {
             GroupTableBridge(
                 moveFocus: tableMove, state: presentation,
                 actions: { groupHeaderActions($0, folderGrouping: folderGrouping) },
                 content: { episode, kind in
-                    AnyView(row(episode, position: nil, total: nil, moveMode: moveMode,
+                    AnyView(row(episode, position: positions[episode.persistentModelID],
+                                total: positions.total, moveMode: moveMode,
                                 displayedGroups: groups, groupKind: kind)
                         .environment(runtime).environment(settings).environment(quickActions)
                         .environment(player).environment(downloads).environment(\.modelContext, context)
                         .environment(\.dynamicTypeSize, dynamicTypeSize))
                 })
         } else {
-            swiftUIGroupList(groups: groups, moveMode: moveMode, folderGrouping: folderGrouping)
+            swiftUIGroupList(positions: positions, groups: groups, moveMode: moveMode, folderGrouping: folderGrouping)
         }
     }
 
-    private func swiftUIGroupList(groups: [QueueGroup], moveMode: QueueMoveMode,
+    private func swiftUIGroupList(positions: QueuePlaybackPositions, groups: [QueueGroup], moveMode: QueueMoveMode,
                                   folderGrouping: QueueFolderGrouping?) -> some View {
         // Filter within each group and hide groups the search empties (#457).
         // The header's "N episodes" count then reflects the visible rows, which
@@ -544,8 +547,8 @@ struct QueueScreen: View {
                     ForEach(group.episodes) { episode in
                         row(
                             episode,
-                            position: nil,
-                            total: nil,
+                            position: positions[episode.persistentModelID],
+                            total: positions.total,
                             moveMode: moveMode,
                             displayedGroups: groups,
                             groupKind: group.kind

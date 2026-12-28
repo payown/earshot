@@ -2,6 +2,34 @@ import SwiftData
 import SwiftUI
 import UIKit
 
+/// Capture playback order before grouping or search. The cache is local to a
+/// Queue screen and never retains live SwiftData objects. Cells only look up IDs.
+@MainActor final class QueuePlaybackPositions {
+    private let order: [PersistentIdentifier]
+    private let ranks: [PersistentIdentifier: Int]
+    var total: Int { order.count }
+
+    private init(_ ids: [PersistentIdentifier]) {
+        order = ids
+        ranks = Dictionary(ids.enumerated().map { ($0.element, $0.offset + 1) },
+                           uniquingKeysWith: { first, _ in first })
+    }
+
+    subscript(id: PersistentIdentifier) -> Int? { ranks[id] }
+
+    @MainActor final class Cache {
+        private var current: QueuePlaybackPositions?
+
+        func positions(for episodes: [Episode]) -> QueuePlaybackPositions {
+            let ids = episodes.map(\.persistentModelID)
+            if let current, current.order == ids { return current }
+            let updated = QueuePlaybackPositions(ids)
+            current = updated
+            return updated
+        }
+    }
+}
+
 /// Invalid or transient duplicate identities fall back to the existing renderer.
 @MainActor struct GroupTableState {
     struct Section: Equatable {
@@ -18,10 +46,13 @@ import UIKit
     let detail: PersistentIdentifier?
     let order: [QueueItemAction]
     let size: DynamicTypeSize
+    let positions: QueuePlaybackPositions?
 
     init?(groups: [QueueGroup], mode: QueueMoveMode = .grouped,
           picked: QueuePickedItem? = nil, detail: PersistentIdentifier? = nil,
-          order: [QueueItemAction] = [], size: DynamicTypeSize = .large) {
+          order: [QueueItemAction] = [], size: DynamicTypeSize = .large,
+          positions: QueuePlaybackPositions? = nil) {
+        self.positions = positions
         var index = [QueueGroup.Kind: QueueGroup]()
         var rows = [PersistentIdentifier: (Episode, QueueGroup.Kind)]()
         var sections = [Section]()
@@ -52,7 +83,9 @@ import UIKit
     }
 
     func samePresentation(as other: Self) -> Bool {
-        sections == other.sections && mode == other.mode && picked == other.picked &&
+        // Flat order can change while visible sections stay identical.
+        // Refresh those cells without rebuilding the snapshot or moving focus.
+        positions === other.positions && sections == other.sections && mode == other.mode && picked == other.picked &&
         detail == other.detail && order == other.order && size == other.size
     }
 }

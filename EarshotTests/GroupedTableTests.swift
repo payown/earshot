@@ -132,3 +132,37 @@ import SwiftData
         XCTAssertEqual(repo.groupedQueueByFolder().groups.first?.kind, .unfiled)
     }
 }
+
+extension GroupedTableTests {
+    func testPlaybackPositionsSurviveGroupingFilteringAndOrderOnlyUpdates() throws {
+        let context = TestStore.freshContext()
+        let repo = try seed(context)
+        let rows = repo.queue()
+        XCTAssertEqual(rows.count, 6)
+        // A1 B1 C1 A2 B2. B1 is second in playback, third on screen, first in B.
+        let playback = [rows[0], rows[2], rows[4], rows[1], rows[3]]
+        let cache = QueuePlaybackPositions.Cache()
+        let first = cache.positions(for: playback)
+        let target = rows[2].persistentModelID
+        XCTAssertEqual(first[target], 2)
+        XCTAssertEqual(first.total, 5)
+        let match = EpisodeSearchFilter.filter(playback, query: rows[2].title)
+        XCTAssertEqual(match.map(\.persistentModelID), [target])
+        let group = repo.groupedQueue()[1]
+        let filtered = QueueGroup(kind: group.kind, title: group.title, episodes: match, podcast: group.podcast)
+        let initial = try XCTUnwrap(GroupTableState(groups: [filtered], positions: first))
+        for _ in 0..<32 { XCTAssertTrue(cache.positions(for: playback) === first) }
+
+        let moved = cache.positions(for: [rows[0], rows[1], rows[2], rows[4], rows[3]])
+        XCTAssertEqual(moved[target], 3)
+        XCTAssertEqual(moved.total, 5)
+        let changed = try XCTUnwrap(GroupTableState(groups: [filtered], positions: moved))
+        XCTAssertTrue(initial.sameTopology(as: changed))
+        XCTAssertFalse(initial.samePresentation(as: changed))
+        let deleted = cache.positions(for: [rows[0], rows[2], rows[4], rows[3]])
+        XCTAssertEqual(deleted[target], 2)
+        XCTAssertEqual(deleted.total, 4)
+        XCTAssertNil(deleted[rows[1].persistentModelID])
+        XCTAssertEqual(first[target], 2)
+    }
+}
