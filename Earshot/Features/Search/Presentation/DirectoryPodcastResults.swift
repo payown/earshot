@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// The shared directory-result renderer used by both typed search and Apple
 /// category charts. Keeping navigation and Follow / Unfollow behavior here means
@@ -20,6 +21,7 @@ struct DirectoryPodcastResults: View {
     @State private var libraryCache = DirectoryLibraryCache()
     @AccessibilityFocusState(for: .voiceOver) private var focusedResult: String?
     @State private var detailOpener: DirectoryReturnTarget?
+    @State private var chartHandoff: ChartFocusHandoff?
     @State private var detailVisible = false
     @State private var navigation: DirectoryPodcastNavigation?
     @State private var subscribeFolderPick: FolderPickRequest?
@@ -70,6 +72,11 @@ struct DirectoryPodcastResults: View {
             }
             .onAppear { detailVisible = true }
             .onDisappear { detailVisible = false }
+        }
+        .onChange(of: navigation == nil) { _, popping in
+            if isCategoryChart, popping, detailVisible, voiceOverEnabled {
+                chartHandoff?.captureOutgoingButton(voiceOverElement)
+            }
         }
         // The binding can clear before the native pop has finished. Wait for
         // both signals and consume the opener once, without a delayed refocus.
@@ -133,10 +140,21 @@ struct DirectoryPodcastResults: View {
         if updated != remoteDescriptions { remoteDescriptions = updated }
     }
 
+    private var voiceOverElement: NSObject? {
+        UIAccessibility.focusedElement(using: .notificationVoiceOver) as? NSObject
+    }
+
     private func restoreDetailFocus() {
         guard let opener = detailOpener else { return }
+        let handoff = chartHandoff
         detailOpener = nil
-        if voiceOverEnabled, let id = opener.resolve(in: results, focused: focusedResult) {
+        chartHandoff = nil
+        guard voiceOverEnabled, let id = opener.resolve(in: results, focused: focusedResult) else { return }
+        if let row = handoff?.returnRow(current: voiceOverElement) {
+            // UIKit can keep the same Back element focused while changing its
+            // destination. Give VoiceOver the live row directly, exactly once.
+            UIAccessibility.post(notification: .layoutChanged, argument: row)
+        } else {
             focusedResult = id
         }
     }
@@ -145,6 +163,8 @@ struct DirectoryPodcastResults: View {
         let existing = podcasts.first { FeedURLIdentity.matches($0.feedURL, result.feedURL) }
         detailOpener = voiceOverEnabled && (isCategoryChart || existing == nil)
             ? DirectoryReturnTarget(result) : nil
+        chartHandoff = isCategoryChart && voiceOverEnabled && focusedResult == result.id
+            ? ChartFocusHandoff(row: voiceOverElement, expectedLabel: result.directoryRowLabel) : nil
         navigation = existing.map(DirectoryPodcastNavigation.subscribed) ?? .preview(result)
     }
 
@@ -195,6 +215,12 @@ struct DirectoryPodcastResults: View {
     }
 }
 
+private extension PodcastSearchResult {
+    var directoryRowLabel: String {
+        [title, author].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
 /// One directory result with the exact two-action interaction used everywhere:
 /// Activate opens the show; the named action follows or unfollows it.
 private struct DirectoryPodcastRow: View {
@@ -239,7 +265,7 @@ private struct DirectoryPodcastRow: View {
                 .controlSize(.large)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([result.title, result.author].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(result.directoryRowLabel)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens this podcast")
         // Keep the same accessibility element when RSS descriptions arrive
@@ -296,6 +322,37 @@ struct DirectoryReturnTarget {
         guard focused == nil || focused == id,
               results.contains(where: { $0.id == id && $0.feedURL == feedURL }) else { return nil }
         return id
+    }
+}
+
+/// Keep only weak references across the push. A recreated or recycled row
+/// must fall back to SwiftUI's stable result ID. Never depend on Back's wording.
+@MainActor
+final class ChartFocusHandoff {
+    private weak var row: NSObject?
+    private weak var button: NSObject?
+    private let rowLabel: String
+    private var buttonLabel: String?
+
+    init?(row: NSObject?, expectedLabel: String) {
+        guard let row, row.accessibilityTraits.contains(.button),
+              let label = row.accessibilityLabel, !label.isEmpty, label == expectedLabel else { return nil }
+        self.row = row
+        rowLabel = label
+    }
+
+    func captureOutgoingButton(_ element: NSObject?) {
+        guard let element, element !== row, element.accessibilityTraits.contains(.button) else { return }
+        button = element
+        buttonLabel = element.accessibilityLabel
+    }
+
+    func returnRow(current: NSObject?) -> NSObject? {
+        guard let current, current === button, current.accessibilityTraits.contains(.button),
+              let buttonLabel, let label = current.accessibilityLabel, label != buttonLabel,
+              let row, row.accessibilityLabel == rowLabel, row.accessibilityTraits.contains(.button),
+              !row.accessibilityFrame.isEmpty else { return nil }
+        return row
     }
 }
 

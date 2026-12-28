@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Earshot
 
@@ -18,6 +19,49 @@ final class ApplePodcastCategoryTests: XCTestCase {
         XCTAssertNil(target.resolve(in: [other, updated], focused: "a"))
         XCTAssertNil(target.resolve(in: [other], focused: nil))
         XCTAssertNil(target.resolve(in: [row("b", "https://different.invalid")], focused: nil))
+    }
+
+    @MainActor
+    func testChartHandoffRequiresSameRelabeledButtonAndLiveOriginalRow() throws {
+        let row = UIButton(frame: CGRect(x: 10, y: 100, width: 250, height: 44))
+        row.accessibilityTraits = .button
+        row.accessibilityFrame = row.frame
+        row.accessibilityLabel = "Show"
+        let back = UIButton()
+        back.accessibilityTraits = .button
+        back.accessibilityLabel = "Arts"
+        XCTAssertNil(ChartFocusHandoff(row: row, expectedLabel: "Different show"))
+        let handoff = try XCTUnwrap(ChartFocusHandoff(row: row, expectedLabel: "Show"))
+        XCTAssertNil(handoff.returnRow(current: back))
+        handoff.captureOutgoingButton(back)
+        XCTAssertNil(handoff.returnRow(current: back))
+        back.accessibilityLabel = "Browse categories"
+        XCTAssertTrue(handoff.returnRow(current: back) === row)
+        XCTAssertNil(handoff.returnRow(current: UIButton()))
+        XCTAssertNil(handoff.returnRow(current: nil))
+        row.accessibilityLabel = "Reused"
+        XCTAssertNil(handoff.returnRow(current: back))
+    }
+
+    @MainActor
+    func testChartHandoffDoesNotRetainRemovedRowOrRedirectHeadingReturn() throws {
+        var row: UIButton? = UIButton(frame: CGRect(x: 10, y: 100, width: 250, height: 44))
+        row?.accessibilityLabel = "Show"
+        let handoff = try XCTUnwrap(ChartFocusHandoff(row: row, expectedLabel: "Show"))
+        let heading = UILabel()
+        heading.accessibilityLabel = "Detail"
+        handoff.captureOutgoingButton(heading)
+        heading.accessibilityLabel = "Chart"
+        XCTAssertNil(handoff.returnRow(current: heading))
+        let back = UIButton()
+        back.accessibilityTraits = .button
+        back.accessibilityLabel = "Fiction"
+        handoff.captureOutgoingButton(back)
+        weak var original = row
+        row = nil
+        back.accessibilityLabel = "Browse categories"
+        XCTAssertNil(original)
+        XCTAssertNil(handoff.returnRow(current: back))
     }
 
     func testTaxonomyHasUniqueIDsAndNames() {
