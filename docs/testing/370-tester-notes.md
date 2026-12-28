@@ -2,19 +2,21 @@ What to try first
 
 Earshot 1.3.2 (370)
 
-1. Check your usual shows, folders, Queue, downloads and playback position. If anything is missing, stop and tell me. Please keep Earshot installed.
+1. Check shows, folders, Queue, downloads and playback position. If anything is missing, stop and tell me. Keep Earshot installed.
 
-2. With VoiceOver, check an episode’s position with Queue grouping off, then by podcast. Search for just that episode. Its position and total should still match the full playback order. Check Headings in both directions and Play Group in Actions.
+2. With VoiceOver, compare an episode’s Queue position with grouping off and by podcast. Search for that episode alone. Its number and total should match the full playback order. Try Headings both ways and Play Group in Actions.
 
-3. Open Library, Discover podcasts, Browse categories, then a chart. Open a podcast well down the list. Go Back. Are you on that same podcast? Flick forward once. Try a show you follow and one you don’t. If you’re already in the tutorial, try Close Search after returning from a result.
+3. In Library, open Discover podcasts, Browse categories, then a chart. Open a podcast far down the list. Go Back. Are you on that podcast? Flick forward. Try followed and unfollowed shows. In the tutorial, try Close Search after returning from a result.
 
-4. Listening Places is optional. To test with two phones, use a new empty folder both can access. Anyone with access can read shared feed addresses and any folder names you share. Never use private feeds. Leave automatic follow and unfollow off. Stop if the outgoing review includes anything you don’t want to share.
+4. Listening Places is opt-in. Use a new empty folder both phones can access. Anyone with access can read shared feed addresses and folder names. Never use private feeds. Leave automatic follow and unfollow off. Stop if the review shows anything you don’t want to share.
 
-5. In Settings, Listening Places, choose the same parent folder on both phones. Verify one public test podcast. Turn on Exchange public subscriptions and folder sharing. Sync Now on the first phone, review everything, then finish review. Let the files arrive. On the second phone, sync, review and apply the test folder and show. Check for duplicates. Playback sharing and receiving require separate choices. If you want to test playback with public shows, turn on Share listening places on the first phone and Receive playback places on the second. Pause a shared episode on the first phone and use Write Now. On the second, use Sync Playback Now before loading it. Check where it starts.
+5. In Settings, Listening Places, choose the same parent folder on both phones. Verify a public test podcast. Turn on Exchange public subscriptions and folder sharing. On phone one, Sync Now, review everything and finish review. Let files arrive. On phone two, sync, review and apply the folder and show. Check for duplicates.
 
-6. If a show republishes an episode, refresh that show in Library. Choose All and Newest to oldest. Check the updated title and date. A played episode should stay played and remain hidden under Unplayed. A queued episode should keep its place.
+Playback is separate. For a public show, enable Share listening places on phone one and Receive playback places on phone two. Pause an episode on phone one and use Write Now. On phone two, use Sync Playback Now before loading it. Check where it starts.
 
-I still need feedback on real phones and live folder providers. Please include iOS and build numbers, without private names or links.
+6. For a republished episode, refresh the show in Library. Choose All and Newest to oldest. Check the title and date. Played episodes should stay played and hidden under Unplayed. Queued episodes should keep their place.
+
+Real phones and live folder providers still need testing. Include iOS and build numbers, without private names or links.
 
 Chapter 146 - The sixth pencil, build 370
 
