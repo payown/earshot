@@ -34,6 +34,7 @@ extension AppRuntime {
                 let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                 await self.listeningPlaces.chooseFolder(root, enableSharing: false)
+                context.insert(PodcastFolder(name: "Empty shelf"))
                 let feed = "https://example.invalid/demo"
                 try ListeningPlacesPublicFeedApproval.stageSyntheticDirectoryFixture(for: feed, in: context)
                 try context.save()

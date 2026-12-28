@@ -693,11 +693,18 @@ final class ListeningPlacesService {
                 relativeTo: nil
             )
             try await prepareFolder(bookmark)
+            let sameFolder: Bool
+            if let previous = bookmarkData, let context,
+               try PlacesLedger.load(PlacesLedger.self, key: PlacesLedger.key, in: ModelContext(context.container)) != nil {
+                sameFolder = (try? await refersToSameFolder(previous, bookmark)) == true
+            } else {
+                sameFolder = false
+            }
             guard generation == writeGeneration else { return }
             receiveConsentGeneration += 1
             if let context {
                 try ListeningPlacesPlaybackReceiveConsent.setEnabled(false, in: context)
-                try resetLibrary(in: context)
+                try resetLibrary(in: context, keepLedger: sameFolder)
             }
             bindingID = UUID()
             olderFileObservation = nil
@@ -1486,6 +1493,7 @@ extension ListeningPlacesSnapshotLoader {
         let changedDuringReview = finish && reviewedRows != ordered
         if finish && !changedDuringReview && graph.pending.isEmpty && skipped == 0 && !holdRemovals {
             next.reviewed = true
+            next.pendingExpansion = nil
         }
         let summary = "\(rows.count) eligible records. \(graph.excludedCount) shows excluded. \(graph.applied.count) applied. \(graph.pending.count) for review. \(graph.deferred) deferred. \(skipped) files unavailable or skipped."
             + (changedDuringReview ? " The sharing list changed. Check the new list before finishing." : "")
@@ -1531,9 +1539,10 @@ extension ListeningPlacesService {
         else { throw ListeningPlacesFileError.deviceFileChanged }
     }
 
-    private func resetLibrary(in context: ModelContext) throws {
+    private func resetLibrary(in context: ModelContext, keepLedger: Bool = true) throws {
         policyGeneration = UUID()
         let local = ModelContext(context.container)
+        if !keepLedger { try PlacesLedger.retire(in: local) }
         try PlacesLedger.save(PlacesOptions(), key: PlacesLedger.config, in: local)
         try LocalAppSettingIdentity.setValue("0", for: Self.withdrawalKey, in: local)
         try LocalAppSettingIdentity.setValue("Subscription exchange is off.", for: Self.statusKey, in: local)
@@ -1550,11 +1559,16 @@ extension ListeningPlacesService {
         guard let context, bookmarkData != nil, !removingDeviceFile else { return }
         var next = library
         next[keyPath: key] = value
+        if library.reviewed && ((next.folders && !library.folders) || (next.titles && !library.titles)
+            || (next.speeds && !library.speeds) || (next.deviceLabel && !library.deviceLabel)) {
+            next.reviewed = false
+            next.pendingExpansion = true
+        }
         if !next.enabled { next = PlacesOptions() }
         let generation = UUID()
         policyGeneration = generation
         writeGeneration += 1
-        let wasSharing = sharingLibrary
+        let wasSharing = sharingLibrary || library.pendingExpansion == true
         do {
             let local = ModelContext(context.container)
             try PlacesLedger.save(next, key: PlacesLedger.config, in: local)
@@ -1719,6 +1733,7 @@ extension ListeningPlacesService {
             let local = ModelContext(context.container)
             let fresh = Self.makeDeviceID()
             try ListeningPlacesPlaybackReceiveConsent.stageEnabled(false, in: local)
+            try PlacesLedger.retire(in: local)
             try PlacesLedger.save(PlacesOptions(), key: PlacesLedger.config, in: local)
             try LocalAppSettingIdentity.setValue("0", for: Self.withdrawalKey, in: local)
             for (key, value) in [(SettingsKey.listeningPlacesEnabled, "false"),

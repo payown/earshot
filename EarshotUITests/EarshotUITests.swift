@@ -46,6 +46,21 @@ final class EarshotUITests: XCTestCase {
         finish.tap()
         XCTAssertTrue(finish.waitForNonExistence(timeout: 10), app.debugDescription)
         app.navigationBars.buttons.firstMatch.tap()
+        let folders = app.switches["Share folder names and memberships"].firstMatch
+        for _ in 0..<4 where !folders.isHittable { app.swipeDown() }
+        XCTAssertTrue(folders.isHittable)
+        folders.switches.firstMatch.tap()
+        XCTAssertEqual(folders.value as? String, "1")
+        reveal(sync)
+        sync.tap()
+        let added = app.buttons["Review changes, 0 incoming"].firstMatch
+        reveal(added)
+        added.tap()
+        XCTAssertTrue(finish.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Folder, Empty shelf"].waitForExistence(timeout: 8))
+        finish.tap()
+        XCTAssertTrue(finish.waitForNonExistence(timeout: 10))
+        app.navigationBars.buttons.firstMatch.tap()
         let disconnect = app.buttons["Disconnect Without Removing File"].firstMatch
         reveal(disconnect)
         disconnect.tap()
