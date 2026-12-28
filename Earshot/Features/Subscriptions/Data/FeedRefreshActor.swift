@@ -1873,22 +1873,46 @@ actor FeedRefreshActor {
         var metadataUpdatedCount = 0
         var correctedMediaEpisodes: [CorrectedEpisodeMedia] = []
 
-        // Lookup by guid for the republish pass below (#397), built once instead
-        // of a per-item linear scan.
-        let existingByGUID = Dictionary(
-            existingEpisodes.map { ($0.guid, $0) }, uniquingKeysWith: { first, _ in first }
+        // Inbox eligibility is limited to the existing #397 candidate budget.
+        // A manual correction can also repair a stuck Library date after an
+        // earlier refresh advanced the show's mark. Never replay Inbox events.
+        let candidatesByGUID = Dictionary(
+            candidateEpisodes.map { ($0.guid, $0) }, uniquingKeysWith: { first, _ in first }
         )
         let correctionByGUID = Dictionary(
             correctionItems.map { ($0.guid, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let inboxReentries = resurfaceRepublished(
-            candidateEpisodes.filter { !selection.filteredGUIDs.contains($0.guid) },
-            existingByGUID: existingByGUID,
-            now: now
-        )
+        var inboxReentries: [Episode] = []
         for episode in existingEpisodes {
-            guard let item = correctionByGUID[episode.guid] else { continue }
+            let candidate = candidatesByGUID[episode.guid]
+            let correction = correctionByGUID[episode.guid]
+            guard let item = correction ?? candidate else { continue }
+            var advanced = false
+            if let date = item.pubDate {
+                // Ignore stale and future versions as a unit, including their
+                // enclosures. Same-date publisher repairs remain eligible.
+                guard date <= now, date >= (episode.pubDate ?? .distantPast) else { continue }
+                if date != episode.pubDate {
+                    episode.pubDate = date
+                    advanced = true
+                    if candidate != nil, !selection.filteredGUIDs.contains(episode.guid),
+                       episode.status == .newEpisode, episode.positionSeconds == 0,
+                       episode.playedAt == nil, episode.queueItem == nil {
+                        episode.inboxDismissed = false
+                        inboxReentries.append(episode)
+                    }
+                }
+            }
+            // Automatic refresh only touches the already selected rows. Keep
+            // media reconciliation and its transfer ownership checks manual.
+            guard correction != nil else {
+                if advanced {
+                    if !item.title.isEmpty { episode.title = item.title }
+                    metadataUpdatedCount += 1
+                }
+                continue
+            }
             let oldAudioURL = episode.audioURL
             let localDownloadRows = ActiveDownload.rows(for: episode, in: modelContext)
             let hadDownloadIntent = localDownloadRows.contains {
@@ -1900,7 +1924,7 @@ actor FeedRefreshActor {
             )
             if Self.mergeFeedMetadata(
                 item, into: episode, updatePublicationDate: false
-            ) {
+            ) || advanced {
                 metadataUpdatedCount += 1
             }
             let retained = retainedFiles?[episode.guid].map { file in
@@ -2374,37 +2398,6 @@ actor FeedRefreshActor {
             episode.transcriptURL ?? "",
             episode.episodeType ?? "",
         ].joined(separator: separator)
-    }
-
-    /// Re-surfaces an existing episode to the inbox when its podcast republishes
-    /// the same guid with a bumped `pubDate` (#397). Previously any item whose
-    /// guid already existed was skipped entirely, so a republished episode never
-    /// reappeared even though the feed now advertises it as newer.
-    ///
-    /// Scope is intentionally narrow: only unplayed, not-queued episodes are
-    /// touched, and only `added`/`newestNewEpisodeGUID`/notifications are left
-    /// alone — a republish is not a "new episode" for notification purposes.
-    /// Future-dated pub dates are ignored, mirroring the #296 guard used
-    /// elsewhere in this function.
-    private func resurfaceRepublished(
-        _ items: [ParsedEpisode], existingByGUID: [String: Episode], now: Date
-    ) -> [Episode] {
-        var resurfaced: [Episode] = []
-        for item in items {
-            guard let existing = existingByGUID[item.guid] else { continue }
-            guard let newPub = item.pubDate,
-                  newPub.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate
-            else { continue }
-            let storedPub = existing.pubDate ?? .distantPast
-            guard newPub > storedPub else { continue }
-            guard existing.status != .played, existing.queueItem == nil else { continue }
-
-            existing.pubDate = newPub
-            existing.status = .newEpisode
-            existing.inboxDismissed = false
-            resurfaced.append(existing)
-        }
-        return resurfaced
     }
 
     /// Appends episodes to the end of the queue on the background context. Mirrors
