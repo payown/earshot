@@ -5,6 +5,14 @@ enum ListeningPlacesFormat {
     static let identifier = "listening-places/1"
     static let maximumRecordCount = 1_000
 
+    /// The playback encoder writes whole seconds. A slow clock or a
+    /// subsecond change must still advance the observable wire timestamp.
+    static func nextStamp(now: Date, after previous: Date?) -> Date {
+        guard let previous else { return now }
+        let nextSecond = floor(previous.timeIntervalSince1970) + 1
+        return max(now, Date(timeIntervalSince1970: nextSecond))
+    }
+
     static func episodeID(guid: String?, enclosureURL: String) -> String {
         let trimmedGUID = guid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let trimmedEnclosure = enclosureURL.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -1,0 +1,49 @@
+{
+  "app": "synthetic",
+  "device": "abcdef12",
+  "format": "listening-places/1",
+  "records": [
+    {
+      "id": "folder:259aa8ef98a8b91d",
+      "kind": "folder",
+      "name": "History",
+      "parent": "folder:6e317bcd6839e887",
+      "updated_at": "2026-11-20T08:00:00Z"
+    },
+    {
+      "id": "folder:6e317bcd6839e887",
+      "kind": "folder",
+      "name": "Books",
+      "updated_at": "2026-11-20T08:00:00Z"
+    },
+    {
+      "alt_urls": [],
+      "app_private": {
+        "synthetic": {
+          "uninterpreted": true
+        }
+      },
+      "feed_url": "https://example.org/feed",
+      "folders": [
+        "folder:259aa8ef98a8b91d",
+        "folder:6e317bcd6839e887"
+      ],
+      "id": "sub:09157359a856586c",
+      "kind": "subscription",
+      "prefs": {
+        "speed": 1.5
+      },
+      "private": false,
+      "updated_at": "2026-11-20T08:00:00Z"
+    },
+    {
+      "duration_ms": 30000,
+      "id": "episode:4b565f53a6d8d395",
+      "kind": "episode",
+      "played": false,
+      "position_ms": 2000,
+      "updated_at": "2026-11-20T08:00:00Z"
+    }
+  ],
+  "written_at": "2026-11-21T09:00:00Z"
+}

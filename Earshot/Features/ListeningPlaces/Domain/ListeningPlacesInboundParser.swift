@@ -42,7 +42,8 @@ enum ListeningPlacesInboundParser {
 
     static func parse(data: Data, now: Date = .now) throws -> ListeningPlacesInboundFile {
         guard data.count <= maximumFileBytes else { throw ListeningPlacesInboundParseError.tooLarge }
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        guard PlacesJSONKeys.unambiguous(data),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw ListeningPlacesInboundParseError.invalidFile
         }
         guard let format = root["format"] as? String else {
@@ -88,9 +89,15 @@ enum ListeningPlacesInboundParser {
                 unsupported += 1
                 continue
             }
-            guard let id, validEpisodeID(id),
-                  let timeString = row["updated_at"] as? String,
-                  let updatedAt = dates.date(timeString) else {
+            guard let id, validEpisodeID(id) else { malformed += 1; continue }
+            let updatedAt: Date
+            if row["updated_at"] == nil {
+                // Missing means unknown, below every real clock. A malformed
+                // value must not acquire the missing-time tie preference.
+                updatedAt = .distantPast
+            } else if let raw = row["updated_at"] as? String, let instant = dates.date(raw) {
+                updatedAt = instant
+            } else {
                 malformed += 1
                 continue
             }

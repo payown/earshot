@@ -1,0 +1,27 @@
+{
+  "app": "quill-cast/1.0.0",
+  "device": "1234abcd",
+  "device_label": "Synthetic desktop",
+  "format": "listening-places/1",
+  "records": [
+    {
+      "id": "folder:6e317bcd6839e887",
+      "kind": "folder",
+      "name": "Books",
+      "updated_at": "2026-12-27T17:19:31Z"
+    },
+    {
+      "id": "folder:259aa8ef98a8b91d",
+      "kind": "folder",
+      "name": "Archives",
+      "parent": "folder:6e317bcd6839e887",
+      "updated_at": "2026-12-29T08:00:01Z"
+    },
+    {
+      "deleted": true,
+      "id": "sub:09157359a856586c",
+      "updated_at": "2026-12-29T08:00:02Z"
+    }
+  ],
+  "written_at": "2026-12-29T08:00:02Z"
+}
