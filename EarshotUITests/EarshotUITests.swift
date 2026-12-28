@@ -5340,6 +5340,9 @@ extension EarshotUITests {
             if voiceOver { button.doubleTap() }
         }
 
+        if #available(iOS 27, *), !voiceOver, XCUIDevice.shared.voiceOverService.isEnabled {
+            try? XCUIDevice.shared.voiceOverService.disable()
+        }
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestScreenshotSeed", "-previewPagingTest", "-onboardingSearchTest"]
         app.launch()
@@ -5388,7 +5391,7 @@ extension EarshotUITests {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
         let vo = XCUIDevice.shared.voiceOverService
         try vo.enable()
-        defer { try? vo.disable() }
+        addTeardownBlock { @MainActor in try? XCUIDevice.shared.voiceOverService.disable() }
         let app = openOnboardingSearch(voiceOver: true)
         let field = app.searchFields["Search podcasts to follow"].firstMatch
         field.tap()
@@ -5423,5 +5426,91 @@ extension EarshotUITests {
         XCTAssertTrue(next.contains("Add by RSS URL"), next)
         try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(try vo.currentSpeech().utterance.contains("Add by RSS URL"))
+    }
+}
+
+extension EarshotUITests {
+    func testLibraryCategoryScrollOnReturn() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+                               "-previewPagingTest", "-categoryReturnTest"]
+        app.launch()
+        for label in ["Discover podcasts", "Browse categories", "Arts", "Top Arts shows"] {
+            let button = app.buttons[label].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15))
+            button.tap()
+        }
+        for index in [16, 18] {
+            let name = "Fixture show \(index)"
+            let row = app.buttons[name].firstMatch
+            for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+            XCTAssertTrue(row.isHittable)
+            let y = row.frame.midY
+            row.tap()
+            XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 10))
+            app.navigationBars.buttons["BackButton"].firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["Arts"].waitForExistence(timeout: 8))
+            XCTAssertTrue(row.isHittable)
+            XCTAssertEqual(row.frame.midY, y, accuracy: 5)
+        }
+    }
+
+    func testLibraryCategoryVoiceOverReturn() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
+        let vo = XCUIDevice.shared.voiceOverService
+        if vo.isEnabled { try vo.disable() }
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library",
+                               "-previewPagingTest", "-categoryReturnTest"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Discover podcasts"].firstMatch.waitForExistence(timeout: 20))
+        try vo.enable()
+        addTeardownBlock { @MainActor in try? XCUIDevice.shared.voiceOverService.disable() }
+        _ = try await waitForShowSpeech { _ in true }
+        func open(_ label: String) {
+            let button = app.buttons[label].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 12), label)
+            button.tap()
+            button.doubleTap()
+        }
+        open("Discover podcasts")
+        open("Browse categories")
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        for category in ["Arts", "Fiction"] {
+            open(category)
+            let start = ContinuousClock.now
+            open("Top \(category) shows")
+            let first = app.buttons["Fixture show 0"].firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 10))
+            print("CHART loaded", category, start.duration(to: .now))
+            XCTAssertFalse(app.buttons["Fixture show 16"].firstMatch.isHittable)
+            first.tap()
+            var speech = try await waitForShowSpeech { $0.contains("Fixture show 0") || $0.contains("Top shows") }
+            for i in [16, 18, 22] {
+                let name = "Fixture show \(i)"
+                for _ in 0..<22 where !speech.contains(name) {
+                    speech = try vo.moveForward().utterance
+                }
+                XCTAssertTrue(speech.contains(name), speech)
+                let row = app.buttons[name].firstMatch
+                let y = row.frame.midY
+                row.doubleTap()
+                XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 10))
+                back.tap()
+                _ = try await waitForShowSpeech { $0.localizedCaseInsensitiveContains("back") }
+                let pop = ContinuousClock.now
+                back.doubleTap()
+                print("CHART immediate", category, i, pop.duration(to: .now), try vo.currentSpeech().utterance)
+                XCTAssertTrue(app.navigationBars[category].waitForExistence(timeout: 8))
+                print("CHART back", category, i, pop.duration(to: .now), try vo.currentSpeech().utterance)
+                _ = try await waitForShowSpeech { $0.contains(name) }
+                XCTAssertEqual(row.frame.midY, y, accuracy: 5)
+                speech = try vo.moveForward().utterance
+                XCTAssertTrue(speech.contains("Fixture show \(i + 1)"), speech)
+            }
+            back.tap()
+            back.doubleTap()
+            XCTAssertTrue(app.navigationBars["Browse categories"].waitForExistence(timeout: 8))
+        }
     }
 }

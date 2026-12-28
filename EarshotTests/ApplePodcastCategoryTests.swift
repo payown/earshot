@@ -7,6 +7,19 @@ final class ApplePodcastCategoryTests: XCTestCase {
         super.tearDown()
     }
 
+    func testReturnTargetTracksPodcastAcrossReorderAndRespectsNewFocus() {
+        func row(_ id: String, _ feed: String, title: String = "Same title") -> PodcastSearchResult {
+            PodcastSearchResult(id: id, title: title, author: nil, artworkURL: nil, feedURL: feed)
+        }
+        let other = row("a", "https://a.invalid")
+        let target = DirectoryReturnTarget(row("b", "https://b.invalid"))
+        let updated = row("b", "https://b.invalid", title: "Renamed")
+        XCTAssertEqual(target.resolve(in: [updated, other], focused: nil), "b")
+        XCTAssertNil(target.resolve(in: [other, updated], focused: "a"))
+        XCTAssertNil(target.resolve(in: [other], focused: nil))
+        XCTAssertNil(target.resolve(in: [row("b", "https://different.invalid")], focused: nil))
+    }
+
     func testTaxonomyHasUniqueIDsAndNames() {
         let categories = ApplePodcastCategories.all
         let flattened = categories + categories.flatMap(\.subcategories)

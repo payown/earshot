@@ -189,7 +189,7 @@ struct PodcastCategoryResultsView: View {
         } else {
             let visible = Array(results.prefix(visibleCount))
             Section("Top shows") {
-                DirectoryPodcastResults(results: visible)
+                DirectoryPodcastResults(results: visible, isCategoryChart: true)
                 if visible.count < results.count {
                     let nextCount = min(
                         CategoryResultPaging.pageSize,

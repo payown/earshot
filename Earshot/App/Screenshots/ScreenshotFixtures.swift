@@ -310,6 +310,10 @@ enum ScreenshotFixtures {
         settings.setBool(true, for: SettingsKey.onboardingComplete)
         settings.setInt(3, for: SettingsKey.autoDownloadCount)        // "3 most recent"
         if ScreenshotHarness.isPreviewPagingTest {
+            if CommandLine.arguments.contains("-categoryReturnTest") {
+                context.insert(Podcast(feedURL: "https://preview-paging.test/18",
+                                       title: "Fixture show 18", refreshedAt: .now))
+            }
             // The directory fixture has synthetic media URLs. Never enroll them.
             settings.setInt(0, for: SettingsKey.autoDownloadCount)
             settings.setBool(false, for: SettingsKey.autoDownloadQueued)
