@@ -5524,7 +5524,11 @@ extension EarshotUITests {
         try await checkCategoryReturn(lateDescriptions: true)
     }
 
-    private func checkCategoryReturn(lateDescriptions: Bool) async throws {
+    func testLibraryCategoryKeyboardBackReturn() async throws {
+        try await checkCategoryReturn(lateDescriptions: true, keyboardBack: true)
+    }
+
+    private func checkCategoryReturn(lateDescriptions: Bool, keyboardBack: Bool = false) async throws {
         guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
         let vo = XCUIDevice.shared.voiceOverService
         if vo.isEnabled { try vo.disable() }
@@ -5567,14 +5571,24 @@ extension EarshotUITests {
                 let y = row.frame.midY
                 row.doubleTap()
                 XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 10))
-                back.tap()
-                _ = try await waitForShowSpeech { $0.localizedCaseInsensitiveContains("back") }
+                let topLeft = back.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+                if !keyboardBack {
+                    topLeft.tap()
+                    _ = try await waitForShowSpeech { $0.contains(category) && $0.localizedCaseInsensitiveContains("back") }
+                }
                 let pop = ContinuousClock.now
-                back.doubleTap()
+                if keyboardBack {
+                    // Native keyboard navigation without touching the bar. This is not a simulated scrub.
+                    app.typeKey("[", modifierFlags: [.command])
+                    XCTAssertTrue(app.navigationBars[name].waitForNonExistence(timeout: 8))
+                } else {
+                    topLeft.doubleTap()
+                }
+                // Query speech before any UI hierarchy query can wait for app idleness.
                 print("CHART immediate", category, i, pop.duration(to: .now), try vo.currentSpeech().utterance)
+                let returned = try await waitForShowSpeech { $0.hasPrefix(name + " ") && $0.contains("Button") }
+                print("CHART returned", category, i, pop.duration(to: .now), returned)
                 XCTAssertTrue(app.navigationBars[category].waitForExistence(timeout: 8))
-                print("CHART back", category, i, pop.duration(to: .now), try vo.currentSpeech().utterance)
-                _ = try await waitForShowSpeech { $0.contains(name) }
                 if lateDescriptions {
                     try await Task.sleep(for: .seconds(3))
                     let settled = try vo.currentSpeech().utterance
@@ -5583,6 +5597,13 @@ extension EarshotUITests {
                     if i == 16 { XCTAssertTrue((row.value as? String)?.contains("Late synthetic") == true) }
                 }
                 XCTAssertEqual(row.frame.midY, y, accuracy: 5)
+                XCTAssertTrue(try vo.currentSpeech().utterance.hasPrefix(name + " "))
+                if category == "Arts" {
+                    let previous = try vo.moveBackward().utterance
+                    print("CHART previous", category, i, previous)
+                    XCTAssertTrue(previous.hasPrefix("Fixture show \(i - 1) "), previous)
+                    XCTAssertTrue(try vo.moveForward().utterance.hasPrefix(name + " "))
+                }
                 speech = try vo.moveForward().utterance
                 print("CHART next", category, i, speech)
                 XCTAssertTrue(speech.contains("Fixture show \(i + 1)"), speech)
