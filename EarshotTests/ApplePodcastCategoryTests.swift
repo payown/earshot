@@ -46,6 +46,8 @@ final class ApplePodcastCategoryTests: XCTestCase {
     @MainActor
     func testChartHandoffDoesNotRetainRemovedRowOrRedirectHeadingReturn() throws {
         var row: UIButton? = UIButton(frame: CGRect(x: 10, y: 100, width: 250, height: 44))
+        row?.accessibilityTraits = .button
+        row?.accessibilityFrame = CGRect(x: 10, y: 100, width: 250, height: 44)
         row?.accessibilityLabel = "Show"
         let handoff = try XCTUnwrap(ChartFocusHandoff(row: row, expectedLabel: "Show"))
         let heading = UILabel()
