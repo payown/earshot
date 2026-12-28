@@ -59,3 +59,7 @@ The request to “move the feature request into the new PRD” did not identify 
 ## Historical decisions to retain, not silently implement
 
 The original PRD records a Flutter/Dart Android plan, Supabase accounts, default-on crash/analytics toggles, a free/no-IAP launch model, and synthetic-podcast local imports. Current implementation supersedes each of those assumptions. The original PRD also contains accessibility, privacy and product principles still relevant, but its old platform matrix, onboarding copy and feature checkboxes cannot be read as a live release checklist. Do not alter persisted models or privacy settings to make old prose appear true.
+
+## Listening Places development candidate
+
+Build 369 is the baseline. The [interoperability matrix and acceptance plan](listening-places-interoperability.md) extend the original write-only plan. Subscription exchange requires separate, device-local permission and first review. Eligibility requires positive public-feed evidence. Following a peer must respect the existing free limit and grandfathering. A peer cannot authorize network access, remove the playback catalog or change the loaded episode. Public files carry neither private Apple sync metadata nor entitlements. This work has no assigned release.
