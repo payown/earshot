@@ -97,6 +97,19 @@ struct DirectoryPodcastResults: View {
                 return
             }
             let feedURLs = results.map(\.feedURL)
+            #if DEBUG
+            // Offline chart fixture. Deliver the second batch after returning
+            // from detail, when VoiceOver is already reading a visible row.
+            if ScreenshotHarness.isPreviewPagingTest && CommandLine.arguments.contains("-lateChartDescriptions") {
+                guard detailOpener != nil else { return }
+                do { try await Task.sleep(for: .milliseconds(2300)) } catch { return }
+                let descriptions = Dictionary(uniqueKeysWithValues: feedURLs.map {
+                    (FeedURLIdentity.canonical($0), "Late synthetic show notes.")
+                })
+                publishDescriptions(descriptions, visibleFeedURLs: feedURLs)
+                return
+            }
+            #endif
             let prioritized = await DirectoryPodcastDescriptionService.shared.descriptions(
                 for: Array(feedURLs.prefix(4))
             )
@@ -202,6 +215,9 @@ private struct DirectoryPodcastRow: View {
     }
 
     var body: some View {
+        let spoken = DirectoryPodcastRowSpeech.value(
+            subscribed: subscribed, feedURL: result.feedURL, description: description, mode: descriptionMode
+        )
         HStack(spacing: Spacing.md) {
             Button(action: open) {
                 HStack(spacing: Spacing.md) {
@@ -226,14 +242,9 @@ private struct DirectoryPodcastRow: View {
         .accessibilityLabel([result.title, result.author].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens this podcast")
-        .modifier(OptionalSpokenValue(value:
-            DirectoryPodcastRowSpeech.value(
-                subscribed: subscribed,
-                feedURL: result.feedURL,
-                description: description,
-                mode: descriptionMode
-            )
-        ))
+        // Keep the same accessibility element when RSS descriptions arrive
+        // after Back. Conditional view branches discard the focused row.
+        .accessibilityValue(Text(verbatim: spoken ?? ""), isEnabled: spoken?.isEmpty == false)
         .accessibilityAction { open() }
         // Fixed actions still use Earshot's shared rotor-order compensation;
         // declaring raw accessibility actions here would speak them backwards
