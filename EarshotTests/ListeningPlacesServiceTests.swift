@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class ListeningPlacesServiceTests: XCTestCase {
-    func testUpcomingQueueReadAppliesOnlyEligibleTargetAndKeepsPeerClock() async throws {
+    func testUpcomingQueueUsesCachedLaunchReadAndKeepsPeerClock() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: "places-next-queue-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -56,7 +56,11 @@ final class ListeningPlacesServiceTests: XCTestCase {
             next, stillUpcoming: { true },
             loadedEpisodeID: { playing.persistentModelID }
         )
+        XCTAssertEqual(next.positionSeconds, 10, "Queue cannot read the shared provider")
+        await service.receiveAtLaunch { playing.persistentModelID }
         XCTAssertEqual(playing.positionSeconds, 5, "the loaded item is never imported")
+        await service.syncUpcomingQueueEpisode(playing, stillUpcoming: { true }, loadedEpisodeID: { nil })
+        XCTAssertEqual(playing.positionSeconds, 40, "a deferred cached event can apply after leaving playback")
         XCTAssertEqual(next.positionSeconds, 90)
         guard case .event(let received) = try ListeningPlacesEventJournal.read(
             for: next, in: context
@@ -96,7 +100,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         }
     }
 
-    func testUpcomingQueueReadRevokedDuringProviderWaitCannotApply() async throws {
+    func testLaunchReadRevokedDuringProviderWaitCannotApply() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: "places-next-revoked-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -130,9 +134,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         await service.chooseFolder(directory, enableSharing: false)
         service.setReceivePlaybackEnabled(true)
         let task = Task {
-            await service.syncUpcomingQueueEpisode(
-                next, stillUpcoming: { true }, loadedEpisodeID: { nil }
-            )
+            await service.receiveAtLaunch { nil }
         }
         await gate.waitUntilReading()
         service.setReceivePlaybackEnabled(false)
@@ -296,6 +298,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
         XCTAssertTrue(service.receivePlaybackStatus.contains("1 wait while loaded"))
         await service.syncPlaybackNow(loadedEpisodeID: { nil })
         XCTAssertEqual(episode.positionSeconds, 409)
+        XCTAssertTrue(service.receivePlaybackStatus.contains("five minutes"))
         XCTAssertFalse(service.enabled)
         let ownID = try XCTUnwrap(AppSettingsStore(context: context)
             .rawValue(SettingsKey.listeningPlacesDeviceID))
@@ -558,6 +561,7 @@ final class ListeningPlacesServiceTests: XCTestCase {
             await service.chooseFolder(directory)
             for _ in 0..<100 where service.isOlderConfirmationInFlightForTesting { try await Task.sleep(for: .milliseconds(10)) }
             let announcementsBeforeWrite = announcements.count
+            let deliveries = service.olderConfirmationDeliveriesForTesting
             await writer.holdNextWrite()
             let write = Task { await service.setIncludeLabels(true) }
             await writer.waitUntilHeld()
@@ -569,6 +573,14 @@ final class ListeningPlacesServiceTests: XCTestCase {
             }
             await writer.resumeWrite()
             await write.value
+            // The write deliberately returns before its detached byte check.
+            // Require delivery before testing silence, or a late announcement
+            // could be missed and a slow coordinator could fail spuriously.
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while service.olderConfirmationDeliveriesForTesting == deliveries && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(service.olderConfirmationDeliveriesForTesting, deliveries + 1)
             XCTAssertFalse(service.isOlderConfirmationInFlightForTesting)
             guard case .failed = service.status else { return XCTFail("The injected write must fail") }
             XCTAssertEqual(announcements.count, announcementsBeforeWrite,
@@ -653,9 +665,11 @@ final class ListeningPlacesServiceTests: XCTestCase {
         await service.chooseFolder(directory)
         let write = Task { await service.setIncludeLabels(true); await completion.markFinished() }
         await confirmation.waitUntilHeld()
-        for _ in 0..<100 {
+        // A held provider cannot finish until this assertion releases it.
+        // A yield count is not a deadline under concurrent simulator load.
+        for _ in 0..<200 {
             if await completion.isFinished() { break }
-            await Task.yield()
+            try await Task.sleep(for: .milliseconds(5))
         }
         let returnedBeforeConfirmation = await completion.isFinished()
         XCTAssertTrue(returnedBeforeConfirmation, "A blocked provider check must not retain the write operation")
@@ -2267,7 +2281,14 @@ final class ListeningPlacesServiceTests: XCTestCase {
         records[0].removeValue(forKey: "label")
         records[0]["feed"] = "https://private.example/feed"
         json["records"] = records
-        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        let legacy = try JSONSerialization.data(withJSONObject: json)
+        try legacy.write(to: file)
+        // This fixture simulates our own previous writer. An externally
+        // changed file with a mismatched receipt must stay untouched.
+        try LocalAppSettingIdentity.setValue(PlacesPublication.digest(legacy),
+            for: PlacesLedger.key + "_digest" + file.deletingPathExtension().lastPathComponent,
+            in: container.mainContext)
+        try container.mainContext.save()
 
         let restarted = ListeningPlacesService()
         try configureWithRecordedFixturePlayback(restarted, context: container.mainContext)

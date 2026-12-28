@@ -6,12 +6,13 @@ struct ListeningPlacesSettingsView: View {
     @Environment(PlayerService.self) private var player
     @State private var choosingFolder = false
     @State private var selectionError: String?
+    @State private var forgetting = false
     @State private var confirmingRemoval = false
 
     var body: some View {
         Form {
             Section {
-                Text("Listening Places can share this device's episode positions and played state with a folder you choose. Receiving playback places is a separate choice. Follows and folders are not exchanged.")
+                Text("Listening Places can share this device's episode positions and played state with a folder you choose. Receiving playback places is a separate choice. Subscription exchange has its own switch.")
                 Text("iCloud Sync separately syncs your Earshot library and listening progress between your devices through your private iCloud account. Listening Places does not require iCloud Sync or an Earshot account.")
             }
 
@@ -41,7 +42,7 @@ struct ListeningPlacesSettingsView: View {
             } header: {
                 Text("Sharing")
             } footer: {
-                Text("Names are off by default. Episode identifiers are shortened hashes. Earshot does not include feed URLs.")
+                Text("Names are off by default. Episode identifiers are shortened hashes. Sharing playback alone omits feed URLs.")
             }
 
             Section {
@@ -50,7 +51,7 @@ struct ListeningPlacesSettingsView: View {
                     set: { service.setReceivePlaybackEnabled($0) }
                 ))
                 .disabled(service.folderName == nil)
-                .accessibilityHint("Reads eligible public podcast playback places when you choose Sync Playback Now, and checks the next Queue episode before automatic playback. Does not import follows or folders.")
+                .accessibilityHint("Reads eligible public podcast playback places at launch and when you choose Sync Playback Now, and checks the next Queue episode before automatic playback. Does not import follows or folders.")
 
                 Button("Sync Playback Now") {
                     Task {
@@ -69,6 +70,8 @@ struct ListeningPlacesSettingsView: View {
                 Text("Only podcasts verified as public and allowed on this device are eligible. A loaded episode waits until you leave it. Earshot checks the next Queue episode before automatic playback. If the folder provider is slow, playback uses the saved place already on this device. Your folder provider may need time to download new files.")
             }
 
+            PlacesLibrarySection()
+
             Section("Status") {
                 Text(statusText)
                     .accessibilityLabel("Listening Places status: \(statusText)")
@@ -76,10 +79,19 @@ struct ListeningPlacesSettingsView: View {
                 Button("Write Now") {
                     Task { await service.writeNow() }
                 }
-                .disabled(!service.enabled || service.status == .writing)
-                .accessibilityHint("Writes the latest listening positions to the selected folder")
+                .disabled((!service.enabled && !service.library.reviewed && !service.withdrawing) || service.status == .writing)
+                .accessibilityHint("Writes the changes you have chosen to share")
 
                 if service.folderName != nil {
+                    Button("Disconnect Without Removing File") { forgetting = true }
+                        .confirmationDialog("Leave the old file in place and disconnect?", isPresented: $forgetting,
+                                            titleVisibility: .visible) {
+                            Button("Disconnect", role: .destructive) {
+                                Task { await service.forgetUnavailableFolder() }
+                            }
+                        } message: {
+                            Text("The old file stays readable. Remove it in Files if you own it. Choosing a folder again uses a new device ID. Your library stays here.")
+                        }
                     Button("Stop Sharing and Remove This Device", role: .destructive) {
                         confirmingRemoval = true
                     }
@@ -97,7 +109,7 @@ struct ListeningPlacesSettingsView: View {
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
-                Task { await service.chooseFolder(url, enableSharing: service.enabled) }
+                Task { await service.chooseFolder(url, enableSharing: false) }
             case .failure(let error):
                 selectionError = error.localizedDescription
             }
@@ -128,7 +140,7 @@ struct ListeningPlacesSettingsView: View {
         switch service.status {
         case .notConfigured: "Choose a folder to begin."
         case .off: "Sharing is off."
-        case .ready: "Ready. No listening changes need to be written."
+        case .ready: "Ready. No changes need to be written."
         case .writing:
             "Writing listening places."
         case .lastWritten(let date): "Last written \(date.formatted(date: .abbreviated, time: .shortened))."

@@ -2,9 +2,9 @@ import CryptoKit
 import Foundation
 import SwiftData
 
-/// Prospective per-device Listening Places exclusion. The marker is local to
+/// Per-device Listening Places exclusion. The marker is local to
 /// this installation and is never mirrored to iCloud or written to a peer
-/// file. No UI or inbound subscription application invokes it yet.
+/// file.
 enum ListeningPlacesFeedPrivacy {
     private static let prefix = "listening_places_device_only_v1:"
 

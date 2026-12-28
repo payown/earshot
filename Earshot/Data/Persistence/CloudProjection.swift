@@ -1133,6 +1133,10 @@ actor CloudProjectionCoordinator: ModelActor {
         let identity = PodcastIdentityService(context: modelContext)
         let existing = try identity.existingAnyState(feedURL: feed)
         let wasCatalogOnly = existing.map { !$0.isFollowed } ?? false
+        if wasCatalogOnly, let existing,
+           try PlacesLedger.keptAfterUnfollow(existing.feedURL, in: modelContext) {
+            return false
+        }
         let podcast = existing ?? {
             let inserted = Podcast(feedURL: feed, title: remote.title, createdAt: remote.createdAt)
             modelContext.insert(inserted)
@@ -2416,9 +2420,11 @@ actor CloudProjectionCoordinator: ModelActor {
         refreshContextsFromStore()
         let appContext = modelContext
         let cloudContext = projectionContext
-        let podcasts = try PodcastIdentityService(context: appContext)
-            .allScalarPodcasts()
-            .filter(\.isFollowed)
+        let catalog = try PodcastIdentityService(context: appContext).allScalarPodcasts()
+        let podcasts = catalog.filter(\.isFollowed)
+        // Match the single-feed path. A retained catalog is not a private
+        // cloud deletion request, including after a Listening Places unfollow.
+        let retained = Set(catalog.filter(\.isCatalogOnly).map { FeedURLIdentity.canonical($0.feedURL) })
         // Legacy stores can contain duplicate spellings of the same feed URL.
         // Launch repair normally coalesces them, but projection must remain
         // total even if a save notification arrives before that repair.
@@ -2470,7 +2476,7 @@ actor CloudProjectionCoordinator: ModelActor {
         let ownActiveFeedURLs = Set(cloudByFeed.compactMap { key, row in
             row.sourceDeviceID == deviceID && row.deletedAt == nil ? key : nil
         })
-        for key in knownLocalFeedURLs.union(ownActiveFeedURLs).subtracting(localByFeed.keys) {
+        for key in knownLocalFeedURLs.union(ownActiveFeedURLs).subtracting(localByFeed.keys).subtracting(retained) {
             guard let row = cloudByFeed[key] else { continue }
             row.deletedAt = now
             row.modifiedAt = now

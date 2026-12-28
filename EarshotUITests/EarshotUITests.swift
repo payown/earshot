@@ -12,9 +12,55 @@ final class EarshotUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    func testListeningPlacesSubscriptionReview() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-emptyDiscoverLibrary", "-screenshotScreen", "library", "-placesReviewFixture"]
+        app.launch()
+        let settings = app.tabBars.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 30))
+        settings.tap()
+        func reveal(_ element: XCUIElement) {
+            for _ in 0..<7 where !element.isHittable { app.swipeUp() }
+            XCTAssertTrue(element.isHittable, app.debugDescription)
+        }
+        let places = app.buttons["Listening Places"].firstMatch
+        reveal(places)
+        places.tap()
+        let exchange = app.switches["Exchange public subscriptions"].firstMatch
+        reveal(exchange)
+        XCTAssertEqual(exchange.value as? String, "0")
+        exchange.switches.firstMatch.tap()
+        XCTAssertEqual(exchange.value as? String, "1")
+        let sync = app.buttons["Sync Now"].firstMatch
+        reveal(sync)
+        sync.tap()
+        let review = app.buttons["Review changes, 1 incoming"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 10), app.debugDescription)
+        reveal(review)
+        review.tap()
+        let apply = app.buttons["Apply, Follow Synthetic podcast"].firstMatch
+        XCTAssertTrue(apply.waitForExistence(timeout: 10), app.debugDescription)
+        apply.tap()
+        let finish = app.buttons["Finish review and start sharing"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 10))
+        finish.tap()
+        XCTAssertTrue(finish.waitForNonExistence(timeout: 10), app.debugDescription)
+        app.navigationBars.buttons.firstMatch.tap()
+        let disconnect = app.buttons["Disconnect Without Removing File"].firstMatch
+        reveal(disconnect)
+        disconnect.tap()
+        let confirm = app.buttons["Disconnect"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        XCTAssertTrue(disconnect.waitForNonExistence(timeout: 10))
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Synthetic podcast")).firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
     func testListeningPlacesReceivingStartsOffInSettings() {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiTestScreenshotSeed", "-screenshotScreen", "library"]
+        app.launchArguments = ["-uiTestScreenshotSeed", "-emptyDiscoverLibrary", "-screenshotScreen", "library"]
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 15))
         app.tabBars.buttons["Settings"].tap()

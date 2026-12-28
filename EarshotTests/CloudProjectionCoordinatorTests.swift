@@ -1575,6 +1575,33 @@ final class CloudProjectionCoordinatorTests: XCTestCase {
         XCTAssertEqual(try ModelContext(app).fetchCount(FetchDescriptor<Podcast>()), 1)
     }
 
+    func testPlacesUnfollowDoesNotPublishPrivateDeleteOrReactivate() async throws {
+        let app = try makeApplicationContainer()
+        let url = "https://example.com/shared"
+        let show = Podcast(feedURL: url, title: "Synthetic",
+                           subscriptionStateRaw: PodcastSubscriptionState.catalogOnly.rawValue)
+        app.mainContext.insert(show)
+        let id = try XCTUnwrap(ListeningPlacesSubscriptionIdentity.shareableID(url))
+        try LocalAppSettingIdentity.setValue(PlacesRow.stamp(.now), for: PlacesLedger.deletion + id, in: app.mainContext)
+        try app.mainContext.save()
+        let projection = try makeProjectionContainer()
+        let remote = CloudPodcastProjection()
+        remote.feedURL = url
+        remote.title = "Private library"
+        remote.sourceDeviceID = "local"
+        remote.modifiedAt = .now
+        projection.mainContext.insert(remote)
+        try projection.mainContext.save()
+        let service = await CloudProjectionCoordinator.makeForTesting(
+            applicationContainer: app, projectionContainer: projection, deviceID: "local")
+        try await service.publishLocalSubscriptionChanges()
+        try await service.reconcile()
+        XCTAssertEqual(try PodcastQuery.followedCount(in: ModelContext(app)), 0)
+        let rows = try ModelContext(projection).fetch(FetchDescriptor<CloudPodcastProjection>())
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertNil(rows.first?.deletedAt)
+    }
+
     func testActiveRemoteSubscriptionPromotesCatalogAndRestartsGraphActivation() async throws {
         enum Injected: Error { case afterQueue }
         let app = try makeApplicationContainer()

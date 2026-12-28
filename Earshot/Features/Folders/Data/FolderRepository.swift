@@ -435,6 +435,7 @@ final class FolderRepository {
                 child.sortOrder = nextOrder
                 nextOrder += 1
             }
+            try? PlacesLedger.stageDeletion(folder, in: context)
             removeEpisodeMemberships(forFolders: [folder])
             context.delete(folder) // FolderMembership rows cascade with it
         case .deleteSubtree:
@@ -443,7 +444,10 @@ final class FolderRepository {
             removeEpisodeMemberships(forFolders: subtree)
             // `children` uses `.nullify`, not cascade, so deleting the root does
             // not remove descendants — delete every folder in the subtree.
-            for node in subtree { context.delete(node) }
+            for node in subtree {
+                try? PlacesLedger.stageDeletion(node, in: context)
+                context.delete(node)
+            }
         }
         save()
         NotificationCenter.default.post(

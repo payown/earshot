@@ -111,7 +111,7 @@ enum ListeningPlacesEventJournal {
         }
         let event = StoredEvent(
             positionMilliseconds: position, played: played,
-            updatedAt: max(now, previous?.updatedAt.addingTimeInterval(0.001) ?? now),
+            updatedAt: ListeningPlacesFormat.nextStamp(now: now, after: previous?.updatedAt),
             sourceDeviceID: deviceID, isReset: isReset
         )
         try AppSettingIdentity.setValue(encode(event), for: key, in: context)
