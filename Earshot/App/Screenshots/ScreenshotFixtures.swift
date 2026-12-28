@@ -82,6 +82,7 @@ enum ScreenshotFixtures {
 
     @MainActor
     static func seed(into context: ModelContext) {
+        if ScreenshotHarness.isOnboardingSearchTest { return }
         if CommandLine.arguments.contains("-emptyDiscoverLibrary") {
             AppSettingsStore(context: context).setBool(true, for: SettingsKey.onboardingComplete)
             do { try context.save() }

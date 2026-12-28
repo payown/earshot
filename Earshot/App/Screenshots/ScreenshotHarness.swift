@@ -47,6 +47,10 @@ enum ScreenshotHarness {
         runtime.enqueueIncomingFile(url)
     }
 
+    static var isOnboardingSearchTest: Bool {
+        isPreviewPagingTest && CommandLine.arguments.contains("-onboardingSearchTest")
+    }
+
     static var isPreviewPagingTest: Bool {
         isSeeding && CommandLine.arguments.contains("-previewPagingTest")
     }

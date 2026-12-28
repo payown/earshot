@@ -15,6 +15,8 @@ struct OnboardingView: View {
     @State private var pageIndex = 0
     @State private var showingAdd = false
     @State private var showingSearch = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @State private var searchReturnRequest = 0
     @State private var importingOPML = false
     @AccessibilityFocusState private var focusedPage: Int?
 
@@ -43,8 +45,22 @@ struct OnboardingView: View {
             controls
         }
         .sheet(isPresented: $showingAdd) { AddFeedView() }
-        .sheet(isPresented: $showingSearch) {
-            NavigationStack { SearchView(scope: .addPodcast) }
+        .sheet(isPresented: $showingSearch, onDismiss: {
+            // Restore once at the end of dismissal. Never schedule a later refocus.
+            if voiceOverEnabled && currentPage?.isAddPodcast == true && !showingSearch {
+                searchReturnRequest += 1
+            }
+        }) {
+            NavigationStack {
+                SearchView(scope: .addPodcast)
+                    // Active search can replace toolbar buttons. Keep dismissal
+                    // on the sheet root, outside the scrolling results.
+                    .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
+                        Button("Close Search") { showingSearch = false }
+                            .frame(minHeight: 44)
+                            .padding(.horizontal, Spacing.lg)
+                    }
+            }
         }
         .fileImporter(
             isPresented: $importingOPML,
@@ -129,7 +145,8 @@ struct OnboardingView: View {
             AddPodcastOptions(
                 onSearch: { showingSearch = true },
                 onAddByURL: { showingAdd = true },
-                onImportOPML: { importingOPML = true }
+                onImportOPML: { importingOPML = true },
+                searchReturnRequest: searchReturnRequest
             )
 
             if hasPodcast {

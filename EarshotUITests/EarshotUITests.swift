@@ -5332,3 +5332,96 @@ final class NavigationPreviewUITests: XCTestCase {
     }
 }
 #endif
+
+extension EarshotUITests {
+    private func openOnboardingSearch(voiceOver: Bool = false) -> XCUIApplication {
+        func activate(_ button: XCUIElement) {
+            button.tap()
+            if voiceOver { button.doubleTap() }
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestScreenshotSeed", "-previewPagingTest", "-onboardingSearchTest"]
+        app.launch()
+        let next = app.buttons["Next"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 12))
+        let search = app.buttons["Search podcasts"].firstMatch
+        for _ in 0..<9 where !search.exists { activate(next) }
+        XCTAssertTrue(search.waitForExistence(timeout: 4))
+        activate(search)
+        XCTAssertTrue(app.searchFields["Search podcasts to follow"].firstMatch.waitForExistence(timeout: 5))
+        return app
+    }
+
+    func testOnboardingSearchRoundTrip() {
+        let app = openOnboardingSearch()
+        let field = app.searchFields["Search podcasts to follow"].firstMatch
+        let close = app.buttons["Close Search"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        field.tap()
+        field.typeText("Preview paging")
+        let result = app.buttons["Preview paging show"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertTrue(close.isHittable)
+        result.tap()
+        XCTAssertTrue(app.navigationBars["Preview paging show"].waitForExistence(timeout: 8))
+        XCTAssertFalse(close.exists)
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "Preview paging")
+        close.tap()
+        XCTAssertTrue(app.buttons["Search podcasts"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(field.exists)
+    }
+
+    func testOnboardingCloseWhileTyping() {
+        let app = openOnboardingSearch()
+        let field = app.searchFields["Search podcasts to follow"].firstMatch
+        field.tap()
+        field.typeText("Preview")
+        app.buttons["Close Search"].firstMatch.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Search podcasts"].isHittable)
+    }
+
+    func testOnboardingSearchVoiceOverReturn() async throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires VoiceOver automation") }
+        let vo = XCUIDevice.shared.voiceOverService
+        try vo.enable()
+        defer { try? vo.disable() }
+        let app = openOnboardingSearch(voiceOver: true)
+        let field = app.searchFields["Search podcasts to follow"].firstMatch
+        field.tap()
+        field.doubleTap()
+        field.typeText("Preview paging")
+        let result = app.buttons["Preview paging show"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+
+        let close = app.buttons["Close Search"].firstMatch
+        close.tap()
+        _ = try await waitForShowSpeech { $0.contains("Close Search") }
+        result.tap()
+        _ = try await waitForShowSpeech { $0.contains("Preview paging show") }
+        result.doubleTap()
+        XCTAssertTrue(app.navigationBars["Preview paging show"].waitForExistence(timeout: 8))
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        back.tap()
+        _ = try await waitForShowSpeech { $0.localizedCaseInsensitiveContains("back") }
+        back.doubleTap()
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        _ = try await waitForShowSpeech { $0.contains("Preview paging show") }
+        var speech = try vo.currentSpeech().utterance
+        for _ in 0..<6 where !speech.contains("Close Search") {
+            speech = try vo.moveBackward().utterance
+        }
+        XCTAssertTrue(speech.contains("Close Search"), speech)
+        close.doubleTap()
+        XCTAssertTrue(app.buttons["Search podcasts"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(field.exists)
+        _ = try await waitForShowSpeech { $0.contains("Search podcasts") && !$0.contains("to follow") }
+        let next = try vo.moveForward().utterance
+        XCTAssertTrue(next.contains("Add by RSS URL"), next)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(try vo.currentSpeech().utterance.contains("Add by RSS URL"))
+    }
+}
