@@ -1466,7 +1466,10 @@ final class FeedRefreshActorTests: XCTestCase {
             row.inboxDismissed = true
             seed.insert(row)
             seed.insert(Bookmark(episode: row, positionSeconds: 37))
+            try ListeningPlacesEventJournal.stageLocalMutation(of: row, in: seed, deviceID: "fixture", now: d2)
             try seed.save()
+            let place = try ListeningPlacesEventJournal.read(for: row, in: seed)
+            guard case .event = place else { return XCTFail("Missing playback clock") }
             let actor = FeedRefreshActor(modelContainer: container)
             for pass in 0..<2 {
                 let result = try await actor.refreshOne(
@@ -1477,7 +1480,11 @@ final class FeedRefreshActorTests: XCTestCase {
                 XCTAssertNil(result?.newestNewEpisodeGUID)
                 XCTAssertEqual(result?.didAutoQueue, false)
                 let read = ModelContext(container)
-                let rows = try read.fetch(FetchDescriptor<Episode>(sortBy: EpisodeSortOrder.latestFirst.storeSortDescriptors))
+                let list = EpisodeListDataSource(context: read, podcastID: show.persistentModelID, podcastTitle: show.title)
+                list.resetAndLoad(filter: .unheard, sort: .latestFirst, searchText: "")
+                XCTAssertEqual(list.episodes.map(\.guid), ["other"])
+                list.resetAndLoad(filter: .all, sort: .latestFirst, searchText: "")
+                let rows = list.episodes
                 XCTAssertEqual(rows.count, 2)
                 XCTAssertEqual(rows.first?.guid, guid)
                 let saved = try XCTUnwrap(rows.first { $0.guid == guid })
@@ -1487,6 +1494,7 @@ final class FeedRefreshActorTests: XCTestCase {
                 XCTAssertEqual(saved.positionSeconds, 321)
                 XCTAssertEqual(saved.bookmarks?.first?.positionSeconds, 37)
                 XCTAssertEqual(saved.playedAt, d2)
+                XCTAssertEqual(try ListeningPlacesEventJournal.read(for: saved, in: read), place)
                 XCTAssertTrue(saved.inboxDismissed)
                 XCTAssertNil(saved.queueItem)
                 let label = EpisodeRowLabel.label(episodeTitle: saved.title, podcastName: nil,
