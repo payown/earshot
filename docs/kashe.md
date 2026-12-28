@@ -4883,7 +4883,7 @@ Earshot 1.3.2 (371)
 
 2. Listening Places is optional. Use a new, empty test folder and only public test shows. Anyone with access can read shared feed addresses. Sharing folders can include every folder name, even empty folders and folders with only excluded shows. Leave automatic follow and unfollow off. Never share private feeds.
 
-3. In Settings, Listening Places, try Exchange public subscriptions. Choose Sync Now and review both lists. Stop if anything looks wrong. After finishing review, turn on folder sharing. You should get another review before new details go out. Check both phones. Playback sharing and receiving are separate choices.
+3. In Settings, Listening Places, try Exchange public subscriptions. Choose Sync Now and review both lists. Stop if anything looks wrong. After finishing review, turn on folder sharing. You should get another review before new details go out. If you turn off a shared detail during review, Earshot withdraws the subscription list until you finish review. If a write fails, check folder access and retry Write Now. Check both phones. Playback sharing and receiving are separate choices.
 
 4. An unreadable subscription change should pause removals. A fresh connection shouldn’t carry removals from a different folder. Please report unexpected changes without sending private names, links or files.
 

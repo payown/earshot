@@ -1017,3 +1017,96 @@ extension PlacesLibraryTests {
         #expect(result.events.map(\.id) == ["folder:1234abcd"])
     }
 }
+
+extension PlacesLibraryTests {
+    private func speedAndPendingFolder(_ context: ModelContext, root: URL,
+                                       playback: Bool = false) async throws -> (ListeningPlacesService, URL) {
+        let service = try await reviewedPhone(context, root: root)
+        let local = ModelContext(context.container)
+        let episode = try #require(local.fetch(FetchDescriptor<Episode>()).first)
+        episode.podcast?.speedOverride = 1.75
+        local.insert(PodcastFolder(name: "Not yet approved"))
+        let writer = LocalAppSettingIdentity.value(for: SettingsKey.listeningPlacesDeviceID, in: local)
+        try ListeningPlacesEventJournal.stageLocalMutation(of: episode, in: local, deviceID: try #require(writer))
+        try local.save()
+        if playback { await service.setEnabled(true) }
+        await service.changeLibrary(\.speeds, to: true)
+        await service.syncLibrary()
+        await service.syncLibrary(finishReview: true)
+        let devices = root.appending(path: "Listening Places/devices")
+        let mine = try #require(FileManager.default.contentsOfDirectory(at: devices, includingPropertiesForKeys: nil).first)
+        let before = try String(contentsOf: mine, encoding: .utf8)
+        try #require(before.contains("sub:") && before.contains("1.75"))
+        if playback { try #require(before.contains("65000")) }
+        await service.changeLibrary(\.folders, to: true)
+        await service.receiveAtLaunch { nil }
+        try #require(service.preview.contains { $0.name == "Not yet approved" })
+        #expect(try String(contentsOf: mine, encoding: .utf8) == before)
+        return (service, mine)
+    }
+
+    @Test func deviceOnlyWithdrawsWhileAwaitingReview() async throws {
+        let context = TestStore.freshContext()
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (service, mine) = try await speedAndPendingFolder(context, root: root)
+        defer { service.releasePersistence() }
+        await service.deviceOnly(url, enabled: true)
+        let result = try String(contentsOf: mine, encoding: .utf8)
+        #expect(!result.contains("sub:") && !result.contains("Not yet approved"))
+        #expect(!service.library.reviewed && !service.hasLibraryPreview)
+        await service.syncLibrary()
+        #expect(!service.preview.contains { !$0.folder })
+        try checkLocalState(context, followed: true)
+    }
+
+    @Test func speedWithdrawalPreservesIndependentPlayback() async throws {
+        for playback in [false, true] {
+            let context = TestStore.freshContext()
+            let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let (service, mine) = try await speedAndPendingFolder(context, root: root, playback: playback)
+            defer { service.releasePersistence() }
+            await service.changeLibrary(\.speeds, to: false)
+            let result = try String(contentsOf: mine, encoding: .utf8)
+            #expect(!result.contains("speed") && !result.contains("Not yet approved"))
+            #expect(result.contains("65000") == playback)
+            #expect(!service.library.reviewed && !service.hasLibraryPreview)
+            try checkLocalState(context, followed: true)
+        }
+    }
+
+    @Test func failedPendingWithdrawalRetriesOnRestartBeforeReview() async throws {
+        let context = TestStore.freshContext()
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (first, mine) = try await speedAndPendingFolder(context, root: root)
+        first.releasePersistence()
+        let original = try Data(contentsOf: mine)
+        let blocked = ListeningPlacesService(replaceObservedDeviceFile: { _, _, _, _ in
+            throw CocoaError(.fileWriteNoPermission)
+        })
+        let second = ModelContext(context.container)
+        blocked.configure(context: second)
+        await blocked.changeLibrary(\.speeds, to: false)
+        #expect(blocked.withdrawing)
+        #expect(!blocked.library.reviewed)
+        #expect(try Data(contentsOf: mine) == original)
+        await blocked.syncLibrary(finishReview: true)
+        #expect(blocked.withdrawing && !blocked.library.reviewed && !blocked.hasLibraryPreview)
+        blocked.releasePersistence()
+        let restarted = ListeningPlacesService()
+        let fresh = ModelContext(context.container)
+        restarted.configure(context: fresh)
+        defer { restarted.releasePersistence() }
+        await restarted.receiveAtLaunch { nil }
+        let result = try String(contentsOf: mine, encoding: .utf8)
+        #expect(!result.contains("speed") && !result.contains("Not yet approved"))
+        #expect(!restarted.withdrawing && !restarted.library.reviewed)
+        #expect(restarted.preview.contains { $0.name == "Not yet approved" })
+        await restarted.syncLibrary(finishReview: true)
+        let approved = try String(contentsOf: mine, encoding: .utf8)
+        #expect(!approved.contains("speed") && approved.contains("Not yet approved"))
+        try checkLocalState(context, followed: true)
+    }
+}
