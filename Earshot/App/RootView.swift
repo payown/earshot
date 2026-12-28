@@ -627,7 +627,7 @@ struct RootView: View {
         }
         showOnboarding = !settings.onboardingComplete
         #if DEBUG
-        if ScreenshotHarness.isActive {
+        if ScreenshotHarness.isActive && !ScreenshotHarness.isOnboardingSearchTest {
             showOnboarding = false
             if ScreenshotHarness.isOPMLTest { ScreenshotHarness.openTestOPML(in: runtime) }
             ScreenshotHarness.apply(

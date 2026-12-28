@@ -6,6 +6,7 @@ import SwiftUI
 /// category browsing cannot become a reduced copy of the search experience.
 struct DirectoryPodcastResults: View {
     let results: [PodcastSearchResult]
+    var isCategoryChart = false
 
     @Environment(\.modelContext) private var context
     @Environment(DownloadManager.self) private var downloads
@@ -18,7 +19,8 @@ struct DirectoryPodcastResults: View {
 
     @State private var libraryCache = DirectoryLibraryCache()
     @AccessibilityFocusState(for: .voiceOver) private var focusedResult: String?
-    @State private var previewOpener: String?
+    @State private var detailOpener: DirectoryReturnTarget?
+    @State private var detailVisible = false
     @State private var navigation: DirectoryPodcastNavigation?
     @State private var subscribeFolderPick: FolderPickRequest?
     @State private var showPaywall = false
@@ -57,25 +59,31 @@ struct DirectoryPodcastResults: View {
             )
             .accessibilityFocused($focusedResult, equals: result.id)
         }
+        .navigationDestination(item: $navigation) { destination in
+            Group {
+                switch destination {
+                case let .preview(result):
+                    PodcastPreviewView(result: result)
+                case let .subscribed(podcast):
+                    EpisodeListView(podcast: podcast)
+                }
+            }
+            .onAppear { detailVisible = true }
+            .onDisappear { detailVisible = false }
+        }
+        // The binding can clear before the native pop has finished. Wait for
+        // both signals and consume the opener once, without a delayed refocus.
+        .onChange(of: navigation == nil && !detailVisible) { _, returned in
+            if isCategoryChart && returned { restoreDetailFocus() }
+        }
         .task(id: navigation) {
-            guard navigation == nil, let opener = previewOpener else { return }
-            // The native Back button owns focus during the pop animation.
-            // A new navigation or leaving the results cancels this request.
+            // Typed search reactivates the keyboard as the preview pops.
+            // Keep its existing delay separate from category browsing.
+            guard !isCategoryChart, navigation == nil, detailOpener != nil else { return }
             do { try await Task.sleep(for: .milliseconds(650)) }
             catch { return }
-            guard previewOpener == opener, navigation == nil else { return }
-            previewOpener = nil
-            if voiceOverEnabled && results.contains(where: { $0.id == opener }) {
-                focusedResult = opener
-            }
-        }
-        .navigationDestination(item: $navigation) { destination in
-            switch destination {
-            case let .preview(result):
-                PodcastPreviewView(result: result)
-            case let .subscribed(podcast):
-                EpisodeListView(podcast: podcast)
-            }
+            guard navigation == nil else { return }
+            restoreDetailFocus()
         }
         .sheet(isPresented: $showPaywall) { PaywallView() }
         .sheet(item: $fullDescription) { PodcastDescriptionView(presentation: $0) }
@@ -112,15 +120,19 @@ struct DirectoryPodcastResults: View {
         if updated != remoteDescriptions { remoteDescriptions = updated }
     }
 
-    private func openDetail(_ result: PodcastSearchResult) {
-        if let existing = podcasts.first(where: {
-            FeedURLIdentity.matches($0.feedURL, result.feedURL)
-        }) {
-            navigation = .subscribed(existing)
-        } else {
-            previewOpener = voiceOverEnabled ? result.id : nil
-            navigation = .preview(result)
+    private func restoreDetailFocus() {
+        guard let opener = detailOpener else { return }
+        detailOpener = nil
+        if voiceOverEnabled, let id = opener.resolve(in: results, focused: focusedResult) {
+            focusedResult = id
         }
+    }
+
+    private func openDetail(_ result: PodcastSearchResult) {
+        let existing = podcasts.first { FeedURLIdentity.matches($0.feedURL, result.feedURL) }
+        detailOpener = voiceOverEnabled && (isCategoryChart || existing == nil)
+            ? DirectoryReturnTarget(result) : nil
+        navigation = existing.map(DirectoryPodcastNavigation.subscribed) ?? .preview(result)
     }
 
     private func toggleFollow(_ result: PodcastSearchResult) {
@@ -257,6 +269,22 @@ struct DirectoryPodcastRowAction: StableQuickActionPresentation, Equatable {
             actions.append(Self(id: .readFullDescription, label: "Read full description"))
         }
         return actions
+    }
+}
+
+struct DirectoryReturnTarget {
+    private let id: String
+    private let feedURL: String
+
+    init(_ result: PodcastSearchResult) {
+        id = result.id
+        feedURL = result.feedURL
+    }
+
+    func resolve(in results: [PodcastSearchResult], focused: String?) -> String? {
+        guard focused == nil || focused == id,
+              results.contains(where: { $0.id == id && $0.feedURL == feedURL }) else { return nil }
+        return id
     }
 }
 

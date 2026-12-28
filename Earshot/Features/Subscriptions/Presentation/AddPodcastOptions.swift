@@ -15,6 +15,8 @@ struct AddPodcastOptions: View {
     let onSearch: () -> Void
     let onAddByURL: () -> Void
     let onImportOPML: () -> Void
+    var searchReturnRequest = 0
+    @AccessibilityFocusState(for: .voiceOver) private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: Spacing.md) {
@@ -24,6 +26,8 @@ struct AddPodcastOptions: View {
             }
             .buttonStyle(.borderedProminent)
             .accessibilityHint("Find new podcasts in the directory")
+            .accessibilityFocused($searchFocused)
+            .onChange(of: searchReturnRequest) { searchFocused = true }
 
             Button(action: onAddByURL) {
                 Label("Add by RSS URL", systemImage: "link")

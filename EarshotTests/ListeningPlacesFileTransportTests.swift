@@ -16,6 +16,7 @@ final class ListeningPlacesFileTransportTests: XCTestCase {
         let absent = try await transport.readOtherDeviceFiles(bookmarkData: bookmark,
                                                               excludingDeviceID: "phone123")
         XCTAssertTrue(absent.files.isEmpty)
+        XCTAssertEqual(absent.skipped.map(\.reason), [.unavailable])
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "Listening Places").path),
                        "A read must not create the writer's layout or README")
 

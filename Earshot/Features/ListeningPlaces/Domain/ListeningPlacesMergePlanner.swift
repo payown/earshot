@@ -32,6 +32,13 @@ enum ListeningPlacesMergeDecision: Equatable, Sendable {
 /// confirm the local episode identity, and never apply a decision directly to
 /// PlayerService. No store or player mutation happens here.
 enum ListeningPlacesMergePlanner {
+    // Stable Cast CONFLICT_GAP_MS. Compare only after the incoming event wins.
+    static func disagreement(local: ListeningPlacesLocalPlace, accepted: ListeningPlacesStateEvent) -> Bool {
+        guard case .event(let current) = local, current.positionMilliseconds >= 0,
+              accepted.positionMilliseconds >= 0 else { return false }
+        return abs(current.positionMilliseconds - accepted.positionMilliseconds) >= 300_000
+    }
+
     static func decide(
         id: String,
         local: ListeningPlacesLocalPlace,

@@ -1,0 +1,53 @@
+{
+  "app": "quill-cast/1.0.0",
+  "device": "1234abcd",
+  "device_label": "Synthetic desktop",
+  "format": "listening-places/1",
+  "records": [
+    {
+      "duration_ms": 0,
+      "feed": "https://example.org/feed",
+      "id": "episode:4b565f53a6d8d395",
+      "kind": "episode",
+      "played": false,
+      "position_ms": 2000,
+      "updated_at": "2026-12-27T17:26:51Z"
+    },
+    {
+      "id": "folder:6e317bcd6839e887",
+      "kind": "folder",
+      "name": "Books",
+      "updated_at": "2026-12-27T17:19:31Z"
+    },
+    {
+      "id": "folder:259aa8ef98a8b91d",
+      "kind": "folder",
+      "name": "Archives",
+      "parent": "folder:6e317bcd6839e887",
+      "updated_at": "2026-12-29T08:00:01Z"
+    },
+    {
+      "alt_urls": [],
+      "app_private": {
+        "quill-cast": {
+          "is_favorite": false
+        }
+      },
+      "feed_url": "https://example.org/feed",
+      "folders": [
+        "folder:6e317bcd6839e887",
+        "folder:259aa8ef98a8b91d"
+      ],
+      "id": "sub:09157359a856586c",
+      "kind": "subscription",
+      "prefs": {
+        "speed": 1.75
+      },
+      "private": false,
+      "subscribed_at": "2026-12-27T17:19:31Z",
+      "title": "https://example.org/feed",
+      "updated_at": "2026-12-29T08:00:01Z"
+    }
+  ],
+  "written_at": "2026-12-29T08:00:01Z"
+}

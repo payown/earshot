@@ -1,0 +1,51 @@
+{
+  "app": "quill-cast/1.0.0",
+  "device": "1234abcd",
+  "device_label": "Synthetic",
+  "format": "listening-places/1",
+  "records": [
+    {
+      "id": "folder:9f91161f",
+      "kind": "folder",
+      "name": "Early",
+      "parent": "folder:a4888af4",
+      "updated_at": "2026-12-26T09:00:00Z"
+    },
+    {
+      "id": "folder:a4888af4",
+      "kind": "folder",
+      "name": "Talk",
+      "parent": "folder:4813494d",
+      "updated_at": "2026-12-26T09:00:00Z"
+    },
+    {
+      "id": "folder:4813494d",
+      "kind": "folder",
+      "name": "Radio",
+      "updated_at": "2026-12-26T09:00:00Z"
+    },
+    {
+      "alt_urls": [],
+      "app_private": {
+        "quill-cast": {
+          "is_favorite": false
+        }
+      },
+      "feed_url": "https://example.org/feed",
+      "folders": [
+        "folder:9f91161f",
+        "folder:4813494d"
+      ],
+      "id": "sub:09157359a856586c",
+      "kind": "subscription",
+      "prefs": {
+        "speed": 1.25
+      },
+      "private": false,
+      "subscribed_at": "2026-12-26T09:00:00Z",
+      "title": "Synthetic",
+      "updated_at": "2026-12-26T09:00:00Z"
+    }
+  ],
+  "written_at": "2026-12-26T09:00:00Z"
+}

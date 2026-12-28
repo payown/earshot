@@ -53,7 +53,7 @@ actor ListeningPlacesFileTransport {
         Listening Places
         ================
 
-        Earshot can write this device's episode positions and played state to one file in "devices" when sharing is on. Other compatible apps can use that file. If receiving is separately on, Earshot can read eligible public podcast playback places from other device files when you choose Sync Playback Now and can check the next Queue episode before automatic playback. It does not import follows or folders.
+        Earshot can write this device's episode positions and played state to one file in "devices" when sharing is on. Other compatible apps can use that file. If receiving is separately on, Earshot can read eligible public podcast playback places from other device files at launch or when you choose Sync Playback Now and can check the next Queue episode before automatic playback. It does not import follows or folders with playback consent alone. Separate subscription exchange can include readable public feed URLs, optional titles, folder names, memberships and playback speeds. Anyone with folder access can read shared information.
 
         Earshot's iCloud Sync separately syncs your Earshot library and listening progress between your devices through your private iCloud account. Listening Places does not require iCloud Sync or an Earshot account.
 
@@ -64,6 +64,29 @@ actor ListeningPlacesFileTransport {
         Format: listening-places/1
         """
 
+    private static func checkAvailability(_ url: URL) throws {
+        let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey,
+            .ubiquitousItemHasUnresolvedConflictsKey, .ubiquitousItemDownloadingStatusKey])
+        guard values.isSymbolicLink != true, values.isRegularFile == true,
+              values.ubiquitousItemHasUnresolvedConflicts != true else { throw ListeningPlacesFileError.deviceFileChanged }
+        if let status = values.ubiquitousItemDownloadingStatus, status != .current {
+            try FileManager.default.startDownloadingUbiquitousItem(at: url)
+            throw ListeningPlacesFileError.downloading
+        }
+    }
+
+    private static func ownedBytes(_ url: URL) throws -> Data {
+        try checkAvailability(url)
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var data = Data()
+        while let part = try handle.read(upToCount: min(65536, maximumOtherDeviceFileBytes + 1 - data.count)), !part.isEmpty {
+            data.append(part)
+            guard data.count <= maximumOtherDeviceFileBytes else { throw ListeningPlacesFileError.unrecognizedDeviceFile }
+        }
+        return data
+    }
+
     func readDeviceFile(bookmarkData: Data, deviceID: String) throws -> Data? {
         try withFolder(bookmarkData: bookmarkData) { folder in
             let target = deviceFile(in: folder, deviceID: deviceID)
@@ -71,7 +94,7 @@ actor ListeningPlacesFileTransport {
             var readError: Error?
             var result: Data?
             NSFileCoordinator().coordinate(readingItemAt: target, options: [], error: &coordinationError) { url in
-                do { result = try Data(contentsOf: url) }
+                do { result = try Self.ownedBytes(url) }
                 catch {
                     if (error as NSError).code != NSFileReadNoSuchFileError { readError = error }
                 }
@@ -84,7 +107,7 @@ actor ListeningPlacesFileTransport {
 
     /// Reads only existing other-device files. Unlike the writer paths this
     /// must not call `prepareLayout`: a read never creates the README or any
-    /// directory, and a missing shared folder simply has no places to import.
+    /// directory, and a missing layout must be distinguished from an empty directory.
     /// Each file is coordinated and capped before the parser sees its bytes.
     func readOtherDeviceFiles(
         bookmarkData: Data,
@@ -95,7 +118,7 @@ actor ListeningPlacesFileTransport {
             let devices = places.appending(path: "devices", directoryHint: .isDirectory)
             guard try Self.existingDirectory(at: places),
                   try Self.existingDirectory(at: devices) else {
-                return ListeningPlacesOtherDeviceRead(files: [], skipped: [])
+                return ListeningPlacesOtherDeviceRead(files: [], skipped: [.init(fileName: nil, reason: .unavailable)])
             }
 
             var enumerationFailed = false
@@ -143,6 +166,11 @@ actor ListeningPlacesFileTransport {
                       values.isDirectory != true,
                       values.isRegularFile != false else {
                     skipped.append(.init(fileName: name, reason: .notRegularFile))
+                    continue
+                }
+                do { try Self.checkAvailability(url) }
+                catch {
+                    skipped.append(.init(fileName: name, reason: .unavailable))
                     continue
                 }
                 eligibleCount += 1
@@ -252,13 +280,30 @@ actor ListeningPlacesFileTransport {
             NSFileCoordinator().coordinate(writingItemAt: target, options: .forReplacing, error: &coordinationError) { url in
                 do {
                     let actual: Data?
-                    do { actual = try Data(contentsOf: url) }
+                    do { actual = try Self.ownedBytes(url) }
                     catch {
                         guard (error as NSError).code == NSFileReadNoSuchFileError else { throw error }
                         actual = nil
                     }
                     guard actual == expected else { throw ListeningPlacesFileError.deviceFileChanged }
-                    try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                    guard data.count <= Self.maximumOtherDeviceFileBytes else { throw ListeningPlacesInboundParseError.tooLarge }
+                    if actual == nil {
+                        // A file arriving after the absence check must win.
+                        // Never downgrade an unsupported exclusive rename.
+                        let staged = url.deletingLastPathComponent().appending(path: "." + UUID().uuidString + ".tmp")
+                        try data.write(to: staged, options: [.withoutOverwriting, .completeFileProtectionUntilFirstUserAuthentication])
+                        defer { try? FileManager.default.removeItem(at: staged) }
+                        try staged.withUnsafeFileSystemRepresentation { from in
+                            try url.withUnsafeFileSystemRepresentation { to in
+                                guard let from, let to, renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 else {
+                                    throw ListeningPlacesFileError.deviceFileChanged
+                                }
+                            }
+                        }
+                    } else {
+                        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                    }
+                    guard try Self.ownedBytes(url) == data else { throw ListeningPlacesFileError.deviceFileChanged }
                 } catch { operationError = error }
             }
             if let coordinationError { throw coordinationError }
@@ -367,12 +412,18 @@ actor ListeningPlacesFileTransport {
     func removeDeviceFileIfUnchanged(bookmarkData: Data, deviceID: String, expected: Data?) throws {
         try withFolder(bookmarkData: bookmarkData) { folder in
             let target = deviceFile(in: folder, deviceID: deviceID)
+            let devices = target.deletingLastPathComponent()
+            guard try Self.existingDirectory(at: devices.deletingLastPathComponent()),
+                  try Self.existingDirectory(at: devices) else {
+                if expected != nil { throw ListeningPlacesFileError.deviceFileChanged }
+                return
+            }
             var coordinationError: NSError?
             var operationError: Error?
             NSFileCoordinator().coordinate(writingItemAt: target, options: .forDeleting, error: &coordinationError) { url in
                 do {
                     let actual: Data?
-                    do { actual = try Data(contentsOf: url) }
+                    do { actual = try Self.ownedBytes(url) }
                     catch {
                         guard (error as NSError).code == NSFileReadNoSuchFileError else { throw error }
                         actual = nil
@@ -401,14 +452,14 @@ actor ListeningPlacesFileTransport {
         let readmeURL = places.appending(path: "README.txt")
         if !FileManager.default.fileExists(atPath: readmeURL.path) {
             try createReadmeIfMissing(in: places)
-        } else if (try? Data(contentsOf: readmeURL)) == Data(Self.legacyReadme.utf8) {
+        } else if (try? Self.ownedBytes(readmeURL)) == Data(Self.legacyReadme.utf8) {
             // Update only the exact text generated by older Earshot versions.
             // The comparison happens inside coordination so edited files survive.
             var coordinationError: NSError?
             NSFileCoordinator().coordinate(
                 writingItemAt: readmeURL, options: .forMerging, error: &coordinationError
             ) { url in
-                guard (try? Data(contentsOf: url)) == Data(Self.legacyReadme.utf8) else { return }
+                guard (try? Self.ownedBytes(url)) == Data(Self.legacyReadme.utf8) else { return }
                 try? Data(Self.readme.utf8).write(to: url, options: .atomic)
             }
         }
@@ -500,7 +551,7 @@ actor ListeningPlacesFileTransport {
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             return false
         }
-        guard isDirectory.boolValue else {
+        guard isDirectory.boolValue, try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
             throw ListeningPlacesFileError.expectedDirectory(url.lastPathComponent)
         }
         return true
@@ -548,6 +599,7 @@ actor ListeningPlacesFileTransport {
 }
 
 enum ListeningPlacesFileError: LocalizedError {
+    case downloading
     case staleBookmark
     case couldNotCreateDirectory(String)
     case expectedDirectory(String)
@@ -556,6 +608,7 @@ enum ListeningPlacesFileError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .downloading: "Waiting for iCloud to download the current file. Try Sync Now again later."
         case .staleBookmark: "The selected folder permission expired. Choose the folder again."
         case .couldNotCreateDirectory(let name):
             "The folder “\(name)” could not be created. Check that the selected location is available, then try again."
