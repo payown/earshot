@@ -2745,11 +2745,16 @@ final class PlayerService {
 
     /// Manual "Next chapter": seeks to the start of the chapter after the active
     /// one, by index, regardless of the per-episode skip set (a manual override).
-    /// No-op when there are no chapters or already in the last chapter. Announces
-    /// the chapter landed on for VoiceOver.
+    /// During playback, skipping the last chapter follows normal episode completion.
+    /// A paused episode stays paused at the last chapter.
     func nextChapter() {
         guard !currentChapters.isEmpty else { return }
         let activeIndex = currentChapters.activeChapterIndex(at: currentPositionSeconds)
+        if activeIndex == currentChapters.count - 1 {
+            guard isPlaying, currentEpisode != nil else { return }
+            finishSkippedChapters()
+            return
+        }
         guard let target = ChapterNavLogic.nextIndex(
             currentIndex: activeIndex,
             count: currentChapters.count
@@ -2884,10 +2889,14 @@ final class PlayerService {
             seek(to: startTime)
             Announcer.announce("Skipping chapter: \(targetTitle)")
         case .endOfEpisode:
-            // Like skipping an outro, this completes the episode while audio is still running.
-            player.pause()
-            handlePlaybackEnded()
+            finishSkippedChapters()
         }
+    }
+
+    private func finishSkippedChapters() {
+        // Both manual and automatic skips can finish before the media itself ends.
+        player.pause()
+        handlePlaybackEnded()
     }
 
     private var currentChapterSkipKey: String? {

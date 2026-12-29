@@ -98,10 +98,11 @@ struct ChapterListView: View {
             } header: {
                 // "Selected by default" stated in words, per the accessibility
                 // criteria. A header element VoiceOver can land on first.
-                Text("Every chapter plays by default. Deselect a chapter to skip it during playback.")
+                Text("Every chapter plays by default. Tap the checkmark to skip a chapter or the slashed circle to include it again. Tap the chapter title to jump to it.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .textCase(nil)
+                    .accessibilityLabel("Every chapter plays by default. Use the Actions rotor on a chapter to choose Skip this chapter or Include this chapter. Double-tap the chapter to jump to it.")
                     .accessibilityFocused($introFocused)
             }
         }
