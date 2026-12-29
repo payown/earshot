@@ -2884,6 +2884,8 @@ final class PlayerService {
             seek(to: startTime)
             Announcer.announce("Skipping chapter: \(targetTitle)")
         case .endOfEpisode:
+            // Like skipping an outro, this completes the episode while audio is still running.
+            player.pause()
             handlePlaybackEnded()
         }
     }

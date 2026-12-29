@@ -2706,3 +2706,85 @@ extension AdvancedPlaybackTests {
         }
     }
 }
+
+extension AdvancedPlaybackTests {
+    func testSkipFinalChapterStopsTransport() async throws {
+        try await checkChapterSkip(advance: false)
+    }
+
+    func testSkipFinalChapterAfterResumeAdvancesToQueuedEpisode() async throws {
+        try await checkChapterSkip(advance: true)
+    }
+
+    func testSkipPenultimateChapterSeeksToFinalChapter() async throws {
+        try await checkChapterSkip(advance: false, penultimate: true)
+    }
+
+    private func checkChapterSkip(advance: Bool, penultimate: Bool = false) async throws {
+        let audio = try showRunAudioFixture(seconds: 15)
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let context = makeContext()
+        let episode = makeEpisode(context)
+        episode.audioURL = audio.absoluteString
+        episode.durationSeconds = 15
+        try context.save()
+        let chapters = [Chapter(index: 0, startTime: 0, title: "Opening"),
+                        Chapter(index: 1, startTime: 1, title: "Support"),
+                        Chapter(index: 2, startTime: 3.905, title: "Security")]
+            + (penultimate ? [Chapter(index: 3, startTime: 11, title: "Closing")] : [])
+        let service = PlayerService(playbackHandoff: DisabledPlaybackHandoffClient(),
+                                    chapterLoader: { _,_,_,_ in chapters })
+        service.configure(context: context)
+        defer { service.stopAndUnload() }
+        let transport = try XCTUnwrap(Mirror(reflecting: service).children.compactMap { $0.value as? AVPlayer }.first)
+        service.playFromEpisodeList(episode)
+        for _ in 0..<100 {
+            if transport.currentTime().seconds > 0.4 && service.chapterCount == chapters.count { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(service.chapterCount, chapters.count)
+        XCTAssertLessThan(transport.currentTime().seconds, 3.905)
+        XCTAssertTrue(service.toggleChapterSkipped(chapters[2]))
+        XCTAssertTrue(service.isChapterSkipped(chapters[2]))
+        if penultimate {
+            // Arriving at 11 seconds within five more seconds requires a seek.
+            for _ in 0..<100 where transport.currentTime().seconds < 11 {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertGreaterThanOrEqual(transport.currentTime().seconds, 11)
+            XCTAssertGreaterThan(transport.rate, 0)
+            XCTAssertFalse(episode.isPlayed)
+            XCTAssertTrue(service.isChapterSkipped(chapters[2]))
+            return
+        }
+        if advance {
+            let next = makeEpisode(context, guid: "second", podcast: try XCTUnwrap(episode.podcast))
+            next.audioURL = audio.absoluteString
+            next.durationSeconds = 15
+            try context.save()
+            QueueRepository(context: context).add(next)
+            service.pause()
+            service.togglePlayPause()
+            XCTAssertTrue(service.isChapterSkipped(chapters[2]))
+            for _ in 0..<150 {
+                if service.nowPlayingEpisodeID == next.persistentModelID && transport.rate > 0 { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertTrue(episode.isPlayed)
+            XCTAssertEqual(service.nowPlayingEpisodeID, next.persistentModelID)
+            XCTAssertGreaterThan(transport.rate, 0)
+            return
+        }
+        for _ in 0..<150 where service.currentTitle != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(service.currentTitle)
+        XCTAssertFalse(service.isPlaying)
+        let stoppedAt = transport.currentTime().seconds
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(episode.isPlayed)
+        XCTAssertLessThan(stoppedAt, 6)
+        XCTAssertEqual(transport.rate, 0)
+        XCTAssertEqual(transport.currentTime().seconds, stoppedAt, accuracy: 0.1)
+    }
+}
