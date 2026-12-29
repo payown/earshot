@@ -414,9 +414,8 @@ actor FeedRefreshActor {
         let total = podcasts.count
         let eligibleFeedCount = podcasts.count
         let entitlementValue = isEntitled.map(String.init) ?? "unknown"
-        let availableCapacity = Self.availableCapacityForImportantUsage()
         AppLog.subscriptions.info(
-            "refresh=\(correlationID, privacy: .public) trigger=\(trigger.rawValue, privacy: .public) taskCancelledAtEntry=\(taskCancelledAtEntry, privacy: .public) feedsAttempted=\(total) eligibleFeeds=\(eligibleFeedCount) isEntitled=\(entitlementValue, privacy: .public) availableBytes=\(availableCapacity)"
+            "refresh=\(correlationID, privacy: .public) trigger=\(trigger.rawValue, privacy: .public) taskCancelledAtEntry=\(taskCancelledAtEntry, privacy: .public) feedsAttempted=\(total) eligibleFeeds=\(eligibleFeedCount) isEntitled=\(entitlementValue, privacy: .public)"
         )
         var resultByInputIndex: [Int: RefreshProgress] = [:]
         var pendingByInputIndex: [Int: ApplyOutcome] = [:]
@@ -2558,13 +2557,6 @@ actor FeedRefreshActor {
             modelContext.rollback()
             return false
         }
-    }
-
-    private static func availableCapacityForImportantUsage() -> Int64 {
-        let directory = ModelContainerFactory.storeURL.deletingLastPathComponent()
-        return (try? directory.resourceValues(
-            forKeys: [.volumeAvailableCapacityForImportantUsageKey]
-        ).volumeAvailableCapacityForImportantUsage) ?? -1
     }
 
     private static func opaqueFeedID(_ feedURL: String, salt: String) -> String {
