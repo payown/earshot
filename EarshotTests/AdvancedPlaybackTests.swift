@@ -21,10 +21,10 @@ private enum ReplaySaveFailureForTest: Error { case injected }
 @MainActor
 final class AdvancedPlaybackTests: XCTestCase {
 
-    private func showRunAudioFixture() throws -> URL {
+    private func showRunAudioFixture(seconds: UInt32 = 4) throws -> URL {
         let audio = FileManager.default.temporaryDirectory.appendingPathComponent("show-run-\(UUID().uuidString).wav")
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000 * 4))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000 * seconds))
         buffer.frameLength = buffer.frameCapacity
         buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
         try AVAudioFile(forWriting: audio, settings: format.settings).write(from: buffer)
@@ -2624,5 +2624,85 @@ final class AdvancedPlaybackTests: XCTestCase {
         player.pause()
 
         XCTAssertEqual(episode.positionSeconds, 123, "Normal pause persistence is unaffected by the guard")
+    }
+}
+
+extension AdvancedPlaybackTests {
+    func testNowPlayingUsesCompletedDownloadWhenSeekingFailedStream() async throws {
+        try await checkFailedStreamRecovery(seekAfterDownload: true)
+    }
+
+    func testNowPlayingUsesCompletedDownloadWhenResumingFailedStream() async throws {
+        try await checkFailedStreamRecovery(seekAfterDownload: false)
+    }
+
+    func testFailedStreamResumeRebindsRewindGuardToDownload() async throws {
+        try await checkFailedStreamRecovery(seekAfterDownload: false, rewind: true)
+    }
+
+    private func checkFailedStreamRecovery(seekAfterDownload: Bool, rewind: Bool = false) async throws {
+        let context = makeContext()
+        let episode = makeEpisode(context, guid: UUID().uuidString)
+        // A refused loopback connection fails the real item without fetching a feed.
+        episode.audioURL = "https://127.0.0.1:1/unavailable.mp3"
+        episode.durationSeconds = 30
+        if rewind {
+            episode.positionSeconds = 20
+            AppSettingsStore(context: context).setInt(15, for: SettingsKey.resumeRewindSeconds)
+        }
+        try context.save()
+        let source = try showRunAudioFixture(seconds: 30)
+        let file = try DownloadPaths.downloadsDirectory().appendingPathComponent(source.lastPathComponent)
+        try FileManager.default.moveItem(at: source, to: file)
+        let player = PlayerService(
+            playbackHandoff: DisabledPlaybackHandoffClient(),
+            chapterLoader: { _, _, _, _ in [] }
+        )
+        player.configure(context: context)
+        defer {
+            player.stopAndUnload()
+            try? FileManager.default.removeItem(at: file)
+        }
+        player.playFromEpisodeList(episode)
+        let deadline = ContinuousClock.now + .seconds(8)
+        while player.playbackFailureMessage == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        XCTAssertNotNil(player.playbackFailureMessage)
+        XCTAssertEqual(player.currentMediaURLForTesting?.isFileURL, false)
+        if !seekAfterDownload && !rewind {
+            episode.downloadPath = "missing-\(UUID()).wav"
+            LocalStateStore.setDownloadStatus(.downloaded, on: episode, in: context)
+            player.seek(to: 1)
+            XCTAssertEqual(player.currentMediaURLForTesting?.isFileURL, false)
+            XCTAssertNotNil(player.playbackFailureMessage)
+        }
+        episode.downloadPath = file.lastPathComponent
+        LocalStateStore.setDownloadStatus(.downloaded, on: episode, in: context)
+        try context.save()
+        XCTAssertEqual(player.currentMediaURLForTesting?.isFileURL, false)
+        if seekAfterDownload {
+            player.seek(to: 1)
+            XCTAssertFalse(player.isPlaying)
+            XCTAssertEqual(player.currentMediaURLForTesting, file)
+        }
+        player.togglePlayPause()
+        XCTAssertEqual(player.currentMediaURLForTesting, file)
+        XCTAssertNil(player.playbackFailureMessage)
+        XCTAssertEqual(player.nowPlayingEpisodeID, episode.persistentModelID)
+        let target = rewind ? 5.8 : 1.8
+        let progressDeadline = ContinuousClock.now + .seconds(5)
+        while player.currentPositionSeconds < target, ContinuousClock.now < progressDeadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        player.pause()
+        XCTAssertGreaterThanOrEqual(player.currentPositionSeconds, target)
+        if rewind {
+            XCTAssertLessThan(player.currentPositionSeconds, 20)
+            let stored = try ModelContext(context.container).fetch(FetchDescriptor<Episode>()).first
+            XCTAssertEqual(stored?.positionSeconds, 20)
+        } else {
+            XCTAssertGreaterThanOrEqual(episode.positionSeconds, 1)
+        }
     }
 }

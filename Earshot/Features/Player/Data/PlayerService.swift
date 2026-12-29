@@ -1522,6 +1522,7 @@ final class PlayerService {
     private func resumeImmediately(providesStartHaptic: Bool) {
         recordPlaybackDiagnostic("resume.begin")
         guard hasLoadedContent else { return }
+        recoverFailedStreamFromDownload(restorePosition: true)
         if retryPendingMarkUnplayedZeroBeforeResume(providesStartHaptic: providesStartHaptic) {
             return
         }
@@ -1565,7 +1566,22 @@ final class PlayerService {
         refreshPreload()
     }
 
-    private func installResolvedURLForLoadedEpisode(_ url: URL) {
+    /// A full download can succeed when the server rejects AVPlayer's range
+    /// requests. Download completion alone must not interrupt a healthy stream.
+    private func recoverFailedStreamFromDownload(restorePosition: Bool) {
+        guard player.currentItem?.status == .failed,
+              currentPlaybackURL?.isFileURL == false,
+              !currentEpisodeIsTransient, !pendingMarkUnplayedZeroReset,
+              let episode = currentEpisode, !episode.isDeleted,
+              episode.downloadStatus == .downloaded,
+              let file = episode.localAudioURL,
+              FileManager.default.fileExists(atPath: file.path) else { return }
+
+        playbackFailureMessage = nil
+        installResolvedURLForLoadedEpisode(file, restorePosition: restorePosition)
+    }
+
+    private func installResolvedURLForLoadedEpisode(_ url: URL, restorePosition: Bool = true) {
         // The old item's pending zero-seek completion cannot acknowledge the
         // resolved replacement. Its generation and tick suppression belong to
         // the old item only.
@@ -1574,7 +1590,13 @@ final class PlayerService {
         player.replaceCurrentItem(with: item)
         observeCurrentItem(item)
         applyAudioProcessing(to: item)
-        if currentPositionSeconds > 0 {
+        if restorePosition, let rewind = automaticResumeRewind,
+           let episode = currentEpisode, rewind.episodeID == episode.persistentModelID {
+            // The old item's seek can no longer release the saved-place guard.
+            beginAutomaticResumeRewind(
+                episode: episode, item: item, from: rewind.savedSeconds, to: currentPositionSeconds
+            )
+        } else if restorePosition, currentPositionSeconds > 0 {
             player.seek(to: CMTime(seconds: currentPositionSeconds, preferredTimescale: 1))
         }
         resetOutroObservation(to: currentPositionSeconds)
@@ -1801,6 +1823,7 @@ final class PlayerService {
         cancelHandoffOperation()
         automaticResumeRewind = nil
         rewindOnFirstRestoredResumeID = nil
+        recoverFailedStreamFromDownload(restorePosition: false)
         let loadedDuration = player.currentItem?.duration.seconds
         let authoritativeDuration: Double
         if let loadedDuration, loadedDuration.isFinite, loadedDuration > 0 {
