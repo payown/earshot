@@ -76,6 +76,9 @@ Kashe is a real-feeling person, not a symbol. Her blindness is part of her life,
 
 ## Details established so far
 
+- Kashe tries a folded dish towel under her chipped cup to soften the sound
+  it makes on the kitchen counter (Chapter 148, build 374).
+
 - Renata's neighbor brings out a coffee mug while Renata works on
   the pencil sound on the sidewalk (Chapter 147, build 371).
 
@@ -4924,3 +4927,59 @@ Kashe sat up.
 “Where’d you get the third one?”
 
 “She brought a coffee mug.”
+
+---
+
+What to try first
+
+Earshot 1.3.2 (374)
+
+1. Open an episode with chapters. While the last chapter is playing, try Next chapter. With VoiceOver, use the Actions rotor on Skip forward. Try the visible Next chapter button too. Does playback move to the next queued episode or stop when there’s nothing left?
+
+2. Open Chapters. Double-tap a chapter to jump to it. To leave one out, use Skip this chapter in the Actions rotor, or tap the checkmark without VoiceOver. Try Include this chapter to put it back. Mark the last chapter skipped, pause and resume just before it, then let it play up to the boundary.
+
+3. If a stream fails and the episode has finished downloading, try resuming and seeking. Does what you hear match the position shown?
+
+4. Refresh Library and move through Inbox. In Queue, group by Show and move through headings both ways. If you hear “No more headings” early, please tell me how far you got and whether a refresh was running. Search for one episode and check its full Queue position.
+
+5. In Settings, try Navigation Preview, then Manage Tabs. What would you like to do with your tabs in the next update?
+
+Listening Places is optional. If you test it, update both devices, use a new empty folder and public test shows only. Anyone with access can read shared feed addresses. Sharing folders can reveal every folder name. Review changes first and leave automatic follow and unfollow off. Please keep private details out of reports.
+
+Chapter 148 - Leave that in, build 374
+
+“Do it again,” Kashe said.
+
+The three notes came back over the phone.
+
+“No, the part after that.”
+
+“What part?”
+
+“Whatever you did when you put the cup down.”
+
+Renata set the mug on the sidewalk.
+
+“That’s it.”
+
+“It’s a coffee cup, Kashe.”
+
+“I know. Give me a second.”
+
+She emptied the pencils out of her chipped cup and carried it into the kitchen. Two taps on the rim, one on the handle, then she set it down on the counter.
+
+Too sharp.
+
+She folded a dish towel in half and tried it again.
+
+“Did you get it?” Renata asked.
+
+“Almost.”
+
+From the other end of the phone came a long scrape, a little hollow knock and a laugh.
+
+“What was that?”
+
+“My neighbor’s pulling up a chair.”
+
+“Good,” Kashe said. “Put her on.”
