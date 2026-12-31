@@ -9,6 +9,11 @@ private struct CorrectedMediaFeedStub: FeedFetching {
     func fetch(_ urlString: String) async throws -> ParsedFeed { feed }
 }
 
+private struct FailedMediaFeedStub: FeedFetching {
+    let error: FeedError
+    func fetch(_ urlString: String) async throws -> ParsedFeed { throw error }
+}
+
 private enum QueueSaveFailureForTest: Error { case injected }
 private enum ReplaySaveFailureForTest: Error { case injected }
 
@@ -187,6 +192,68 @@ final class AdvancedPlaybackTests: XCTestCase {
         XCTAssertTrue(AppSettingScope.isLocal(SettingsKey.sleepTimerResetsOnInteraction))
     }
 
+    func testManualAudioRefreshMissingGUIDPreservesQueuedDownloadAndPlayback() async throws {
+        let context = TestStore.freshContext()
+        let audio = try showRunAudioFixture(seconds: 60)
+        defer { try? FileManager.default.removeItem(at: audio) }
+        let podcast = Podcast(feedURL: "https://x/feed", title: "Show")
+        let episode = Episode(guid: "original", title: "Same title", audioURL: audio.absoluteString,
+                              durationSeconds: 60, positionSeconds: 30)
+        episode.podcast = podcast
+        context.insert(podcast)
+        context.insert(episode)
+        let row = QueueItem(episode: episode, position: 0)
+        context.insert(row)
+        try context.save()
+        let other = ParsedEpisode(
+            guid: "different", title: episode.title, audioURL: "https://x/other.mp3",
+            description: nil, pubDate: nil, durationSeconds: 600,
+            artworkURL: nil, episodeNumber: nil, seasonNumber: nil,
+            chapterURL: nil, transcriptURL: nil
+        )
+        let feed = ParsedFeed(title: "Show", artworkURL: nil, description: nil, author: nil,
+                              websiteURL: nil, language: nil, category: nil, episodes: [other])
+        let player = PlayerService(playbackHandoff: DisabledPlaybackHandoffClient(),
+                                   mediaRecoveryFeed: CorrectedMediaFeedStub(feed: feed))
+        player.configure(context: context)
+        defer { player.stopAndUnload() }
+        player.playFromEpisodeList(episode)
+        episode.downloadPath = audio.path
+        LocalStateStore.setDownloadStatus(.downloaded, on: episode, in: context)
+        try context.save()
+        let position = episode.positionSeconds
+        let manager = DownloadManager { _, _ in XCTFail("Unexpected replacement download") }
+        manager.configureForTesting(context: context, isOnWifi: true)
+        var messages: [String] = []
+        await player.refreshEpisodeAudio(episode, using: manager) { messages.append($0) }
+        XCTAssertEqual(messages, [
+            "Refreshing episode audio",
+            "This episode is no longer listed in the podcast’s current feed. The publisher may make it available again later."
+        ])
+        XCTAssertTrue(player.nowPlayingEpisode === episode)
+        XCTAssertEqual(player.currentMediaURLForTesting, audio)
+        XCTAssertEqual(episode.positionSeconds, position)
+        XCTAssertEqual(episode.audioURL, audio.absoluteString)
+        XCTAssertEqual(episode.downloadStatus, .downloaded)
+        XCTAssertEqual(episode.downloadPath, audio.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path))
+        let rows = try context.fetch(FetchDescriptor<QueueItem>())
+        XCTAssertEqual(rows.map(\.persistentModelID), [row.persistentModelID])
+        XCTAssertTrue(rows.first?.episode === episode)
+    }
+
+    func testManualAudioRefreshFetchFailuresDoNotClaimEpisodeMissing() async {
+        let podcast = Podcast(feedURL: "https://x/feed", title: "Show")
+        let episode = Episode(guid: "original", title: "Episode", audioURL: "https://x/audio.mp3")
+        episode.podcast = podcast
+        for error in [FeedError.network("Offline"), .parse] {
+            let player = PlayerService(mediaRecoveryFeed: FailedMediaFeedStub(error: error))
+            var messages: [String] = []
+            await player.refreshEpisodeAudio(episode) { messages.append($0) }
+            XCTAssertEqual(messages, ["Refreshing episode audio", "Could not refresh this episode’s audio"])
+        }
+    }
+
     func testManualEpisodeAudioRefreshUpdatesSameGUIDAndPreservesUserState() async throws {
         let context = TestStore.freshContext()
         let podcast = Podcast(feedURL: "https://x/feed", title: "Show")
@@ -220,7 +287,9 @@ final class AdvancedPlaybackTests: XCTestCase {
         var requests: [URL] = []
         let manager = DownloadManager { url, _ in requests.append(url) }
         manager.configureForTesting(context: context, isOnWifi: true)
-        await player.refreshEpisodeAudio(episode, using: manager)
+        var messages: [String] = []
+        await player.refreshEpisodeAudio(episode, using: manager) { messages.append($0) }
+        XCTAssertEqual(messages, ["Refreshing episode audio", "Episode audio refreshed"])
         XCTAssertEqual(requests.map(\.absoluteString), ["https://x/repaired.mp3"])
 
         XCTAssertEqual(episode.audioURL, "https://x/repaired.mp3")

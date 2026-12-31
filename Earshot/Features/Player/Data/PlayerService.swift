@@ -4545,17 +4545,19 @@ final class PlayerService {
     /// distinguish automatically (for example, silence at an unchanged URL).
     func refreshEpisodeAudio(
         _ episode: Episode,
-        using downloads: DownloadManager? = nil
+        using downloads: DownloadManager? = nil,
+        announce: (String) -> Void = { Announcer.announce($0) }
     ) async {
         guard let feedURL = episode.podcast?.feedURL else {
-            Announcer.announce("Could not refresh this episode’s audio")
+            announce("Could not refresh this episode’s audio")
             return
         }
-        Announcer.announce("Refreshing episode audio")
+        announce("Refreshing episode audio")
         do {
             let feed = try await mediaRecoveryFeed.fetch(feedURL)
             guard let item = feed.episodes.first(where: { $0.guid == episode.guid }) else {
-                throw FeedError.parse
+                announce("This episode is no longer listed in the podcast’s current feed. The publisher may make it available again later.")
+                return
             }
             let restoreDownloadIntent = episode.downloadStatus == .downloaded
                 || episode.downloadStatus == .downloading
@@ -4593,9 +4595,9 @@ final class PlayerService {
                 if !shouldResume { pause(providesPauseHaptic: false) }
             }
             playbackFailureMessage = nil
-            Announcer.announce("Episode audio refreshed")
+            announce("Episode audio refreshed")
         } catch {
-            Announcer.announce("Could not refresh this episode’s audio")
+            announce("Could not refresh this episode’s audio")
         }
     }
 
