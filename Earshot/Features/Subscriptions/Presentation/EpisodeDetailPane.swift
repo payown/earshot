@@ -38,6 +38,11 @@ struct EpisodeDetailPane: View {
                             .font(.headline)
                             .foregroundStyle(.secondary)
                     }
+                    #if EARSHOT_NAVIGATION_PREVIEW
+                    if episode.podcast?.isFollowed == true {
+                        PreviewPinMenu(link: .episode(episode.persistentModelID))
+                    }
+                    #endif
                     if let date = episode.pubDate {
                         Text(date, style: .date)
                             .foregroundStyle(.secondary)

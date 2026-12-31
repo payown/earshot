@@ -1,9 +1,142 @@
 #if EARSHOT_NAVIGATION_PREVIEW
 import XCTest
+import SwiftData
 import UIKit
 @testable import Earshot
 
 final class NavigationPreviewTests: XCTestCase {
+    @MainActor
+    func testSavedShortcutSurvivesUnrelatedRefreshAndRejectsAnotherStore() throws {
+        let source = try ModelContainerFactory.makeInMemory()
+        let context = source.mainContext
+        let podcast = Podcast(feedURL: "https://example.invalid/large", title: "Large")
+        context.insert(podcast)
+        let original = Episode(guid: "original", title: "Repeated", audioURL: "https://example.invalid/audio")
+        context.insert(original)
+        original.podcast = podcast
+        try context.save()
+        let link = PreviewLink.episode(original.persistentModelID)
+        let decoded = try XCTUnwrap(PreviewLink(key: link.key))
+        XCTAssertEqual(link, decoded)
+        XCTAssertEqual(link.hashValue, decoded.hashValue)
+        XCTAssertEqual(link.key, decoded.key)
+        XCTAssertNotNil(link.resolve(in: context)?.title)
+        XCTAssertNotNil(decoded.resolve(in: context)?.title)
+        let tab = PreviewTab.shortcut(link)
+        let suite = "links.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let links = PreviewLinks(defaults: defaults)
+        links.list(tab, add: true)
+        links.reload(in: context)
+        XCTAssertTrue(links.listed.contains(tab))
+        XCTAssertNotNil(links.target(decoded))
+        XCTAssertNotNil(links.target(link))
+        for index in 1...835 {
+            let item = Episode(guid: "added-\(index)", title: "Repeated", audioURL: "https://example.invalid/audio")
+            context.insert(item)
+            item.podcast = podcast
+        }
+        try context.save()
+        guard case .episode(let saved) = links.target(link) else { return XCTFail("Lost episode") }
+        XCTAssertTrue(saved === original)
+        let other = try ModelContainerFactory.makeInMemory()
+        other.mainContext.insert(Episode(guid: "different", title: "Repeated", audioURL: "https://example.invalid/audio"))
+        try other.mainContext.save()
+        XCTAssertNil(link.resolve(in: other.mainContext))
+        XCTAssertNil(PreviewLink.folder(original.persistentModelID).resolve(in: context))
+        let changed = Notification(name: ModelContext.didSave, userInfo: [
+            ModelContext.NotificationKey.deletedIdentifiers.rawValue: [original.persistentModelID]
+        ])
+        links.invalidateDeleted(changed)
+        XCTAssertNil(links.target(link))
+        XCTAssertTrue(links.listed.contains(tab))
+    }
+
+    @MainActor
+    func testContentLinksRestoreExactRecordsAndPreserveListeningState() throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "navigation.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func openStore() throws -> ModelContainer {
+            try ModelContainer(for: Schema(versionedSchema: EarshotSchemaV14.self),
+                configurations: ModelConfiguration("FutureMirrored", schema: Schema(EarshotSchemaV14.mirroredModels),
+                    url: root.appending(path: "application.store"), cloudKitDatabase: .none),
+                ModelConfiguration("DeviceLocal", schema: Schema(EarshotSchemaV14.localModels),
+                    url: root.appending(path: "local.store"), cloudKitDatabase: .none))
+        }
+        do {
+            let store = try openStore()
+            let context = store.mainContext
+            let podcast = Podcast(feedURL: "https://example.invalid/feed", title: "Example")
+            let folder = PodcastFolder(name: "Travel")
+            let episode = Episode(guid: "original", title: "Episode", audioURL: "https://example.invalid/a", positionSeconds: 123)
+            episode.podcast = podcast
+            context.insert(podcast)
+            context.insert(folder)
+            context.insert(episode)
+            context.insert(QueueItem(episode: episode, position: 0))
+            try context.save()
+            let links = PreviewLinks(defaults: defaults)
+            let show = PreviewTab.shortcut(.show(podcast.persistentModelID))
+            let group = PreviewTab.shortcut(.folder(folder.persistentModelID))
+            let item = PreviewTab.shortcut(.episode(episode.persistentModelID))
+            links.pin(show, add: true)
+            XCTAssertEqual(links.bar.pins, PreviewOrder.defaults)
+            links.pin(show, add: true, replacing: .library)
+            XCTAssertEqual(links.bar.pins, PreviewOrder.defaults)
+            links.pin(show, add: true, replacing: .discover)
+            links.pin(show, add: true, replacing: .queue)
+            XCTAssertEqual(links.bar.pins, [.inbox, .queue, .library, show])
+            links.list(group, add: true)
+            links.list(group, add: true)
+            links.list(item, add: true)
+            var list = PreviewOrder(defaults.string(forKey: PreviewOrder.destinationsKey) ?? "", destinations: true)
+            XCTAssertEqual(list.pins.filter { $0.link != nil }, [group, item])
+            list.move(group, to: 0)
+            defaults.set(list.encoded, forKey: PreviewOrder.destinationsKey)
+            XCTAssertFalse(list.encoded.contains("example.invalid"))
+            XCTAssertFalse(list.encoded.contains("Travel"))
+        }
+        let reopened = try openStore()
+        let context = reopened.mainContext
+        let links = PreviewLinks(defaults: defaults)
+        links.reload(in: context)
+        let list = PreviewOrder(defaults.string(forKey: PreviewOrder.destinationsKey) ?? "", destinations: true)
+        let show = try XCTUnwrap(links.bar.pins.last)
+        let group = try XCTUnwrap(list.pins.first)
+        let item = try XCTUnwrap(list.pins.last)
+        XCTAssertEqual(links.title(show), "Example")
+        XCTAssertEqual(links.title(group), "Travel")
+        XCTAssertEqual(links.title(item), "Episode, Example")
+        let folder = try XCTUnwrap(context.fetch(FetchDescriptor<PodcastFolder>()).first)
+        folder.name = "Road trips"
+        try context.save()
+        XCTAssertEqual(links.title(group), "Road trips")
+        context.delete(folder)
+        context.insert(PodcastFolder(name: "Road trips"))
+        try context.save()
+        links.reload(in: context)
+        XCTAssertNil(links.target(try XCTUnwrap(group.link)))
+        let podcast = try XCTUnwrap(context.fetch(FetchDescriptor<Podcast>()).first)
+        podcast.subscriptionStateRaw = PodcastSubscriptionState.catalogOnly.rawValue
+        XCTAssertNil(links.target(try XCTUnwrap(show.link)))
+        XCTAssertNil(links.target(try XCTUnwrap(item.link)))
+        podcast.subscriptionStateRaw = nil
+        links.list(item, add: false)
+        links.pin(show, add: false)
+        links.reload(in: context)
+        XCTAssertFalse(links.listed.contains(item))
+        XCTAssertFalse(links.pinned.contains(show))
+        XCTAssertTrue(podcast.isFollowed)
+        let row = try XCTUnwrap(context.fetch(FetchDescriptor<QueueItem>()).first)
+        XCTAssertEqual(row.episode?.guid, "original")
+        XCTAssertEqual(row.episode?.positionSeconds, 123)
+    }
+
     func testNowPlayingIsOptionalAndPreservesLegacyOrders() {
         var order = PreviewOrder()
         XCTAssertEqual(order.tabs, [.inbox, .queue, .library, .discover, .navigate])

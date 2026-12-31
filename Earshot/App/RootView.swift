@@ -952,6 +952,8 @@ private struct PreviewPlayerDestination: View {
 }
 
 private struct PreviewRootTabs: View {
+    @Environment(\.modelContext) private var context
+    @State private var links = PreviewLinks()
     @Environment(AppRuntime.self) private var runtime
     @AppStorage(PreviewOrder.orderKey) private var storedOrder = ""
     @AppStorage(PreviewOrder.destinationsKey) private var destinationOrder = ""
@@ -975,6 +977,12 @@ private struct PreviewRootTabs: View {
     private func select(_ target: PreviewTab) {
         let route = order.resolve(target)
         let old = selected
+        if let hidden = route.detail, hidden.link != nil,
+           !PreviewOrder(destinationOrder, destinations: true).pins.contains(hidden) {
+            detail = nil
+            storedSelection = PreviewTab.navigate.rawValue
+            return
+        }
         if route.detail == .nowPlaying {
             // Use the existing modal when unpinned. Never nest the player's
             // NavigationStack inside Navigate or change the listener's pins.
@@ -994,9 +1002,17 @@ private struct PreviewRootTabs: View {
             ForEach(order.tabs) { tab in
                 tabContent(tab)
                     .modifier(TabChrome(isPlayerTab: tab == .nowPlaying))
-                    .tabItem { Label(tab.title, systemImage: tab.symbol) }
+                    .tabItem { Label(links.title(tab), systemImage: tab.symbol) }
                     .tag(tab)
             }
+        }
+        .environment(links)
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).receive(on: RunLoop.main)) {
+            links.invalidateDeleted($0)
+        }
+        .onChange(of: [storedOrder, destinationOrder], initial: true) { _, _ in
+            links.reload(in: context)
+            if let detail, detail.link != nil, !links.listed.contains(detail) { self.detail = nil }
         }
         .onChange(of: destination, initial: true) { _, target in
             if order.resolve(target).detail != nil { select(target) }
@@ -1084,6 +1100,7 @@ private struct PreviewRootTabs: View {
         case .settings: SettingsScreen()
         case .discover: AddPodcastView()
         case .personalAudio: PersonalAudioLibraryScreen()
+        case .shortcut(let link): PreviewLinkDestination(link: link)
         case .library, .navigate, .nowPlaying: EmptyView() // Never a pushed detail.
         }
     }

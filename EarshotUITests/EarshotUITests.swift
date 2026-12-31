@@ -4698,6 +4698,68 @@ final class NavigationPreviewUITests: XCTestCase {
         XCTAssertTrue(tabs["Library"].isSelected)
     }
 
+    func testLibraryShowPinAndEpisodeShortcut() throws {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-showTextTest", "-freshShortcutFixture"])
+        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sample Stories")).firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 10))
+        show.press(forDuration: 1)
+        tap("Pin to Tab Bar")
+        tap("Replace Discover")
+        let pin = tabs["Sample Stories"].firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 6))
+        pin.tap()
+        let episode = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", ".*River Episode 1([^0-9].*)?")).firstMatch
+        for _ in 0..<4 where !episode.exists || !episode.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(episode.waitForExistence(timeout: 8))
+        episode.tap()
+        tap("Shortcuts")
+        tap("Add to Navigate")
+        tap("Back to episodes")
+        tabs["Navigate"].tap()
+        let shortcut = app.buttons["River Episode 1, Sample Stories"].firstMatch
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 6))
+        if #available(iOS 27, *) {
+            let vo = XCUIDevice.shared.voiceOverService
+            try vo.enable()
+            defer { try? vo.disable() }
+            shortcut.tap()
+            let speech = try vo.currentSpeech().utterance
+            print("LINK SPEECH", speech)
+            XCTAssertTrue(speech.contains("River Episode 1") && speech.contains("Sample Stories") && speech.contains("Actions available"), speech)
+            shortcut.doubleTap()
+        } else { shortcut.tap() }
+        XCTAssertTrue(app.buttons["episode.detail.play"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Close player"].exists)
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        shortcut.press(forDuration: 1)
+        tap("Remove from Navigate")
+        XCTAssertTrue(shortcut.waitForNonExistence(timeout: 6))
+        tap("Manage Tabs")
+        tap("Unpin Sample Stories")
+        tap("Restore Default Tabs")
+        tap("Done")
+        tabs["Library"].tap()
+        XCTAssertTrue(show.waitForExistence(timeout: 6))
+    }
+
+    func testLibraryFolderShortcutOpensLiveFolder() {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-folderRunTest", "-freshShortcutFixture"])
+        tap("Folders")
+        let folder = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Folder path: Backlog test")).firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 8))
+        folder.press(forDuration: 1)
+        tap("Add to Navigate")
+        tabs["Navigate"].tap()
+        tap("Backlog test")
+        XCTAssertTrue(app.buttons["Folder test show"].firstMatch.waitForExistence(timeout: 8))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        app.buttons["Backlog test"].firstMatch.press(forDuration: 1)
+        tap("Remove from Navigate")
+        XCTAssertTrue(app.buttons["Backlog test"].firstMatch.waitForNonExistence(timeout: 5))
+        tabs["Library"].tap()
+        XCTAssertTrue(folder.waitForExistence(timeout: 6))
+    }
+
     func testOptionalNowPlayingPinAndRestore() {
         launch(["-earshot.navigationPreview.v1.enabled", "YES"])
         tabs["Navigate"].tap()

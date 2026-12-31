@@ -1621,6 +1621,13 @@ struct EarshotApp: App {
     #if DEBUG
     private static func screenshotContainer() -> ModelContainer? {
         guard ScreenshotHarness.isSeeding else { return nil }
+        #if EARSHOT_NAVIGATION_PREVIEW && targetEnvironment(simulator)
+        // Each synthetic store has a new identity, including on test retries.
+        if CommandLine.arguments.contains("-freshShortcutFixture") {
+            UserDefaults.standard.removeObject(forKey: PreviewOrder.orderKey)
+            UserDefaults.standard.removeObject(forKey: PreviewOrder.destinationsKey)
+        }
+        #endif
         return try? ModelContainerFactory.makeInMemory()
     }
     #else

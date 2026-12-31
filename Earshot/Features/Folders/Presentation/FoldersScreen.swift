@@ -5,6 +5,10 @@ import SwiftData
 /// Tapping a folder opens its detail; expansion only changes this screen's
 /// session-local presentation and never mutates folder data.
 struct FoldersScreen: View {
+    #if EARSHOT_NAVIGATION_PREVIEW
+    @Environment(PreviewLinks.self) private var links: PreviewLinks?
+    @State private var pendingPin: PreviewLink?
+    #endif
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Query(sort: [SortDescriptor(\PodcastFolder.sortOrder), SortDescriptor(\PodcastFolder.name)])
@@ -57,6 +61,9 @@ struct FoldersScreen: View {
             }
         }
         .navigationTitle("Folders")
+        #if EARSHOT_NAVIGATION_PREVIEW
+        .modifier(PreviewReplacement(pending: $pendingPin))
+        #endif
         .navigationDestination(item: $runFolder) { FolderRunScreen(folder: $0) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -110,7 +117,12 @@ struct FoldersScreen: View {
     private func folderTreeRow(_ item: FolderTreeItem, index: Int, total: Int,
                                count: Int, siblings: [PodcastFolder]) -> some View {
         let folder = item.folder
+        #if EARSHOT_NAVIGATION_PREVIEW
+        let linkID = PreviewLink.folder(folder.persistentModelID)
+        let actions = rowActions(for: item, siblings: siblings) + (links?.actions(linkID) { pendingPin = linkID } ?? [])
+        #else
         let actions = rowActions(for: item, siblings: siblings)
+        #endif
         let link = NavigationLink {
             FolderDetailScreen(folder: folder)
         } label: {

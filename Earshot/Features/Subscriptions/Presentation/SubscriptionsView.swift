@@ -73,6 +73,10 @@ private struct LibrarySplitLayout<Sidebar: View>: View {
 }
 
 struct SubscriptionsView: View {
+    #if EARSHOT_NAVIGATION_PREVIEW
+    @Environment(PreviewLinks.self) private var links: PreviewLinks?
+    @State private var pendingPin: PreviewLink?
+    #endif
     @Binding var selectedPodcast: Podcast?
     @Binding var folderDestination: PodcastFolder?
     let isReady: Bool
@@ -337,6 +341,9 @@ struct SubscriptionsView: View {
         // all swept before the content-area title, so "Library" was announced last;
         // the principal heading is traversed before the trailing items and carries
         // the heading trait. The plain `navigationTitle` keeps back-button identity.
+        #if EARSHOT_NAVIGATION_PREVIEW
+        .modifier(PreviewReplacement(pending: $pendingPin))
+        #endif
         .onAppear {
             // This screen remains alive while Discovery is shown from Library.
             // Reload when it becomes visible again so
@@ -580,6 +587,11 @@ struct SubscriptionsView: View {
             )]
         } ?? []
         let podcastID = podcast.persistentModelID
+        #if EARSHOT_NAVIGATION_PREVIEW
+        let pinActions = links?.actions(.show(podcastID)) { pendingPin = .show(podcastID) } ?? []
+        #else
+        let pinActions: [QuickActionItem] = []
+        #endif
         let performAction = { (action: PodcastAction) in
             guard PersistentModelLifetime.podcastExists(podcastID, in: context) else { return }
             perform(action, for: podcast)
@@ -589,7 +601,7 @@ struct SubscriptionsView: View {
                 for: podcast,
                 readOnlyIDs: readOnlyIDs,
                 actions: presentations,
-                supplementalActions: supplementalActions,
+                supplementalActions: supplementalActions, pinActions: pinActions,
                 promoted: promoted,
                 descriptionPresentation: descriptionPresentation,
                 performAction: performAction,
@@ -608,7 +620,7 @@ struct SubscriptionsView: View {
                     for: podcast,
                     readOnlyIDs: readOnlyIDs,
                     actions: presentations,
-                    supplementalActions: supplementalActions,
+                    supplementalActions: supplementalActions, pinActions: pinActions,
                     promoted: promoted,
                     descriptionPresentation: descriptionPresentation,
                     performAction: performAction,
@@ -627,7 +639,7 @@ struct SubscriptionsView: View {
             // such assumption, so it's safe to defer.
             link
                 .podcastActionsContextMenu(
-                    presentations, perform: performAction
+                    presentations, additional: pinActions, perform: performAction
                 )
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive) {
@@ -708,6 +720,7 @@ struct SubscriptionsView: View {
         readOnlyIDs: Set<PersistentIdentifier>,
         actions: [DeferredActionPresentation<PodcastAction>],
         supplementalActions: [PodcastRowSupplementalAction],
+        pinActions: [QuickActionItem],
         promoted: PodcastAction?,
         descriptionPresentation: PodcastDescriptionPresentation?,
         performAction: @escaping (PodcastAction) -> Void,
@@ -731,10 +744,11 @@ struct SubscriptionsView: View {
                 ConfiguredRowDefault.remaining(actions, promoted: promoted),
                 supplementalActions: supplementalActions + (promoted == nil ? [] : [
                     PodcastRowSupplementalAction(id: "openPodcastDetail", label: "Open podcast detail")
-                ]),
+                ]) + pinActions.map { PodcastRowSupplementalAction(id: $0.id, label: $0.label) },
                 perform: performAction,
                 performSupplemental: { action in
                     if action.id == "openPodcastDetail" { openDetail() }
+                    else if let pin = pinActions.first(where: { $0.id == action.id }) { pin.run() }
                     else if let descriptionPresentation { fullDescription = descriptionPresentation }
                 }
             )

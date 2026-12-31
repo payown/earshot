@@ -1,12 +1,293 @@
 #if EARSHOT_NAVIGATION_PREVIEW
 import SwiftUI
+import SwiftData
 #if DEBUG && targetEnvironment(simulator)
 import notify
 #endif
 
-/// Device-local experiment. Neither key participates in synced app settings.
-enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
+/// Device-store identifiers only. No feed URLs, titles, paths or provider data
+/// are copied into preferences. A different store never falls back to a name.
+enum PreviewLink: Codable, Hashable {
+    case show(PersistentIdentifier)
+    case folder(PersistentIdentifier)
+    case episode(PersistentIdentifier)
+
+    var symbol: String {
+        switch self {
+        case .show: "mic"
+        case .folder: "folder"
+        case .episode: "waveform"
+        }
+    }
+
+    var key: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(self) else { return "" }
+        return "link-" + data.base64EncodedString()
+    }
+
+    // An in-memory SwiftData ID and its decoded equivalent can compare
+    // equal yet hash differently. Use the same canonical key for both.
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(key)
+    }
+
+    init?(key: String) {
+        guard key.hasPrefix("link-"), let data = Data(base64Encoded: String(key.dropFirst(5))),
+              let link = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        self = link
+    }
+
+    @MainActor
+    func resolve(in context: ModelContext) -> PreviewTarget? {
+        switch self {
+        case .show(let id):
+            guard id.entityName == "Podcast" else { return nil }
+            var query = FetchDescriptor<Podcast>(predicate: #Predicate { $0.persistentModelID == id })
+            query.fetchLimit = 1
+            guard let match = try? context.fetch(query).first, match.persistentModelID == id else { return nil }
+            return .show(match)
+        case .folder(let id):
+            guard id.entityName == "PodcastFolder" else { return nil }
+            var query = FetchDescriptor<PodcastFolder>(predicate: #Predicate { $0.persistentModelID == id })
+            query.fetchLimit = 1
+            guard let match = try? context.fetch(query).first, match.persistentModelID == id else { return nil }
+            return .folder(match)
+        case .episode(let id):
+            guard id.entityName == "Episode" else { return nil }
+            var query = FetchDescriptor<Episode>(predicate: #Predicate { $0.persistentModelID == id })
+            query.fetchLimit = 1
+            guard let match = try? context.fetch(query).first, match.persistentModelID == id else { return nil }
+            return .episode(match)
+        }
+    }
+}
+
+enum PreviewTarget {
+    case show(Podcast)
+    case folder(PodcastFolder)
+    case episode(Episode)
+
+    @MainActor var title: String? {
+        switch self {
+        case .show(let show):
+            guard show.modelContext != nil, !show.isDeleted, show.isFollowed else { return nil }
+            return show.displayName
+        case .folder(let folder):
+            guard folder.modelContext != nil, !folder.isDeleted else { return nil }
+            return folder.name
+        case .episode(let episode):
+            guard episode.modelContext != nil, !episode.isDeleted, let show = episode.podcast,
+                  show.modelContext != nil, !show.isDeleted, show.isFollowed else { return nil }
+            return String(localized: "\(episode.title), \(show.displayName)")
+        }
+    }
+}
+
+/// Resolve only the saved links, never scan a Library on each refresh or flick.
+@MainActor @Observable
+final class PreviewLinks {
+    private var targets: [PreviewLink: PreviewTarget] = [:]
+
+    private(set) var pinned: Set<PreviewTab> = []
+    private(set) var listed: Set<PreviewTab> = []
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var bar: PreviewOrder { PreviewOrder(defaults.string(forKey: PreviewOrder.orderKey) ?? "") }
+    private var destinations: PreviewOrder {
+        PreviewOrder(defaults.string(forKey: PreviewOrder.destinationsKey) ?? "", destinations: true)
+    }
+
+    func actions(_ link: PreviewLink, full: @escaping () -> Void) -> [QuickActionItem] {
+        let tab = PreviewTab.shortcut(link)
+        let remove = listed.contains(tab)
+        let unpin = pinned.contains(tab)
+        return [
+            QuickActionItem(id: "navigateLink", label: remove ? "Remove from Navigate" : "Add to Navigate",
+                            isDestructive: false) { self.list(tab, add: !remove) },
+            QuickActionItem(id: "pinLink", label: unpin ? "Unpin from Tab Bar" : "Pin to Tab Bar",
+                            isDestructive: false) {
+                if !unpin && self.bar.isFull { full() }
+                else { self.pin(tab, add: !unpin) }
+            }
+        ]
+    }
+
+    func list(_ tab: PreviewTab, add: Bool) {
+        var next = destinations
+        guard add ? next.addDestination(tab) : next.removeDestination(tab) else { return }
+        defaults.set(next.encoded, forKey: PreviewOrder.destinationsKey)
+        Announcer.announce(add ? "Added to Navigate" : "Removed from Navigate")
+    }
+
+    func pin(_ tab: PreviewTab, add: Bool, replacing old: PreviewTab? = nil) {
+        var next = bar
+        guard tab.link != nil else { return }
+        let changed = old.map { next.replace($0, with: tab) } ?? next.setPinned(add, tab: tab)
+        guard changed else { return }
+        defaults.set(next.encoded, forKey: PreviewOrder.orderKey)
+        Announcer.announce(add ? "Pinned to tab bar" : "Unpinned from tab bar")
+    }
+
+    func reload(in context: ModelContext) {
+        let tabs = bar.pins + destinations.pins
+        pinned = Set(bar.pins)
+        listed = Set(destinations.pins)
+        let links = Set(tabs.compactMap(\.link))
+        guard !links.isEmpty || !targets.isEmpty else { return }
+        var next: [PreviewLink: PreviewTarget] = [:]
+        for link in links { next[link] = link.resolve(in: context) }
+        targets = next
+    }
+
+    func invalidateDeleted(_ notification: Notification) {
+        guard !targets.isEmpty, let info = notification.userInfo else { return }
+        let key = ModelContext.NotificationKey.deletedIdentifiers
+        let value = info[key] ?? info[key.rawValue]
+        guard let deleted = (value as? Set<PersistentIdentifier>) ?? (value as? [PersistentIdentifier]).map(Set.init),
+              !deleted.isEmpty else { return }
+        for link in Array(targets.keys) {
+            switch link {
+            case .show(let id), .folder(let id), .episode(let id):
+                if deleted.contains(where: { $0 == id }) { targets.removeValue(forKey: link) }
+            }
+        }
+    }
+
+    func target(_ link: PreviewLink) -> PreviewTarget? {
+        guard let target = targets[link], target.title != nil else { return nil }
+        return target
+    }
+
+    func title(_ tab: PreviewTab) -> String {
+        guard let link = tab.link else { return tab.title }
+        return targets[link]?.title ?? String(localized: "Unavailable shortcut")
+    }
+}
+
+struct PreviewReplacement: ViewModifier {
+    @Binding var pending: PreviewLink?
+    @Environment(PreviewLinks.self) private var links: PreviewLinks?
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Tab bar full", isPresented: Binding(
+            get: { pending != nil }, set: { if !$0 { pending = nil } }
+        ), titleVisibility: .visible, presenting: pending) { link in
+            if let links {
+                let tab = PreviewTab.shortcut(link)
+                ForEach(links.bar.pins.filter { links.bar.canUnpin($0) }) { old in
+                    Button("Replace \(links.title(old))") { links.pin(tab, add: true, replacing: old) }
+                }
+                if !links.listed.contains(tab) {
+                    Button("Add to Navigate Instead") { links.list(tab, add: true) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Choose a tab to replace. This changes only your shortcuts.")
+        }
+    }
+}
+
+struct PreviewPinMenu: View {
+    let link: PreviewLink
+    @Environment(PreviewLinks.self) private var links: PreviewLinks?
+    @State private var pending: PreviewLink?
+
+    var body: some View {
+        if let links {
+            let actions = links.actions(link) { pending = link }
+            Menu("Shortcuts") {
+                ForEach(actions) { action in Button(action.label) { action.run() } }
+            }
+            .rotorActions(actions)
+            .quickActionsContextMenu(actions)
+            .modifier(PreviewReplacement(pending: $pending))
+        }
+    }
+}
+
+struct PreviewLinkDestination: View {
+    let link: PreviewLink
+    @Environment(PreviewLinks.self) private var links
+
+    @ViewBuilder var body: some View {
+        switch links.target(link) {
+        case .show(let show):
+            EpisodeListView(podcast: show, showsBackToShows: false, showsPlacementStatus: true)
+                .id(show.persistentModelID)
+        case .folder(let folder):
+            FolderDetailScreen(folder: folder)
+        case .episode(let episode):
+            EpisodeDetailPane(episode: episode).navigationTitle("Episode details")
+        case nil:
+            ContentUnavailableView {
+                Label("Shortcut unavailable", systemImage: "questionmark.folder")
+            } description: {
+                Text("This item may have been removed or may be unavailable on this device.")
+            } actions: {
+                let tab = PreviewTab.shortcut(link)
+                if links.listed.contains(tab) {
+                    Button("Remove from Navigate") { links.list(tab, add: false) }
+                }
+                if links.pinned.contains(tab) {
+                    Button("Unpin from Tab Bar") { links.pin(tab, add: false) }
+                }
+            }
+        }
+    }
+}
+
+enum PreviewTab: RawRepresentable, CaseIterable, Identifiable, Hashable {
     case inbox, queue, library, discover, downloads, settings, personalAudio, nowPlaying, navigate
+    case shortcut(PreviewLink)
+
+    static let allCases: [PreviewTab] = [
+        .inbox, .queue, .library, .discover, .downloads, .settings, .personalAudio, .nowPlaying, .navigate
+    ]
+
+    var link: PreviewLink? {
+        if case .shortcut(let link) = self { return link }
+        return nil
+    }
+
+    init?(rawValue: String) {
+        switch rawValue {
+        case "inbox": self = .inbox
+        case "queue": self = .queue
+        case "library": self = .library
+        case "discover": self = .discover
+        case "downloads": self = .downloads
+        case "settings": self = .settings
+        case "personalAudio": self = .personalAudio
+        case "nowPlaying": self = .nowPlaying
+        case "navigate": self = .navigate
+        default:
+            guard let link = PreviewLink(key: rawValue) else { return nil }
+            self = .shortcut(link)
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .inbox: "inbox"
+        case .queue: "queue"
+        case .library: "library"
+        case .discover: "discover"
+        case .downloads: "downloads"
+        case .settings: "settings"
+        case .personalAudio: "personalAudio"
+        case .nowPlaying: "nowPlaying"
+        case .navigate: "navigate"
+        case .shortcut(let link): link.key
+        }
+    }
+
     var id: Self { self }
 
     init(_ tab: RootTab) {
@@ -30,6 +311,7 @@ enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
         case .personalAudio: String(localized: "Personal Audio")
         case .nowPlaying: String(localized: "Now Playing")
         case .navigate: String(localized: "Navigate")
+        case .shortcut: String(localized: "Shortcut")
         }
     }
 
@@ -44,6 +326,7 @@ enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
         case .personalAudio: "waveform"
         case .nowPlaying: "play.circle"
         case .navigate: "square.grid.2x2"
+        case .shortcut(let link): link.symbol
         }
     }
 }
@@ -118,6 +401,25 @@ struct PreviewOrder: Equatable {
         pins = move.result
     }
 
+    mutating func addDestination(_ tab: PreviewTab) -> Bool {
+        guard tab.link != nil, !pins.contains(tab) else { return false }
+        pins.append(tab)
+        return true
+    }
+
+    mutating func removeDestination(_ tab: PreviewTab) -> Bool {
+        guard tab.link != nil, let index = pins.firstIndex(of: tab) else { return false }
+        pins.remove(at: index)
+        return true
+    }
+
+    mutating func replace(_ old: PreviewTab, with tab: PreviewTab) -> Bool {
+        guard tab.link != nil, isFull, canUnpin(old), !pins.contains(tab),
+              let index = pins.firstIndex(of: old) else { return false }
+        pins[index] = tab
+        return true
+    }
+
     var isFull: Bool { pins.count >= Self.capacity }
 
     func canUnpin(_ tab: PreviewTab) -> Bool {
@@ -128,7 +430,7 @@ struct PreviewOrder: Equatable {
     @discardableResult
     mutating func setPinned(_ pinned: Bool, tab: PreviewTab) -> Bool {
         if pinned {
-            guard !isFull, available.contains(tab) else { return false }
+            guard !isFull, !pins.contains(tab), tab != .navigate else { return false }
             pins.append(tab)
         } else {
             guard canUnpin(tab) else { return false }
@@ -180,6 +482,8 @@ enum PreviewShortcut: String, Hashable, StableQuickActionPresentation {
 }
 
 struct PreviewShortcutRow: View {
+    @Environment(PreviewLinks.self) private var links: PreviewLinks?
+    @State private var pending: PreviewLink?
     let tab: PreviewTab
     let select: () -> Void
     let perform: (PreviewShortcut) -> Void
@@ -194,11 +498,19 @@ struct PreviewShortcutRow: View {
 
     var body: some View {
         let actions = PreviewShortcut.ordered(for: tab, stored: stored)
-        Button(action: select) {
-            Label(tab.title, systemImage: tab.symbol)
+        let row = Button(action: select) {
+            Label(links?.title(tab) ?? tab.title, systemImage: tab.symbol)
         }
-        .stableActionsRotor(actions, perform: perform)
-        .stableActionsContextMenu(actions, perform: perform)
+        if let link = tab.link, let links {
+            let commands = links.actions(link) { pending = link } + actions.map { action in
+                QuickActionItem(id: action.rawValue, label: action.label, isDestructive: false) { perform(action) }
+            }
+            row.rotorActions(commands).quickActionsContextMenu(commands)
+                .modifier(PreviewReplacement(pending: $pending))
+        } else {
+            row.stableActionsRotor(actions, perform: perform)
+                .stableActionsContextMenu(actions, perform: perform)
+        }
     }
 }
 
@@ -323,6 +635,7 @@ enum PreviewFocus: Hashable {
 /// One ordered accessibility container for the non-Edit rows. Edit mode
 /// uses the existing SwiftUI controls, including the drag and keyboard paths.
 struct PreviewDestinationRows: UIViewRepresentable {
+    @Environment(PreviewLinks.self) private var links: PreviewLinks?
     let pins: [PreviewTab]
     let move: (PreviewTab, [PreviewTab], Int) -> [PreviewTab]?
 
@@ -343,6 +656,7 @@ struct PreviewDestinationRows: UIViewRepresentable {
     }
 
     func updateUIView(_ stack: Stack, context: Context) {
+        stack.titles = Dictionary(uniqueKeysWithValues: pins.map { ($0, links?.title($0) ?? $0.title) })
         stack.render(pins, move: move)
     }
 
@@ -355,6 +669,7 @@ struct PreviewDestinationRows: UIViewRepresentable {
     }
 
     final class Stack: UIStackView {
+        var titles: [PreviewTab: String] = [:]
         private var order: [PreviewTab] = []
         private var rows: [PreviewTab: UILabel] = [:]
         private var apply: ((PreviewTab, [PreviewTab], Int) -> [PreviewTab]?)?
@@ -411,7 +726,7 @@ struct PreviewDestinationRows: UIViewRepresentable {
                         add(String(localized: "Pick Up")) { stack in
                             stack.held = tab
                             stack.configureActions()
-                            Announcer.announce(String(localized: "Picked up \(tab.title). Choose Drop Before or Drop After on a destination. Return to \(tab.title) to cancel."))
+                            Announcer.announce(String(localized: "Picked up \(stack.titles[tab] ?? tab.title). Choose Drop Before or Drop After on a destination. Return to \(stack.titles[tab] ?? tab.title) to cancel."))
                             return true
                         }
                     }
@@ -433,7 +748,16 @@ struct PreviewDestinationRows: UIViewRepresentable {
 
         func render(_ pins: [PreviewTab], move: @escaping (PreviewTab, [PreviewTab], Int) -> [PreviewTab]?) {
             apply = move
-            guard order != pins else { return }
+            if order == pins {
+                for (index, tab) in pins.enumerated() {
+                    let title = String(localized: "\(titles[tab] ?? tab.title), \(index + 1) of \(pins.count)")
+                    if rows[tab]?.text != title { rows[tab]?.text = title }
+                }
+                return
+            }
+            for tab in order where !pins.contains(tab) {
+                rows.removeValue(forKey: tab)?.superview?.removeFromSuperview()
+            }
             held = nil
             order = pins
             for (index, tab) in pins.enumerated() {
@@ -444,7 +768,7 @@ struct PreviewDestinationRows: UIViewRepresentable {
                     insertArrangedSubview(card, at: index)
                     insertSubview(card, at: index)
                 }
-                label.text = String(localized: "\(tab.title), \(index + 1) of \(pins.count)")
+                label.text = String(localized: "\(titles[tab] ?? tab.title), \(index + 1) of \(pins.count)")
                 label.accessibilityIdentifier = "position.\(tab.rawValue)"
             }
             configureActions()
@@ -477,6 +801,8 @@ struct PreviewDestinationRows: UIViewRepresentable {
 }
 
 struct PreviewTabEditor: View {
+    @Environment(PreviewLinks.self) private var links: PreviewLinks?
+    private func title(_ tab: PreviewTab) -> String { links?.title(tab) ?? tab.title }
     private let destinations: Bool
     @AppStorage private var stored: String
 
@@ -521,7 +847,7 @@ struct PreviewTabEditor: View {
                 if destinations {
                     Text("Move destinations up or down without changing your bottom tabs.")
                 } else {
-                    Text("Pin up to four tabs. Library stays pinned. Navigate is always last and includes every destination.")
+                    Text("Pin up to four tabs. Library stays pinned. Navigate is always last and includes every built-in destination.")
                 }
                 if destinations && !editingOrder {
                     PreviewDestinationRows(pins: order.pins) { tab, snapshot, destination in
@@ -546,13 +872,15 @@ struct PreviewTabEditor: View {
                 }
                 if !destinations {
                     Text("Other destinations").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    ForEach(order.available) { tab in
+                    let other = (links?.listed ?? []).filter { $0.link != nil && !order.pins.contains($0) }
+                    ForEach(order.available + other.sorted { title($0) < title($1) }) { tab in
                         availableRow(tab).id(tab)
                     }
                 }
                 Button(destinations ? "Restore Navigate Order" : "Restore Default Tabs") {
                     pendingFocus = nil
-                    stored = PreviewOrder(destinations: destinations).encoded
+                    let keep = destinations ? order.pins.filter { $0.link != nil } : []
+                    stored = (PreviewOrder(destinations: destinations).pins + keep).map(\.rawValue).joined(separator: ",")
                     Announcer.announce(destinations ? "Navigate order restored" : "Default tabs restored")
                 }
                 .frame(minHeight: 44)
@@ -666,7 +994,7 @@ struct PreviewTabEditor: View {
 
     private func availableRow(_ tab: PreviewTab) -> some View {
         HStack {
-            Text(tab.title)
+            Text(title(tab))
                 .accessibilityIdentifier("available.\(tab.rawValue)")
                 .accessibilityValue(order.isFull ? "Not pinned. Tabs full. Unpin another tab first." : "Not pinned")
                 .accessibilityFocused($focused, equals: .pin(tab))
@@ -677,7 +1005,7 @@ struct PreviewTabEditor: View {
                 }
             Spacer()
             Button("Pin") { setPinned(true, tab: tab) }
-                .accessibilityLabel("Pin \(tab.title)")
+                .accessibilityLabel("Pin \(title(tab))")
                 .disabled(order.isFull)
                 .frame(minHeight: 44)
                 .accessibilityHidden(voiceOver)
@@ -688,7 +1016,7 @@ struct PreviewTabEditor: View {
     private func editorRow(_ tab: PreviewTab) -> some View {
         if let index = order.pins.firstIndex(of: tab) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("\(tab.title), \(index + 1) of \(order.pins.count)")
+                Text("\(title(tab)), \(index + 1) of \(order.pins.count)")
                     .font(.headline)
                     .accessibilityIdentifier("position.\(tab.rawValue)")
                     .accessibilityFocused($focused, equals: .position(tab))
@@ -708,12 +1036,12 @@ struct PreviewTabEditor: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                         .draggable(dragID(tab))
-                        .accessibilityLabel("Drag \(tab.title)")
+                        .accessibilityLabel("Drag \(title(tab))")
                         .accessibilityIdentifier("handle.\(tab.rawValue)")
                         .accessibilityHidden(voiceOver)
                     if index > 0 {
                         Button(destinations ? "Move Up" : "Move Left") { move(tab, -1, from: .left(tab)) }
-                            .accessibilityLabel(destinations ? "Move Up, \(tab.title)" : "Move Left, \(tab.title)")
+                            .accessibilityLabel(destinations ? "Move Up, \(title(tab))" : "Move Left, \(title(tab))")
                             .accessibilityIdentifier("Left.\(tab.rawValue)")
                             .accessibilityFocused($focused, equals: .left(tab))
                             .frame(minHeight: 44)
@@ -721,7 +1049,7 @@ struct PreviewTabEditor: View {
                     }
                     if index + 1 < order.pins.count {
                         Button(destinations ? "Move Down" : "Move Right") { move(tab, 1, from: .right(tab)) }
-                            .accessibilityLabel(destinations ? "Move Down, \(tab.title)" : "Move Right, \(tab.title)")
+                            .accessibilityLabel(destinations ? "Move Down, \(title(tab))" : "Move Right, \(title(tab))")
                             .accessibilityIdentifier("Right.\(tab.rawValue)")
                             .accessibilityFocused($focused, equals: .right(tab))
                             .frame(minHeight: 44)
@@ -729,7 +1057,7 @@ struct PreviewTabEditor: View {
                     }
                 }
                 if !destinations && order.canUnpin(tab) {
-                    Button("Unpin \(tab.title)") { setPinned(false, tab: tab) }
+                    Button("Unpin \(title(tab))") { setPinned(false, tab: tab) }
                         .frame(minHeight: 44)
                         .accessibilityHidden(voiceOver)
                 }
@@ -743,7 +1071,7 @@ struct PreviewTabEditor: View {
         commitMove(tab, to: index + delta, from: origin)
     }
 
-    private func dragID(_ tab: PreviewTab) -> String { dragSession + tab.rawValue }
+    private func dragID(_ tab: PreviewTab) -> String { dragSession + String(tab.hashValue) }
 
     @discardableResult
     private func commitMove(_ tab: PreviewTab, to destination: Int, from origin: PreviewFocus) -> [PreviewTab]? {
@@ -759,7 +1087,7 @@ struct PreviewTabEditor: View {
         pendingFocus = target
         // The position label itself speaks the result when focus moves there.
         if target != .position(tab) {
-            feedback = String(localized: "\(tab.title), position \(index + 1) of \(next.pins.count)")
+            feedback = String(localized: "\(title(tab)), position \(index + 1) of \(next.pins.count)")
         }
         stored = next.encoded
         return next.pins
@@ -774,6 +1102,7 @@ struct PreviewTabEditor: View {
         }
         // The newly focused row speaks the new state. No second announcement.
         pendingFocus = pinned ? .position(tab) : .pin(tab)
+        if !pinned && tab.link != nil && links?.listed.contains(tab) != true { pendingFocus = .position(.library) }
         stored = next.encoded
     }
 }

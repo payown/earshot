@@ -356,9 +356,10 @@ extension View {
     @ViewBuilder
     func podcastActionsContextMenu(
         _ actions: [DeferredActionPresentation<PodcastAction>],
+        additional: [QuickActionItem] = [],
         perform: @escaping (PodcastAction) -> Void
     ) -> some View {
-        if actions.isEmpty {
+        if actions.isEmpty && additional.isEmpty {
             self
         } else {
             contextMenu {
@@ -369,6 +370,7 @@ extension View {
                         Text(action.label)
                     }
                 }
+                ForEach(additional) { item in Button(item.label) { item.run() } }
             }
         }
     }
