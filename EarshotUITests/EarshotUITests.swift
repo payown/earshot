@@ -4802,6 +4802,40 @@ final class NavigationPreviewUITests: XCTestCase {
         verifyTabs(standard)
     }
 
+    func testVoiceOverOpensSameSearchShowAfterFollow() throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator speech") }
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-freshShortcutFixture"])
+        tap("Discover podcasts")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("Preview paging")
+        let row = app.buttons["Preview paging show"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let vo = XCUIDevice.shared.voiceOverService
+        for followed in [false, true] {
+            if followed {
+                row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+                XCTAssertTrue((row.value as? String)?.contains("Following") == true)
+            }
+            try vo.enable()
+            defer { try? vo.disable() }
+            row.tap()
+            let speech = try vo.currentSpeech().utterance
+            print("SHOW FOLLOWED", followed, speech)
+            XCTAssertTrue(speech.contains("Preview paging show"), speech)
+            row.doubleTap()
+            XCTAssertTrue(app.navigationBars["Preview paging show"].waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["player.playPause"].exists)
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Mini player")).firstMatch.exists)
+            if !followed {
+                try vo.disable()
+                app.navigationBars.buttons["BackButton"].firstMatch.tap()
+                XCTAssertTrue(row.waitForExistence(timeout: 8))
+            }
+        }
+    }
+
     func testOptionalNowPlayingPinAndRestore() {
         launch(["-earshot.navigationPreview.v1.enabled", "YES"])
         tabs["Navigate"].tap()
