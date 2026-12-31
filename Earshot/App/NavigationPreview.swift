@@ -6,7 +6,7 @@ import notify
 
 /// Device-local experiment. Neither key participates in synced app settings.
 enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
-    case inbox, queue, library, discover, downloads, settings, personalAudio, navigate
+    case inbox, queue, library, discover, downloads, settings, personalAudio, nowPlaying, navigate
     var id: Self { self }
 
     init(_ tab: RootTab) {
@@ -28,6 +28,7 @@ enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
         case .downloads: String(localized: "Downloads")
         case .settings: String(localized: "Settings")
         case .personalAudio: String(localized: "Personal Audio")
+        case .nowPlaying: String(localized: "Now Playing")
         case .navigate: String(localized: "Navigate")
         }
     }
@@ -41,6 +42,7 @@ enum PreviewTab: String, CaseIterable, Identifiable, Hashable {
         case .downloads: "arrow.down.circle"
         case .settings: "gearshape"
         case .personalAudio: "waveform"
+        case .nowPlaying: "play.circle"
         case .navigate: "square.grid.2x2"
         }
     }

@@ -4,6 +4,23 @@ import UIKit
 @testable import Earshot
 
 final class NavigationPreviewTests: XCTestCase {
+    func testNowPlayingIsOptionalAndPreservesLegacyOrders() {
+        var order = PreviewOrder()
+        XCTAssertEqual(order.tabs, [.inbox, .queue, .library, .discover, .navigate])
+        XCTAssertEqual(order.resolve(.nowPlaying).selection, .navigate)
+        XCTAssertFalse(order.setPinned(true, tab: .nowPlaying))
+        XCTAssertTrue(order.setPinned(false, tab: .discover))
+        XCTAssertTrue(order.setPinned(true, tab: .nowPlaying))
+        order.move(.nowPlaying, to: 0)
+        let restored = PreviewOrder(order.encoded)
+        XCTAssertEqual(restored.tabs, [.nowPlaying, .inbox, .queue, .library, .navigate])
+        XCTAssertEqual(restored.resolve(.nowPlaying).selection, .nowPlaying)
+        XCTAssertTrue(order.setPinned(false, tab: .nowPlaying))
+        XCTAssertEqual(order.resolve(.settings).selection, .navigate)
+        let legacy = "queue,library,inbox,settings,personalAudio,downloads,discover"
+        XCTAssertEqual(PreviewOrder(legacy, destinations: true).encoded, legacy + ",nowPlaying")
+    }
+
     func testShortcutOrdersAreDestinationLocalAndIgnoreUnknownOrInapplicableCommands() {
         let stored = "search,unknown,manageTabs,manageTabs,manageNavigate,downloadSettings"
         XCTAssertEqual(PreviewShortcut.ordered(for: .discover, stored: stored), [.search, .manageNavigate])
@@ -124,8 +141,8 @@ final class NavigationPreviewTests: XCTestCase {
         try check(-1, .library, .queue)
         try check(1, .queue, .discover)
         order.move(.inbox, to: order.pins.count - 1)
-        try check(1, .personalAudio, nil)
-        try check(-1, .settings, .personalAudio)
+        try check(1, .nowPlaying, nil)
+        try check(-1, .personalAudio, .nowPlaying)
     }
 
     @MainActor

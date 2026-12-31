@@ -299,6 +299,14 @@ struct RootView: View {
     /// background instead.
     @Environment(\.scenePhase) private var scenePhase
 
+    private var playerTabSelected: Bool {
+        #if EARSHOT_NAVIGATION_PREVIEW
+        previewEnabled && previewSelection == PreviewTab.nowPlaying.rawValue
+        #else
+        false
+        #endif
+    }
+
     private var currentTab: RootTab {
         selectedTab ?? RootTab(rawValue: restoredTab) ?? resolvedLaunchTab
     }
@@ -344,7 +352,7 @@ struct RootView: View {
         // a per-tab safe-area inset, the system owns its geometry relative to
         // the floating tab bar, so VoiceOver Explore by Touch finds the player
         // where it is visibly presented (#840).
-        .modifier(TabPlayerAccessory())
+        .modifier(TabPlayerAccessory(playerTabSelected: playerTabSelected))
         // Native UITabBarItem badge for the Inbox unread count (#321 follow-up):
         // re-applies whenever `inboxBadgeCount` changes. Replaces SwiftUI's
         // `.badge`, which double-announced the count under VoiceOver.
@@ -838,6 +846,7 @@ enum RootTab: String, Hashable {
 /// overlaps and hides the system tab bar (#366). iOS 26 instead uses the native
 /// `tabViewBottomAccessory` installed by ``TabPlayerAccessory`` below (#840).
 private struct TabChrome: ViewModifier {
+    var isPlayerTab = false
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -860,9 +869,10 @@ private struct TabChrome: ViewModifier {
             // not on the combined composite (which would tag both equally).
             .accessibilitySortPriority(1)
             .safeAreaInset(edge: .bottom) {
-                NowPlayingBar()
-                    // Read LAST, after the tab's content (priority 1 above).
-                    .accessibilitySortPriority(0)
+                if !isPlayerTab {
+                    NowPlayingBar()
+                        .accessibilitySortPriority(0)
+                }
             }
         }
     }
@@ -871,6 +881,7 @@ private struct TabChrome: ViewModifier {
 /// Hosts the mini player in the system-managed tab accessory introduced in
 /// iOS 26. Earlier systems retain the proven per-tab safe-area inset above.
 private struct TabPlayerAccessory: ViewModifier {
+    let playerTabSelected: Bool
     @Environment(PlayerService.self) private var player
 
     @ViewBuilder
@@ -880,15 +891,17 @@ private struct TabPlayerAccessory: ViewModifier {
             // tab bar on Duo. Keep the native accessory attached to the same
             // TabView, but let the system hide it until a title is loaded.
             content
-                .tabViewBottomAccessory(isEnabled: player.currentTitle != nil) {
+                .tabViewBottomAccessory(isEnabled: !playerTabSelected && player.currentTitle != nil) {
                     NowPlayingBar(nativeAccessory: true)
                         .accessibilitySortPriority(0)
                 }
         } else if #available(iOS 26.0, *) {
             content
                 .tabViewBottomAccessory {
-                    NowPlayingBar(nativeAccessory: true)
-                        .accessibilitySortPriority(0)
+                    if !playerTabSelected {
+                        NowPlayingBar(nativeAccessory: true)
+                            .accessibilitySortPriority(0)
+                    }
                 }
         } else {
             content
@@ -918,6 +931,26 @@ struct DeferredTabContent<Content: View>: View {
 
 
 #if EARSHOT_NAVIGATION_PREVIEW
+private struct PreviewPlayerDestination: View {
+    let isTab: Bool
+    @Environment(PlayerService.self) private var player
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if player.currentTitle != nil {
+            NowPlayingScreen(isTab: isTab)
+        } else {
+            ContentUnavailableView {
+                Label("Nothing Playing", systemImage: "play.circle")
+            } description: {
+                Text("Choose an episode or personal audio to start listening.")
+            } actions: {
+                if !isTab { Button("Done") { dismiss() } }
+            }
+        }
+    }
+}
+
 private struct PreviewRootTabs: View {
     @Environment(AppRuntime.self) private var runtime
     @AppStorage(PreviewOrder.orderKey) private var storedOrder = ""
@@ -932,6 +965,7 @@ private struct PreviewRootTabs: View {
     @State private var editingDestinations = false
     @State private var quickSearch = false
     @State private var downloadSettings = false
+    @State private var showingPlayer = false
     @AccessibilityFocusState private var origin: PreviewTab?
 
     private var order: PreviewOrder { PreviewOrder(storedOrder) }
@@ -941,6 +975,13 @@ private struct PreviewRootTabs: View {
     private func select(_ target: PreviewTab) {
         let route = order.resolve(target)
         let old = selected
+        if route.detail == .nowPlaying {
+            // Use the existing modal when unpinned. Never nest the player's
+            // NavigationStack inside Navigate or change the listener's pins.
+            storedSelection = PreviewTab.navigate.rawValue
+            showingPlayer = true
+            return
+        }
         if let hidden = route.detail { detail = hidden }
         storedSelection = route.selection.rawValue
         guard old != target else { return }
@@ -952,7 +993,7 @@ private struct PreviewRootTabs: View {
         TabView(selection: Binding(get: { selected }, set: select)) {
             ForEach(order.tabs) { tab in
                 tabContent(tab)
-                    .modifier(TabChrome())
+                    .modifier(TabChrome(isPlayerTab: tab == .nowPlaying))
                     .tabItem { Label(tab.title, systemImage: tab.symbol) }
                     .tag(tab)
             }
@@ -976,6 +1017,10 @@ private struct PreviewRootTabs: View {
                 selectedPodcast: $selectedPodcast, folderDestination: $folder,
                 isReady: isReady, isActive: selected == .library
             )
+        case .nowPlaying:
+            ZStack {
+                if selected == .nowPlaying { PreviewPlayerDestination(isTab: true) }
+            }
         case .navigate:
             NavigationStack {
                 List {
@@ -1016,6 +1061,9 @@ private struct PreviewRootTabs: View {
                 }
                 .sheet(isPresented: $editing) { PreviewTabEditor() }
                 .sheet(isPresented: $editingDestinations) { PreviewTabEditor(destinations: true) }
+                .sheet(isPresented: $showingPlayer, onDismiss: {
+                    if selected == .navigate { origin = .nowPlaying }
+                }) { PreviewPlayerDestination(isTab: false) }
             }
         default:
             NavigationStack {
@@ -1036,7 +1084,7 @@ private struct PreviewRootTabs: View {
         case .settings: SettingsScreen()
         case .discover: AddPodcastView()
         case .personalAudio: PersonalAudioLibraryScreen()
-        case .library, .navigate: EmptyView() // Permanently pinned, never a pushed detail.
+        case .library, .navigate, .nowPlaying: EmptyView() // Never a pushed detail.
         }
     }
 }

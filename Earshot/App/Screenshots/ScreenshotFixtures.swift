@@ -61,16 +61,20 @@ enum ScreenshotFixtures {
             try queued.stage(next.feedURL, in: context)
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("story.wav")
+        let playerTest = CommandLine.arguments.contains("-longSilentPlayerTest")
+        let seconds = playerTest ? 180 : 10
         if CommandLine.arguments.contains("-showTextMini") {
             let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
-            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 80000)!
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(seconds * 8000))!
             buffer.frameLength = buffer.frameCapacity
             buffer.floatChannelData![0].update(repeating: 0, count: Int(buffer.frameLength))
             try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
         }
         for index in 1...12 {
             let episode = Episode(guid: "story-\(index)", title: "River Episode \(index)",
-                                  audioURL: url.absoluteString, durationSeconds: 10,
+                                  audioURL: url.absoluteString,
+                                  episodeDescription: playerTest ? "River episode notes" : nil,
+                                  durationSeconds: seconds,
                                   pubDate: Date(timeIntervalSince1970: 1_700_000_000 - Double(index) * 86400))
             episode.podcast = show
             context.insert(episode)

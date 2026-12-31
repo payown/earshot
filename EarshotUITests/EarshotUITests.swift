@@ -4698,6 +4698,172 @@ final class NavigationPreviewUITests: XCTestCase {
         XCTAssertTrue(tabs["Library"].isSelected)
     }
 
+    func testOptionalNowPlayingPinAndRestore() {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES"])
+        tabs["Navigate"].tap()
+        tap("Settings")
+        tap("Manage Tabs")
+        tap("Restore Default Tabs")
+        app.swipeDown()
+        tap("Unpin Discover")
+        tap("Pin Now Playing")
+        tap("Done")
+        verifyTabs(["Inbox", "Queue", "Library", "Now Playing", "Navigate"])
+        tabs["Now Playing"].tap()
+        XCTAssertTrue(app.staticTexts["Nothing Playing"].waitForExistence(timeout: 8))
+        XCTAssertTrue(tabs["Now Playing"].isSelected)
+        XCTAssertFalse(app.buttons["player.playPause"].exists)
+        tabs["Navigate"].tap()
+        if app.navigationBars["Settings"].exists { app.navigationBars.buttons["BackButton"].firstMatch.tap() }
+        tap("Manage Tabs")
+        tap("Unpin Now Playing")
+        tap("Done")
+        verifyTabs(["Inbox", "Queue", "Library", "Navigate"])
+        tap("Now Playing")
+        XCTAssertTrue(app.staticTexts["Nothing Playing"].waitForExistence(timeout: 8))
+        tap("Done")
+        tap("Manage Tabs")
+        tap("Restore Default Tabs")
+        tap("Done")
+        verifyTabs(standard)
+    }
+
+    func testNowPlayingTabKeepsPlaybackAcrossTabChanges() throws {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES",
+                "-showTextTest", "-showTextMini", "-longSilentPlayerTest"])
+        tabs["Navigate"].tap()
+        tap("Manage Tabs")
+        tap("Restore Default Tabs")
+        app.swipeDown()
+        tap("Unpin Discover")
+        tap("Pin Now Playing")
+        tap("Done")
+        let tab = tabs["Now Playing"].firstMatch
+        tab.tap()
+        let play = app.buttons["player.playPause"].firstMatch
+        let position = app.descendants(matching: .any).matching(identifier: "player.position").firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        XCTAssertEqual(play.label, "Play")
+        XCTAssertTrue(app.buttons["player.gobackward"].isHittable)
+        XCTAssertTrue(app.buttons["player.goforward"].isHittable)
+        let start = try XCTUnwrap(position.value as? String)
+        app.buttons["player.goforward"].tap()
+        let afterSkip = try XCTUnwrap(position.value as? String)
+        XCTAssertNotEqual(start, afterSkip)
+        play.tap()
+        tabs["Navigate"].tap()
+        tap("Manage Tabs")
+        tap("Edit")
+        tap("Move Left, Now Playing")
+        tap("Done")
+        XCTAssertEqual(tabs.allElementsBoundByIndex.map(\.label), ["Inbox", "Queue", "Now Playing", "Library", "Navigate"])
+        tab.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        XCTAssertEqual(play.label, "Pause")
+        play.tap()
+        let paused = try XCTUnwrap(position.value as? String)
+        print("PLAYER CLOCK", start, afterSkip, paused)
+        XCTAssertNotEqual(start, paused)
+        XCTAssertNotEqual(afterSkip, paused)
+        XCTAssertEqual(play.label, "Play")
+        tabs["Library"].tap()
+        tab.tap()
+        XCTAssertTrue(position.waitForExistence(timeout: 5))
+        XCTAssertEqual(position.value as? String, paused)
+        XCTAssertEqual(play.label, "Play")
+        tabs["Navigate"].tap()
+        tap("Manage Tabs")
+        tap("Restore Default Tabs")
+        tap("Done")
+    }
+
+    func testNowPlayingTabSeekAndVoiceOverTransport() throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires simulator VoiceOver") }
+        launch(["-earshot.navigationPreview.v1.enabled", "YES",
+                "-earshot.navigationPreview.v1.order", "inbox,queue,library,nowPlaying",
+                "-showTextTest", "-showTextMini", "-longSilentPlayerTest"])
+        tabs["Now Playing"].tap()
+        let position = app.descendants(matching: .any).matching(identifier: "player.position").firstMatch
+        XCTAssertTrue(position.waitForExistence(timeout: 5))
+        position.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let value = try XCTUnwrap(position.value as? String)
+        XCTAssertTrue(value.contains("1 minute"), value)
+        let vo = XCUIDevice.shared.voiceOverService
+        try vo.enable()
+        defer { try? vo.disable() }
+        position.tap()
+        let time = try vo.currentSpeech().utterance
+        print("PLAYER SEEK", time)
+        XCTAssertTrue(time.contains("Playback position") && time.contains(value), time)
+        let play = app.buttons["player.playPause"].firstMatch
+        play.tap()
+        play.doubleTap()
+        XCTAssertEqual(play.label, "Pause")
+        let playing = try vo.currentSpeech().utterance
+        print("PLAYER ACTIVE", playing)
+        // RootView announces the state separately from the control's next action.
+        XCTAssertTrue(playing == "Playing" || playing.contains("Pause"), playing)
+        play.doubleTap()
+        XCTAssertEqual(play.label, "Play")
+        let paused = try vo.currentSpeech().utterance
+        print("PLAYER PAUSED", paused)
+        XCTAssertTrue(paused == "Paused" || paused.contains("Play"), paused)
+        let next = try vo.moveForward().utterance
+        let previous = try vo.moveBackward().utterance
+        print("PLAYER NEIGHBORS", next, previous)
+        XCTAssertTrue(next.contains("Skip forward"), next)
+        XCTAssertTrue(previous.contains("Play"), previous)
+        let notes = app.buttons["Show notes"].firstMatch
+        notes.tap()
+        notes.doubleTap()
+        XCTAssertTrue(app.navigationBars["Show notes"].waitForExistence(timeout: 5))
+        let done = app.buttons["Done"].firstMatch
+        done.tap()
+        done.doubleTap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        XCTAssertEqual(play.label, "Play")
+    }
+
+    func testNowPlayingTabVoiceOverAndMiniPlayer() throws {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES",
+                "-earshot.navigationPreview.v1.order", "inbox,queue,library,nowPlaying",
+                "-showTextTest", "-showTextMini", "-longSilentPlayerTest"])
+        let tab = tabs["Now Playing"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        if #available(iOS 27, *) {
+            let vo = XCUIDevice.shared.voiceOverService
+            try vo.enable()
+            defer { try? vo.disable() }
+            tab.tap()
+            let speech = try vo.currentSpeech().utterance
+            print("PLAYER TAB", speech)
+            XCTAssertTrue(speech.contains("Now Playing") && speech.contains("Tab"), speech)
+            tab.doubleTap()
+            XCTAssertTrue(app.buttons["player.playPause"].waitForExistence(timeout: 8))
+            tab.tap()
+            let selected = try vo.currentSpeech().utterance
+            print("PLAYER SELECTED", selected)
+            XCTAssertTrue(selected.localizedCaseInsensitiveContains("selected"), selected)
+        } else { tab.tap() }
+        XCTAssertTrue(tab.isSelected)
+        XCTAssertFalse(app.buttons["Close player"].exists)
+        let play = app.buttons["player.playPause"].firstMatch
+        XCTAssertEqual(play.label, "Play")
+        let position = app.descendants(matching: .any).matching(identifier: "player.position").firstMatch
+        XCTAssertTrue(position.exists)
+        tap("Show notes")
+        XCTAssertTrue(app.navigationBars["Show notes"].waitForExistence(timeout: 5))
+        tap("Done")
+        tabs["Library"].tap()
+        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Mini player, ")).firstMatch
+        XCTAssertTrue(mini.waitForExistence(timeout: 8))
+        mini.tap()
+        tap("Close player")
+        tab.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        XCTAssertEqual(play.label, "Play")
+    }
+
     func testNavigateActionOrderFromSettings() throws {
         startPreview()
         tabs["Navigate"].tap()
@@ -5038,11 +5204,11 @@ final class NavigationPreviewUITests: XCTestCase {
         item.doubleTap()
         XCTAssertTrue(item.exists, "Default activation must not unpin")
         item.tap()
-        for name in ["Library", "Discover", "Other destinations", "Queue", "Downloads", "Settings", "Personal Audio"] {
+        for name in ["Library", "Discover", "Other destinations", "Queue", "Downloads", "Settings", "Personal Audio", "Now Playing"] {
             let next = try vo.moveForward().utterance
             print("PIN next", next)
             XCTAssertTrue(next.contains(name), next)
-            if ["Queue", "Downloads", "Settings", "Personal Audio"].contains(name) {
+            if ["Queue", "Downloads", "Settings", "Personal Audio", "Now Playing"].contains(name) {
                 XCTAssertTrue(next.contains("Actions available") && next.contains("Not pinned"), next)
             }
         }
@@ -5280,14 +5446,14 @@ final class NavigationPreviewUITests: XCTestCase {
         intro.tap()
         let start = try vo.moveForward().utterance
         print("VERTICAL initial", start)
-        XCTAssertTrue(start.contains("Inbox, 1 of 7"), start)
+        XCTAssertTrue(start.contains("Inbox, 1 of 8"), start)
         let done = app.buttons["Done"].firstMatch
         if immediate || reverse {
             for position in reverse ? [2, 3, 2, 3, 2] : [2] {
                 let deadline = ContinuousClock.now + .seconds(9)
                 while true {
                     let current = (try? vo.currentSpeech().utterance) ?? ""
-                    if current.contains("Inbox, \(position) of 7") {
+                    if current.contains("Inbox, \(position) of 8") {
                         print("VERTICAL position", current)
                         break
                     }
@@ -5306,8 +5472,8 @@ final class NavigationPreviewUITests: XCTestCase {
             let current = try vo.currentSpeech().utterance
             print("VERTICAL trace", focus, current)
             XCTAssertTrue(ready)
-            XCTAssertTrue(focus.hasSuffix(":text:Inbox, 2 of 7"))
-            XCTAssertTrue(current.contains("Inbox, 2 of 7"), current)
+            XCTAssertTrue(focus.hasSuffix(":text:Inbox, 2 of 8"))
+            XCTAssertTrue(current.contains("Inbox, 2 of 8"), current)
         }
         // No snapshot, wait or refocus between hearing the position and the immediate flick.
         let moves = try [vo.moveForward(), vo.moveBackward(), vo.moveBackward(), vo.moveForward()].map(\.utterance)
@@ -5336,7 +5502,7 @@ final class NavigationPreviewUITests: XCTestCase {
         tap("Restore Navigate Order")
         revealFirstPosition()
         tap("Edit")
-        var pins = ["Inbox", "Queue", "Library", "Discover", "Downloads", "Settings", "Personal Audio"]
+        var pins = ["Inbox", "Queue", "Library", "Discover", "Downloads", "Settings", "Personal Audio", "Now Playing"]
         try vo.enable()
         func speech(_ fragment: String) async throws -> String {
             let deadline = ContinuousClock.now + .seconds(7)
@@ -5372,7 +5538,7 @@ final class NavigationPreviewUITests: XCTestCase {
             let target = edge ? "position." + id : control
             let spoken = try await speech("\(index + 1) of \(pins.count)")
             XCTAssertTrue(spoken.contains(tab))
-            let expected = pins.map { $0 == "Personal Audio" ? "personalAudio" : $0.lowercased() }.joined(separator: ",")
+            let expected = pins.map { $0 == "Personal Audio" ? "personalAudio" : $0 == "Now Playing" ? "nowPlaying" : $0.lowercased() }.joined(separator: ",")
             let done = app.buttons["Done"].firstMatch
             let ready = NSPredicate(format: "value BEGINSWITH %@", expected + "|")
             let result = await fulfillmentResult(ready, on: done)

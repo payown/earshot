@@ -61,6 +61,7 @@ extension EnvironmentValues {
 /// actions (#371), and the bookmarks list (#372) have since slotted in via the
 /// toolbar overflow menu and the artwork rotor.
 struct NowPlayingScreen: View {
+    var isTab = false
     @Environment(PlayerService.self) private var player
     @Environment(DownloadManager.self) private var downloads
     @Environment(SettingsStore.self) private var settings
@@ -199,10 +200,10 @@ struct NowPlayingScreen: View {
         // boundary instead of leaving a stale, empty Now Playing destination on
         // screen after a remote unfollow.
         .onChange(of: player.nowPlayingEpisodeID) { _, episodeID in
-            if episodeID == nil && player.nowPlayingPersonalAudioID == nil { dismiss() }
+            if !isTab && episodeID == nil && player.nowPlayingPersonalAudioID == nil { dismiss() }
         }
         .onChange(of: player.nowPlayingPersonalAudioID) { oldID, newID in
-            if oldID != nil && newID == nil && player.nowPlayingEpisodeID == nil { dismiss() }
+            if !isTab && oldID != nil && newID == nil && player.nowPlayingEpisodeID == nil { dismiss() }
         }
     }
 
@@ -249,12 +250,16 @@ struct NowPlayingScreen: View {
     // focus is left alone: no delayed request can steal focus after a first touch.
     private var playerHeader: some View {
         HStack(spacing: Spacing.sm) {
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+            if isTab {
+                Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+            } else {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Close player")
             }
-            .accessibilityLabel("Close player")
             Spacer(minLength: 0)
             Text("Now Playing")
                 .font(.headline)
@@ -519,6 +524,10 @@ struct NowPlayingScreen: View {
 
     private func open(folder: PodcastFolder) {
         let folderID = folder.persistentModelID
+        if isTab {
+            openPlaybackFolder(folderID)
+            return
+        }
         dismiss()
         // Let the modal dismissal finish before switching tabs and pushing the
         // destination, avoiding competing transitions and dropped VoiceOver
