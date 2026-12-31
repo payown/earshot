@@ -4698,6 +4698,46 @@ final class NavigationPreviewUITests: XCTestCase {
         XCTAssertTrue(tabs["Library"].isSelected)
     }
 
+    func testNavigateActionOrderFromSettings() throws {
+        startPreview()
+        tabs["Navigate"].tap()
+        tap("Settings")
+        tap("Navigate Actions")
+        tap("Downloads")
+        tap("Restore Default Actions")
+        tap("Move Up, Manage Navigate")
+        XCTAssertTrue(app.buttons["Move Down, Manage Navigate"].waitForExistence(timeout: 5))
+        if #available(iOS 27, *) {
+            let vo = XCUIDevice.shared.voiceOverService
+            try vo.enable()
+            defer { try? vo.disable() }
+            app.staticTexts["Manage Navigate"].firstMatch.tap()
+            let speech = try vo.currentSpeech().utterance
+            XCTAssertTrue(speech.contains("Manage Navigate") && speech.contains("1 of 2") && speech.contains("Actions available"), speech)
+            let next = try vo.moveForward().utterance
+            XCTAssertTrue(next.contains("Download Settings") && next.contains("2 of 2"), next)
+        }
+        app.terminate()
+        startPreview()
+        tabs["Navigate"].tap()
+        let downloads = app.buttons["Downloads"].firstMatch
+        XCTAssertTrue(downloads.waitForExistence(timeout: 8))
+        downloads.press(forDuration: 1)
+        let settings = app.buttons["Download Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let manage = app.buttons.matching(identifier: "Manage Navigate").allElementsBoundByIndex
+        XCTAssertTrue(manage.contains { $0.isHittable && $0.frame.midY < settings.frame.midY })
+        settings.tap()
+        XCTAssertTrue(app.switches["Download on Wi-Fi only"].firstMatch.waitForExistence(timeout: 6))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        verifyTabs(standard)
+        tap("Settings")
+        tap("Navigate Actions")
+        tap("Downloads")
+        tap("Restore Default Actions")
+        XCTAssertTrue(app.buttons["Move Up, Manage Navigate"].waitForExistence(timeout: 5))
+    }
+
     func testManageNavigateFromSettingsKeepsTabsAndEditorOrdersSeparate() throws {
         startPreview()
         tabs["Navigate"].tap()

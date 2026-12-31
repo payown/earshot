@@ -136,10 +136,157 @@ struct PreviewOrder: Equatable {
     }
 }
 
+/// Device-local order for the actions on a Navigate row. Never keyed by pin or index.
+enum PreviewShortcut: String, Hashable, StableQuickActionPresentation {
+    case manageNavigate, manageTabs, search, downloadSettings
+
+    var id: Self { self }
+    var isDestructive: Bool { false }
+
+    var label: String {
+        switch self {
+        case .manageNavigate: String(localized: "Manage Navigate")
+        case .manageTabs: String(localized: "Manage Tabs")
+        case .search: String(localized: "Search Podcasts")
+        case .downloadSettings: String(localized: "Download Settings")
+        }
+    }
+
+    static func key(for tab: PreviewTab) -> String {
+        "earshot.navigationPreview.v1.actions.\(tab.rawValue)"
+    }
+
+    static func defaults(for tab: PreviewTab) -> [Self] {
+        switch tab {
+        case .discover: [.manageNavigate, .search]
+        case .settings: [.manageNavigate, .manageTabs]
+        case .downloads: [.downloadSettings, .manageNavigate]
+        default: [.manageNavigate]
+        }
+    }
+
+    static func ordered(for tab: PreviewTab, stored: String) -> [Self] {
+        var remaining = defaults(for: tab)
+        var result: [Self] = []
+        for value in stored.split(separator: ",") {
+            guard let action = Self(rawValue: String(value)),
+                  let index = remaining.firstIndex(of: action) else { continue }
+            result.append(remaining.remove(at: index))
+        }
+        return result + remaining
+    }
+}
+
+struct PreviewShortcutRow: View {
+    let tab: PreviewTab
+    let select: () -> Void
+    let perform: (PreviewShortcut) -> Void
+    @AppStorage private var stored: String
+
+    init(tab: PreviewTab, select: @escaping () -> Void, perform: @escaping (PreviewShortcut) -> Void) {
+        self.tab = tab
+        self.select = select
+        self.perform = perform
+        _stored = AppStorage(wrappedValue: "", PreviewShortcut.key(for: tab))
+    }
+
+    var body: some View {
+        let actions = PreviewShortcut.ordered(for: tab, stored: stored)
+        Button(action: select) {
+            Label(tab.title, systemImage: tab.symbol)
+        }
+        .stableActionsRotor(actions, perform: perform)
+        .stableActionsContextMenu(actions, perform: perform)
+    }
+}
+
+private struct PreviewShortcutEditor: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(PreviewTab.allCases.filter { PreviewShortcut.defaults(for: $0).count > 1 }) { tab in
+                        NavigationLink(tab.title) { PreviewShortcutOrder(tab: tab) }
+                    }
+                } footer: {
+                    Text("Choose the order of VoiceOver actions and menu items for each row in Navigate. Moving or unpinning a tab keeps its action order.")
+                }
+            }
+            .navigationTitle("Navigate Actions")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct PreviewShortcutOrder: View {
+    let tab: PreviewTab
+    @AppStorage private var stored: String
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @AccessibilityFocusState private var focused: PreviewShortcut?
+
+    init(tab: PreviewTab) {
+        self.tab = tab
+        _stored = AppStorage(wrappedValue: "", PreviewShortcut.key(for: tab))
+    }
+
+    private var order: [PreviewShortcut] { PreviewShortcut.ordered(for: tab, stored: stored) }
+
+    var body: some View {
+        let actions = order
+        List {
+            ForEach(actions, id: \.self) { action in
+                if let index = actions.firstIndex(of: action) {
+                    HStack {
+                        Text(action.label)
+                            .accessibilityValue("\(index + 1) of \(actions.count)")
+                            .accessibilityFocused($focused, equals: action)
+                            .accessibilityActions {
+                                if index > 0 { Button("Move Up") { move(action, by: -1) } }
+                                if index + 1 < actions.count { Button("Move Down") { move(action, by: 1) } }
+                            }
+                        Spacer()
+                        if index > 0 {
+                            Button("Move Up") { move(action, by: -1) }
+                                .accessibilityLabel("Move Up, \(action.label)")
+                                .accessibilityHidden(voiceOver)
+                        }
+                        if index + 1 < actions.count {
+                            Button("Move Down") { move(action, by: 1) }
+                                .accessibilityLabel("Move Down, \(action.label)")
+                                .accessibilityHidden(voiceOver)
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            Button("Restore Default Actions") { stored = "" }
+        }
+        .navigationTitle(tab.title)
+    }
+
+    private func move(_ action: PreviewShortcut, by delta: Int) {
+        var next = order
+        guard let index = next.firstIndex(of: action), next.indices.contains(index + delta) else { return }
+        next.swapAt(index, index + delta)
+        stored = next.map(\.rawValue).joined(separator: ",")
+        if voiceOver {
+            focused = action
+            Announcer.announce(String(localized: "\(action.label), position \(index + delta + 1) of \(next.count)"))
+        }
+    }
+}
+
 struct NavigationPreviewSettings: View {
     @AppStorage(PreviewOrder.enabledKey) private var enabled = false
     @State private var editing = false
     @State private var editingDestinations = false
+    @State private var editingActions = false
 
     var body: some View {
         Toggle("Navigation Preview", isOn: $enabled)
@@ -150,6 +297,8 @@ struct NavigationPreviewSettings: View {
             Button("Manage Navigate") { editingDestinations = true }
                 .accessibilityHint("Reorder destinations in Navigate without changing your tabs.")
                 .sheet(isPresented: $editingDestinations) { PreviewTabEditor(destinations: true) }
+            Button("Navigate Actions") { editingActions = true }
+                .sheet(isPresented: $editingActions) { PreviewShortcutEditor() }
         }
     }
 }

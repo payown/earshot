@@ -931,6 +931,7 @@ private struct PreviewRootTabs: View {
     @State private var editing = false
     @State private var editingDestinations = false
     @State private var quickSearch = false
+    @State private var downloadSettings = false
     @AccessibilityFocusState private var origin: PreviewTab?
 
     private var order: PreviewOrder { PreviewOrder(storedOrder) }
@@ -980,19 +981,15 @@ private struct PreviewRootTabs: View {
                 List {
                     Section {
                         ForEach(PreviewOrder(destinationOrder, destinations: true).pins) { target in
-                            Button { select(target) } label: {
-                                Label(target.title, systemImage: target.symbol)
+                            PreviewShortcutRow(tab: target, select: { select(target) }) { action in
+                                switch action {
+                                case .manageNavigate: editingDestinations = true
+                                case .manageTabs: editing = true
+                                case .search: quickSearch = true
+                                case .downloadSettings: downloadSettings = true
+                                }
                             }
                             .accessibilityFocused($origin, equals: target)
-                            .accessibilityActions {
-                                if target == .discover {
-                                    Button("Search Podcasts") { quickSearch = true }
-                                }
-                                if target == .settings {
-                                    Button("Manage Tabs") { editing = true }
-                                }
-                                Button("Manage Navigate") { editingDestinations = true }
-                            }
                         }
                     }
                     Button("Manage Tabs") { editing = true }
@@ -1007,6 +1004,12 @@ private struct PreviewRootTabs: View {
                 // listener's existing Discover path and query remain intact.
                 .navigationDestination(isPresented: $quickSearch) {
                     AddPodcastView().environment(\.previewExplicitSearch, true)
+                }
+                .navigationDestination(isPresented: $downloadSettings) {
+                    DownloadsSettingsView()
+                }
+                .onChange(of: downloadSettings) { previous, current in
+                    if previous && !current && selected == .navigate { origin = .downloads }
                 }
                 .onChange(of: detail) { previous, current in
                     if current == nil { origin = previous }

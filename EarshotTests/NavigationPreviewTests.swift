@@ -4,6 +4,18 @@ import UIKit
 @testable import Earshot
 
 final class NavigationPreviewTests: XCTestCase {
+    func testShortcutOrdersAreDestinationLocalAndIgnoreUnknownOrInapplicableCommands() {
+        let stored = "search,unknown,manageTabs,manageTabs,manageNavigate,downloadSettings"
+        XCTAssertEqual(PreviewShortcut.ordered(for: .discover, stored: stored), [.search, .manageNavigate])
+        XCTAssertEqual(PreviewShortcut.ordered(for: .settings, stored: stored), [.manageTabs, .manageNavigate])
+        XCTAssertEqual(PreviewShortcut.ordered(for: .downloads, stored: stored), [.manageNavigate, .downloadSettings])
+        XCTAssertEqual(PreviewShortcut.ordered(for: .downloads, stored: ""), [.downloadSettings, .manageNavigate])
+        XCTAssertEqual(PreviewShortcut.ordered(for: .library, stored: stored), [.manageNavigate])
+        let keys = PreviewTab.allCases.map { PreviewShortcut.key(for: $0) }
+        XCTAssertEqual(Set(keys).count, PreviewTab.allCases.count)
+        XCTAssertTrue(Set(keys).isDisjoint(with: [PreviewOrder.orderKey, PreviewOrder.destinationsKey, PreviewOrder.enabledKey]))
+    }
+
     func testNormalize() {
         XCTAssertEqual(PreviewOrder("unknown,navigate").pins, PreviewOrder.defaults)
         XCTAssertEqual(PreviewOrder("library,queue,library,navigate,unknown").tabs, [.library,.queue,.navigate])
