@@ -4760,6 +4760,48 @@ final class NavigationPreviewUITests: XCTestCase {
         XCTAssertTrue(folder.waitForExistence(timeout: 6))
     }
 
+    func testLocalListeningPlaceShortcuts() throws {
+        launch(["-earshot.navigationPreview.v1.enabled", "YES", "-freshShortcutFixture"])
+        tabs["Navigate"].tap()
+        tap("Settings")
+        tap("Listening Places")
+        tap("Add to Navigate")
+        for _ in 0..<2 { app.navigationBars.buttons["BackButton"].firstMatch.tap() }
+        tap("Listening Places")
+        let place = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "#169")).firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 8))
+        if #available(iOS 27, *) {
+            let vo = XCUIDevice.shared.voiceOverService
+            try vo.enable()
+            defer { try? vo.disable() }
+            place.tap()
+            let speech = try vo.currentSpeech().utterance
+            print("PLACE SPEECH", speech)
+            XCTAssertTrue(speech.contains("Technically Working") && speech.contains("Actions available"), speech)
+        }
+        place.press(forDuration: 1)
+        tap("Pin to Tab Bar")
+        tap("Replace Discover")
+        let pin = tabs.matching(NSPredicate(format: "label CONTAINS %@", "#169")).firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 6))
+        pin.tap()
+        XCTAssertTrue(app.buttons["episode.detail.play"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["episode.detail.duration"].exists)
+        XCTAssertFalse(app.buttons["player.playPause"].exists)
+        tap("Shortcuts")
+        XCTAssertTrue(app.buttons["Unpin from Tab Bar"].firstMatch.waitForExistence(timeout: 5))
+        tap("Unpin from Tab Bar")
+        XCTAssertTrue(pin.waitForNonExistence(timeout: 6))
+        tabs["Navigate"].tap()
+        if !place.exists { tap("Listening Places") }
+        XCTAssertTrue(place.waitForExistence(timeout: 8))
+        tap("Remove from Navigate")
+        tap("Manage Tabs")
+        tap("Restore Default Tabs")
+        tap("Done")
+        verifyTabs(standard)
+    }
+
     func testOptionalNowPlayingPinAndRestore() {
         launch(["-earshot.navigationPreview.v1.enabled", "YES"])
         tabs["Navigate"].tap()

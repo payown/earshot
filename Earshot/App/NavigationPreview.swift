@@ -11,12 +11,16 @@ enum PreviewLink: Codable, Hashable {
     case show(PersistentIdentifier)
     case folder(PersistentIdentifier)
     case episode(PersistentIdentifier)
+    case place(PersistentIdentifier)
+    case listeningPlaces
 
     var symbol: String {
         switch self {
         case .show: "mic"
         case .folder: "folder"
         case .episode: "waveform"
+        case .place: "bookmark"
+        case .listeningPlaces: "book.closed"
         }
     }
 
@@ -54,12 +58,14 @@ enum PreviewLink: Codable, Hashable {
             query.fetchLimit = 1
             guard let match = try? context.fetch(query).first, match.persistentModelID == id else { return nil }
             return .folder(match)
-        case .episode(let id):
+        case .episode(let id), .place(let id):
             guard id.entityName == "Episode" else { return nil }
             var query = FetchDescriptor<Episode>(predicate: #Predicate { $0.persistentModelID == id })
             query.fetchLimit = 1
             guard let match = try? context.fetch(query).first, match.persistentModelID == id else { return nil }
+            if case .place = self { return .place(match) }
             return .episode(match)
+        case .listeningPlaces: return .listeningPlaces
         }
     }
 }
@@ -68,6 +74,8 @@ enum PreviewTarget {
     case show(Podcast)
     case folder(PodcastFolder)
     case episode(Episode)
+    case place(Episode)
+    case listeningPlaces
 
     @MainActor var title: String? {
         switch self {
@@ -81,6 +89,11 @@ enum PreviewTarget {
             guard episode.modelContext != nil, !episode.isDeleted, let show = episode.podcast,
                   show.modelContext != nil, !show.isDeleted, show.isFollowed else { return nil }
             return String(localized: "\(episode.title), \(show.displayName)")
+        case .place(let episode):
+            guard let label = Self.episode(episode).title,
+                  EpisodeListFilter.partiallyPlayed.includes(episode) else { return nil }
+            return String(localized: "Listening place, \(label)")
+        case .listeningPlaces: return String(localized: "Listening Places")
         }
     }
 }
@@ -153,8 +166,9 @@ final class PreviewLinks {
               !deleted.isEmpty else { return }
         for link in Array(targets.keys) {
             switch link {
-            case .show(let id), .folder(let id), .episode(let id):
+            case .show(let id), .folder(let id), .episode(let id), .place(let id):
                 if deleted.contains(where: { $0 == id }) { targets.removeValue(forKey: link) }
+            case .listeningPlaces: break
             }
         }
     }
@@ -202,12 +216,23 @@ struct PreviewPinMenu: View {
     var body: some View {
         if let links {
             let actions = links.actions(link) { pending = link }
-            Menu("Shortcuts") {
-                ForEach(actions) { action in Button(action.label) { action.run() } }
+            if link == .listeningPlaces {
+                VStack(alignment: .leading) {
+                    ForEach(actions) { action in
+                        Button(action.label) { action.run() }
+                            .buttonStyle(.borderless)
+                            .frame(minHeight: 44)
+                    }
+                }
+                .modifier(PreviewReplacement(pending: $pending))
+            } else {
+                Menu("Shortcuts") {
+                    ForEach(actions) { action in Button(action.label) { action.run() } }
+                }
+                .rotorActions(actions)
+                .quickActionsContextMenu(actions)
+                .modifier(PreviewReplacement(pending: $pending))
             }
-            .rotorActions(actions)
-            .quickActionsContextMenu(actions)
-            .modifier(PreviewReplacement(pending: $pending))
         }
     }
 }
@@ -225,6 +250,10 @@ struct PreviewLinkDestination: View {
             FolderDetailScreen(folder: folder)
         case .episode(let episode):
             EpisodeDetailPane(episode: episode).navigationTitle("Episode details")
+        case .place(let episode):
+            EpisodeDetailPane(listeningPlace: episode).navigationTitle("Episode details")
+        case .listeningPlaces:
+            PreviewListeningPlaces()
         case nil:
             ContentUnavailableView {
                 Label("Shortcut unavailable", systemImage: "questionmark.folder")
@@ -240,6 +269,50 @@ struct PreviewLinkDestination: View {
                 }
             }
         }
+    }
+}
+
+/// A local playback place uses the episode's existing identity and progress.
+/// Only this screen queries partial plays. Opening it never starts a sync.
+struct PreviewListeningPlaces: View {
+    @Environment(PreviewLinks.self) private var links
+    @State private var pending: PreviewLink?
+    @Query(filter: #Predicate<Episode> { $0.positionSeconds > 0 && $0.playedAt == nil },
+           sort: \Episode.pubDate, order: .reverse) private var candidates: [Episode]
+
+    var body: some View {
+        let episodes = candidates.filter { PreviewTarget.place($0).title != nil }
+        List {
+            Section {
+                PreviewPinMenu(link: .listeningPlaces)
+            } footer: {
+                Text("In-progress episodes from podcasts you follow on this device. Opening a place shows episode details without playing or syncing.")
+            }
+            if episodes.isEmpty {
+                Text("No episodes in progress")
+            }
+            ForEach(episodes) { episode in
+                let link = PreviewLink.place(episode.persistentModelID)
+                let actions = links.actions(link) { pending = link }
+                NavigationLink {
+                    EpisodeDetailPane(listeningPlace: episode)
+                        .navigationTitle("Episode details")
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(episode.title)
+                        Text(episode.podcast?.displayName ?? "").foregroundStyle(.secondary)
+                        if let time = EpisodeTimeLogic.spokenText(positionSeconds: episode.positionSeconds,
+                            durationSeconds: episode.durationSeconds, isPlayed: false) {
+                            Text(time).font(.subheadline)
+                        }
+                    }
+                }
+                .rotorActions(actions)
+                .quickActionsContextMenu(actions)
+            }
+        }
+        .navigationTitle("Listening Places")
+        .modifier(PreviewReplacement(pending: $pending))
     }
 }
 

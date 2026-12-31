@@ -18,6 +18,15 @@ struct EpisodeDetailPane: View {
     @Environment(PlayerService.self) private var player
     @Environment(\.modelContext) private var context
 
+    #if EARSHOT_NAVIGATION_PREVIEW
+    private var isListeningPlace = false
+
+    init(listeningPlace: Episode) {
+        self.init(episode: listeningPlace)
+        isListeningPlace = true
+    }
+    #endif
+
     init(episode: Episode, onPlay: (() -> Void)? = nil) {
         self.episode = episode
         self.onPlay = onPlay
@@ -40,7 +49,7 @@ struct EpisodeDetailPane: View {
                     }
                     #if EARSHOT_NAVIGATION_PREVIEW
                     if episode.podcast?.isFollowed == true {
-                        PreviewPinMenu(link: .episode(episode.persistentModelID))
+                        PreviewPinMenu(link: isListeningPlace ? .place(episode.persistentModelID) : .episode(episode.persistentModelID))
                     }
                     #endif
                     if let date = episode.pubDate {

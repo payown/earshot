@@ -2,6 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ListeningPlacesSettingsView: View {
+    #if EARSHOT_NAVIGATION_PREVIEW
+    @Environment(PreviewLinks.self) private var links: PreviewLinks?
+    #endif
     @Environment(ListeningPlacesService.self) private var service
     @Environment(PlayerService.self) private var player
     @State private var choosingFolder = false
@@ -15,6 +18,15 @@ struct ListeningPlacesSettingsView: View {
                 Text("Listening Places can share this device's episode positions and played state with a folder you choose. Receiving playback places is a separate choice. Subscription exchange has its own switch.")
                 Text("iCloud Sync separately syncs your Earshot library and listening progress between your devices through your private iCloud account. Listening Places does not require iCloud Sync or an Earshot account.")
             }
+
+            #if EARSHOT_NAVIGATION_PREVIEW
+            if links != nil {
+                Section("On this device") {
+                    NavigationLink("In-progress episodes") { PreviewListeningPlaces() }
+                    PreviewPinMenu(link: .listeningPlaces)
+                }
+            }
+            #endif
 
             Section("Folder") {
                 LabeledContent("Selected folder", value: service.folderName ?? "None")

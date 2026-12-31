@@ -137,6 +137,48 @@ final class NavigationPreviewTests: XCTestCase {
         XCTAssertEqual(row.episode?.positionSeconds, 123)
     }
 
+    @MainActor
+    func testPlaceIsLocalAndExpiresWithoutLosingEpisodeOrChangingPlayback() throws {
+        let store = try ModelContainerFactory.makeInMemory()
+        let context = store.mainContext
+        let show = Podcast(feedURL: "https://example.invalid/place", title: "Show")
+        context.insert(show)
+        let episode = Episode(guid: "place", title: "First", audioURL: "https://example.invalid/audio", positionSeconds: 321)
+        episode.podcast = show
+        context.insert(episode)
+        try context.save()
+        let key = PreviewLink.place(episode.persistentModelID)
+        let list = PreviewTab.shortcut(.listeningPlaces)
+        let tab = PreviewTab.shortcut(key)
+        let suite = "places.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let links = PreviewLinks(defaults: defaults)
+        links.reload(in: context)
+        XCTAssertFalse(links.listed.contains(list))
+        links.list(list, add: true)
+        links.pin(tab, add: true, replacing: .discover)
+        let restored = PreviewLinks(defaults: defaults)
+        restored.reload(in: context)
+        XCTAssertEqual(restored.title(list), "Listening Places")
+        XCTAssertEqual(restored.title(tab), "Listening place, First, Show")
+        episode.title = "Revised"
+        XCTAssertEqual(restored.title(tab), "Listening place, Revised, Show")
+        episode.isPlayed = true
+        XCTAssertNil(restored.target(key))
+        XCTAssertNotNil(PreviewLink.episode(episode.persistentModelID).resolve(in: context)?.title)
+        episode.isPlayed = false
+        restored.pin(tab, add: false)
+        restored.list(list, add: false)
+        restored.reload(in: context)
+        XCTAssertFalse(restored.listed.contains(list))
+        XCTAssertFalse(restored.pinned.contains(tab))
+        XCTAssertTrue(show.isFollowed)
+        XCTAssertEqual(episode.positionSeconds, 321)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<Episode>()), 1)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<QueueItem>()), 0)
+    }
+
     func testNowPlayingIsOptionalAndPreservesLegacyOrders() {
         var order = PreviewOrder()
         XCTAssertEqual(order.tabs, [.inbox, .queue, .library, .discover, .navigate])
