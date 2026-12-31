@@ -139,6 +139,7 @@ struct PreviewOrder: Equatable {
 struct NavigationPreviewSettings: View {
     @AppStorage(PreviewOrder.enabledKey) private var enabled = false
     @State private var editing = false
+    @State private var editingDestinations = false
 
     var body: some View {
         Toggle("Navigation Preview", isOn: $enabled)
@@ -146,6 +147,9 @@ struct NavigationPreviewSettings: View {
         if enabled {
             Button("Manage Tabs") { editing = true }
                 .sheet(isPresented: $editing) { PreviewTabEditor() }
+            Button("Manage Navigate") { editingDestinations = true }
+                .accessibilityHint("Reorder destinations in Navigate without changing your tabs.")
+                .sheet(isPresented: $editingDestinations) { PreviewTabEditor(destinations: true) }
         }
     }
 }

@@ -4698,6 +4698,42 @@ final class NavigationPreviewUITests: XCTestCase {
         XCTAssertTrue(tabs["Library"].isSelected)
     }
 
+    func testManageNavigateFromSettingsKeepsTabsAndEditorOrdersSeparate() throws {
+        startPreview()
+        tabs["Navigate"].tap()
+        tap("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
+        if #available(iOS 27, *) {
+            let button = app.buttons["Manage Navigate"].firstMatch
+            for _ in 0..<4 where !button.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(button.isHittable)
+            let vo = XCUIDevice.shared.voiceOverService
+            try vo.enable()
+            defer { try? vo.disable() }
+            button.tap()
+            let speech = try vo.currentSpeech().utterance
+            XCTAssertTrue(speech.contains("Manage Navigate"), speech)
+            button.doubleTap()
+        } else {
+            tap("Manage Navigate")
+        }
+        XCTAssertTrue(app.navigationBars["Manage Navigate"].waitForExistence(timeout: 5))
+        tap("Restore Navigate Order")
+        app.swipeDown()
+        tap("Edit")
+        tap("Move Up, Queue")
+        tap("Done")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        verifyTabs(standard)
+        tap("Manage Navigate")
+        tap("Edit")
+        XCTAssertFalse(app.buttons["Move Up, Queue"].exists)
+        XCTAssertTrue(app.buttons["Move Up, Inbox"].exists)
+        tap("Restore Navigate Order")
+        tap("Done")
+        verifyTabs(standard)
+    }
+
     func testEnableEditRestoreAndDisable() {
         launch()
         verifyTabs(legacy)
