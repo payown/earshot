@@ -43,11 +43,13 @@ The issue numbers below refer to payown/earshot. “Tested” means a synthetic 
 
 ## [1134 — Personal shortcuts](https://github.com/payown/earshot/issues/1134)
 
-Deferred. Separate Navigate and tab-bar pins, VoiceOver and menu placement, live opening without autoplay, rename and missing-item recovery, replacing a full bar, reordering and non-destructive removal for shows, folders and optional individual episodes require durable item identities and lifecycle handling. Built-in Personal Audio opens the library, not a specific file. No individual shortcuts are stored.
+With Navigation Preview enabled, use the Library show or Folders row menu or VoiceOver actions. Episode details offer Shortcuts. Add to Navigate and Pin to Tab Bar are independent. When full, choose which optional tab to replace, add to Navigate instead or cancel. Library cannot be replaced. Manage Tabs and Manage Navigate reorder their own lists. Restoring the Navigate order keeps personal entries after the built-ins. Restoring default tabs clears custom tab pins.
+
+Check a renamed folder, duplicate titles, a removed item and a relaunch. The device-local SwiftData store and record identify each destination. A removed record, an unfollowed show or a store change can leave an unavailable shortcut. Open it to remove the link. There is no lookup by title and no follow, playback or Queue operation in pinning.
 
 ## [1135 — Listening Places](https://github.com/payown/earshot/issues/1135)
 
-Deferred. This source has folder-sharing preferences, not a list of named listening destinations. Neither a list pin nor individual place actions, rename, missing-place recovery, reorder, removal or playback changes are included. It stays off the default bar.
+The current app stores playback positions and has no named-place directory. The preview interprets a place as a followed episode in progress on this device. In Settings → Listening Places, open In-progress episodes or use Add to Navigate or Pin to Tab Bar for the whole list. On an individual row use the menu or VoiceOver actions. Its shortcut opens details with the current saved position. Completing the episode or clearing its position makes the place unavailable. An ordinary episode shortcut remains independent. Check that removing a shortcut leaves the position and sharing controls unchanged. Confirm this interpretation with the requester before treating #1135 as accepted.
 
 ## [1136 — Following and playback](https://github.com/payown/earshot/issues/1136)
 
