@@ -20,3 +20,13 @@ Baseline 1.3.2 (374), released tree at `a7917dbc`. This is a local development p
 4. Check rapid actions, focus and next swipe during refresh and playback. Repeat with VoiceOver off. Never infer physical rotor order from the accessibility tree alone.
 
 See [earlier acceptance evidence](navigation-issue-checks.md) and [simulator setup](navigation-preview.md). The next native experiment needs direct action selection on a phone before considering any replacement for system tabs.
+
+## Native tab action probe • December 31
+
+On 1.4 development source at `3697c36e`, an isolated iOS 27.2 simulator build attached Search Podcasts using [UIAccessibilityCustomAction](https://developer.apple.com/documentation/uikit/uiaccessibilitycustomaction) on the public [UITabBarItem](https://developer.apple.com/documentation/uikit/uitabbaritem). The probe compared the item's action count with the public VoiceOver focused element. No private tab views were inspected or modified.
+
+- With Library selected, Queue spoke its badge and position. Discover spoke “Discover Tab 4 of 5”. The item had one action. The focused object was different and exposed zero actions. A vertical swipe repeated the tab name and position. Double-tap opened Discover, and focusing it again spoke “selected Discover Tab 4 of 5”.
+- As a control, the Discover row inside Navigate spoke “Discover Button Actions available”. The focused object exposed Manage Navigate and Search Podcasts.
+- [XCUIVoiceOverService](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice) supplies speech and focus movement. The simulator gesture alone cannot prove rotor selection or command execution. The probe did not establish a reliable direct action. Issue 1131 stays open.
+
+Keep native tabs and the Navigate row shortcuts for now. A separate visible shortcut control would add a focus stop and still require moving off the tab. Replacing the bar would also require independently reproducing selected state, badges, gestures, keyboard behavior and layout. Before considering either, repeat on a phone with the Actions rotor selected and Library active. Require Search Podcasts to run from Discover, preserve ordinary activation and restore focus on cancellation.
