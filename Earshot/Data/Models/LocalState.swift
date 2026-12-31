@@ -1,8 +1,23 @@
 import Foundation
 import SwiftData
+import Observation
 /// Process-local projection of device-store scalars for refaulted mirrored models.
-final class LocalRuntimeState: @unchecked Sendable {
+final class LocalRuntimeState: Observable, @unchecked Sendable {
     static let shared = LocalRuntimeState()
+    private let statusChanges = ObservationRegistrar()
+
+    // Only individual Queue rows opt in. Bulk scans of episode.downloadStatus
+    // must not subscribe the entire list to every transfer.
+    subscript(queueStatus id: PersistentIdentifier) -> DownloadStatus? {
+        statusChanges.access(self, keyPath: \.[queueStatus: id])
+        return episode(id)?.0
+    }
+
+    // Invalidate after unlocking so observers can safely read the new status.
+    private func invalidateStatus(_ id: PersistentIdentifier) {
+        statusChanges.withMutation(of: self, keyPath: \.[queueStatus: id]) {}
+    }
+
     private let lock = NSLock()
     private var episodes: [String: (DownloadStatus, String?, String?)] = [:]
     private var podcasts: [String: Date?] = [:]
@@ -12,20 +27,25 @@ final class LocalRuntimeState: @unchecked Sendable {
     func setEpisode(
         _ id: PersistentIdentifier, status: DownloadStatus, path: String?, downloadAttemptID: String?
     ) {
-        lock.withLock {
-            episodes[String(describing: id)] = (status, path, downloadAttemptID)
+        let changed = lock.withLock {
+            let key = String(describing: id)
+            let previous = episodes.updateValue((status, path, downloadAttemptID), forKey: key)
+            return (previous?.0 ?? .none) != status
         }
+        if changed { invalidateStatus(id) }
     }
     /// Publish only after the feed save and never replace a newer live transfer.
     func commitMediaCorrection(_ id: PersistentIdentifier, from previous: String?, to replacement: String) {
-        lock.withLock {
+        let changed = lock.withLock {
             let key = String(describing: id)
-            guard episodes[key] == nil || episodes[key]?.2 == previous else { return }
-            episodes[key] = (.none, nil, replacement)
+            guard episodes[key] == nil || episodes[key]?.2 == previous else { return false }
+            let old = episodes.updateValue((.none, nil, replacement), forKey: key)
+            return (old?.0 ?? .none) != .none
         }
+        if changed { invalidateStatus(id) }
     }
     func removeEpisode(_ id: PersistentIdentifier) {
-        _ = lock.withLock { episodes.removeValue(forKey: String(describing: id)) }
+        if lock.withLock({ episodes.removeValue(forKey: String(describing: id)) }) != nil { invalidateStatus(id) }
     }
     func refreshedAt(feedURL: String) -> Date? {
         lock.withLock { podcasts[FeedURLIdentity.canonical(feedURL)] ?? nil }

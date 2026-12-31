@@ -1,10 +1,38 @@
 import XCTest
 import SwiftData
 import os
+import Observation
 @testable import Earshot
 
 @MainActor
 final class QueueRepositoryTests: XCTestCase {
+
+    func testQueueDownloadObservationIsPerEpisodeAndIgnoresPathAndAttemptChanges() throws {
+        let ctx = TestStore.freshContext()
+        let podcast = makePodcast(ctx, "Transfer")
+        let first = makeEpisode(ctx, "first", podcast: podcast)
+        let other = makeEpisode(ctx, "other", podcast: podcast)
+        try ctx.save()
+        let runtime = LocalRuntimeState.shared
+        let id = first.persistentModelID
+        let changes = OSAllocatedUnfairLock(initialState: 0)
+        for status in [DownloadStatus.downloading, .downloaded, .none] {
+            let before = changes.withLock { $0 }
+            let observed = withObservationTracking {
+                runtime[queueStatus: id] ?? first.downloadStatus
+            } onChange: {
+                changes.withLock { $0 += 1 }
+            }
+            XCTAssertEqual(observed, first.downloadStatus)
+            other.downloadStatus = status
+            first.downloadAttemptID = UUID().uuidString
+            first.downloadPath = "fixture.mp3"
+            XCTAssertEqual(changes.withLock { $0 }, before)
+            ActiveDownload.setDownloadStatus(status, on: first, in: ctx)
+            XCTAssertEqual(changes.withLock { $0 }, before + 1)
+            XCTAssertEqual(runtime[queueStatus: id], status)
+        }
+    }
 
     func testLibraryPlacementSnapshotTracksQueueAndRetainedPlayedEpisode() async throws {
         let ctx = TestStore.freshContext()

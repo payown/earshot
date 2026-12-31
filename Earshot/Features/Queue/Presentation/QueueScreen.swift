@@ -1188,6 +1188,10 @@ private struct QueueRow: View {
     // changes and its badge/label update (Item 2). Every QueueRow renders under
     // QueueScreen, which is under the app root that injects PlayerService.
     @Environment(PlayerService.self) private var player
+    private var queueDownloadStatus: DownloadStatus {
+        LocalRuntimeState.shared[queueStatus: episode.persistentModelID] ?? episode.downloadStatus
+    }
+
     let episode: Episode
     let isDetailSelected: Bool
     let onSelect: () -> Void
@@ -1297,7 +1301,7 @@ private struct QueueRow: View {
                 // Downloaded / streaming indicator (#513), matching EpisodeRow.
                 // Hidden from VoiceOver inside the badge — the spoken state is
                 // folded into this row's single `accessibilityLabel` below.
-                DownloadStateBadge(status: episode.downloadStatus)
+                DownloadStateBadge(status: queueDownloadStatus)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -1383,7 +1387,7 @@ private struct QueueRow: View {
             episodeNumber: settings.showEpisodeNumbers ? episode.episodeNumber : nil,
             isPlayed: episode.isPlayed,
             pubDate: episode.pubDate,
-            downloadState: episode.downloadStatus,
+            downloadState: queueDownloadStatus,
             audioURL: episode.audioURL,
             isNowPlaying: isNowPlaying,
             contextDetail: position.flatMap { position in
